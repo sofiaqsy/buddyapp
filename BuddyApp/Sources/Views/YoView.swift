@@ -792,8 +792,10 @@ struct YoView: View {
                     .font(BT.footnoteBold)
                     .foregroundStyle(Color.brand)
             }
-            // Mismo ancho que la tarjeta de lugar; el alto lo iguala la fila.
-            .frame(maxHeight: .infinity)
+            // Mismo ancho que la tarjeta de lugar; el alto lo iguala la fila. Con
+            // alto mínimo de tarjeta: antes de que carguen los lugares se veía
+            // chiquito un segundo (Keyla, 28 Nov 2026).
+            .frame(minHeight: 188, maxHeight: .infinity)
             .frame(width: 120)
             .background(Color.surface)
             .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))

@@ -2070,8 +2070,8 @@ struct StoriesRowsView: View {
             if travelers.count > 1 { travelersRow }
             row(title: "Recientes", subtitle: "Lo último que compartieron", items: recent, all: stories)
             ForEach(big, id: \.0) { name, items in
-                row(title: "En \(name)", subtitle: "\(items.count) trips", items: items, all: items, showsPlace: false,
-                    map: mapRoute(items, name: name))
+                row(title: name, subtitle: items.count == 1 ? "1 trip" : "\(items.count) trips", items: items, all: items,
+                    showsPlace: false, map: mapRoute(items, name: name))
             }
             if !singles.isEmpty {
                 row(title: "Más trips", subtitle: "Otros destinos de viajeros", items: singles, all: singles)
@@ -2089,7 +2089,7 @@ struct StoriesRowsView: View {
             SectionTitle(title: "Viajeros", count: travelers.count)
                 .padding(.horizontal, Spacing.edge)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 14) {
+                HStack(alignment: .top, spacing: 16) {
                     ForEach(travelers, id: \.id) { u in
                         NavigationLink(value: TravelerProfileRoute(travelerId: u.id ?? "", name: u.fullName, avatarUrl: u.avatarUrl)) {
                             VStack(spacing: 6) {
@@ -2102,13 +2102,17 @@ struct StoriesRowsView: View {
                                             Text(String(name.prefix(1))).font(.system(size: 24, weight: .semibold)).foregroundStyle(Color.brand)
                                         }
                                     }
-                                    .overlay(Circle().strokeBorder(Color.brand, lineWidth: 2).padding(-3))
+                                    // Sin anillo de "historia" (Keyla, 28 Nov 2026): tocar abre el perfil.
+                                    .overlay(Circle().strokeBorder(Color.ink.opacity(0.06), lineWidth: 1))
+                                    .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
                                 Text(name.components(separatedBy: " ").first ?? name)
-                                    .font(BT.caption1).foregroundStyle(Color.ink).lineLimit(1)
+                                    .font(BT.footnote).foregroundStyle(Color.ink).lineLimit(1)
                             }
                             .frame(width: 72)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressable)
+                        .accessibilityLabel(u.fullName ?? "Viajero")
+                        .accessibilityHint("Abre el perfil")
                     }
                 }
                 .padding(.horizontal, Spacing.edge)
@@ -2119,31 +2123,31 @@ struct StoriesRowsView: View {
 
     private func row(title: String, subtitle: String, items: [APIJourney], all: [APIJourney], showsPlace: Bool = true, map: DestinationMapRoute? = nil) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center) {
-                let header = VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(title)
-                            .font(.system(.title3).weight(.bold))
-                            .foregroundStyle(Color.brand)
-                            .accessibilityAddTraits(.isHeader)
-                        if map != nil {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(Color.brand)
-                        }
-                    }
+            // Título y subtítulo; "Ver todo" a la derecha cuando la fila tiene mapa
+            // (abre el mapa del destino, como antes el título; Keyla, 28 Nov 2026).
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(.title3).weight(.bold))
+                        .foregroundStyle(Color.brand)
+                        .accessibilityAddTraits(.isHeader)
                     Text(subtitle).font(BT.footnote).foregroundStyle(Color.inkMuted)
                 }
-                // "En <destino>" abre el mapa de Inicio (Keyla, 19 Nov 2026).
-                if let map {
-                    NavigationLink(value: map) { header }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Abre el mapa de \(map.name)")
-                } else {
-                    header
-                }
                 Spacer(minLength: 8)
-                // Sin "Ver todos" (Keyla, 19 Nov 2026): el carrusel ya muestra todo.
+                if let map {
+                    NavigationLink(value: map) {
+                        HStack(spacing: 3) {
+                            Text("Ver todo")
+                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                        }
+                        .font(BT.footnoteBold).foregroundStyle(Color.brand)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Ver todo en \(map.name)")
+                    .accessibilityHint("Abre el mapa de \(map.name)")
+                }
             }
             .padding(.horizontal, Spacing.edge)
             ScrollViewReader { proxy in
@@ -2195,9 +2199,9 @@ struct StoryCarouselCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button { Haptic.light(); if let onOpen { onOpen() } else { showStory = true } } label: {
-                CachedImage(urlString: cover) { img in
-                    img.resizable().scaledToFill()
-                } placeholder: { Color.paleSage }
+                // Misma foto 4:5 en todas: la portada sin el margen de la página
+                // (antes salía una foto pequeña en el centro; Keyla, 28 Nov 2026).
+                TripCoverImage(urlString: cover, place: place)
                 .frame(width: 200, height: 250)
                 .clipped()
                 .overlay(alignment: .topLeading) {
@@ -2240,8 +2244,9 @@ struct StoryCarouselCard: View {
                             }
                         }
                     Text(author).font(BT.footnoteBold).foregroundStyle(Color.ink).lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                .padding(12)
+                .padding(.horizontal, 12).frame(height: 48)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 }
@@ -2259,7 +2264,7 @@ struct StoryCarouselCard: View {
                         }
                     Text(author).font(BT.footnoteBold).foregroundStyle(Color.ink).lineLimit(1)
                 }
-                .padding(12)
+                .padding(.horizontal, 12).frame(height: 48)
             }
         }
         .frame(width: 200)
@@ -2324,7 +2329,8 @@ struct CommunityView: View {
                         TravelerStoriesSection(reloadToken: reloadToken)
                             .padding(.top, Spacing.lg)
 
-                        Spacer().frame(height: 100)
+                        // La barra flotante nunca tapa la última fila.
+                        Spacer().frame(height: 120)
                     }
                 }
                 .background(Color.canvas)
@@ -2385,5 +2391,104 @@ struct MyTripsEntryCard: View {
             .cardShadow()
         }
         .buttonStyle(.pressable)
+    }
+}
+
+
+// MARK: - Portada de trip sin márgenes
+
+/// Portada de un trip a pantalla llena (Keyla, 28 Nov 2026). Las portadas son
+/// páginas del álbum: a veces la foto ocupa solo el centro de una página clara.
+/// Aquí se recorta ese margen para que la foto llene la tarjeta, sin estirarla.
+/// Sin foto: fondo sage con el nombre del lugar.
+struct TripCoverImage: View {
+    let urlString: String?
+    let place: String
+    @State private var image: UIImage?
+
+    private static let trimmed = NSCache<NSString, UIImage>()
+
+    init(urlString: String?, place: String) {
+        self.urlString = urlString
+        self.place = place
+        _image = State(initialValue: urlString.flatMap { Self.trimmed.object(forKey: $0 as NSString) })
+    }
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill() }
+                    .transition(.opacity.animation(.easeIn(duration: 0.2)))
+            } else if urlString == nil {
+                fallback
+            } else {
+                Color.paleSage.shimmer()
+            }
+        }
+        .clipped()
+        .task(id: urlString) {
+            guard image == nil, let s = urlString, let url = URL(string: s),
+                  let raw = await ImageCache.shared.load(url) else { return }
+            let cut = await Task.detached(priority: .userInitiated) { raw.trimmingPageMargin() }.value
+            Self.trimmed.setObject(cut, forKey: s as NSString)
+            image = cut
+        }
+    }
+
+    private var fallback: some View {
+        LinearGradient(colors: [Color.paleSage, Color.sageTint], startPoint: .top, endPoint: .bottom)
+            .overlay(alignment: .bottomLeading) {
+                Text(place)
+                    .font(.system(.title3).weight(.bold)).foregroundStyle(Color.brand)
+                    .lineLimit(3).padding(16)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+extension UIImage {
+    /// Recorta el margen claro y uniforme alrededor de la foto (el papel de la
+    /// página). Si no hay margen claro o el recorte queda muy pequeño, la
+    /// devuelve igual.
+    func trimmingPageMargin() -> UIImage {
+        guard let cg = cgImage else { return self }
+        let w = 64, h = max(1, Int(Double(w) * Double(cg.height) / Double(cg.width)))
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return self }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        func rgb(_ x: Int, _ y: Int) -> (Int, Int, Int) {
+            let i = (y * w + x) * 4; return (Int(px[i]), Int(px[i + 1]), Int(px[i + 2]))
+        }
+        let bg = rgb(0, 0)
+        // Solo papel claro: una foto oscura en la esquina no es margen.
+        guard bg.0 + bg.1 + bg.2 > 600 else { return self }
+        func isPaper(_ x: Int, _ y: Int) -> Bool {
+            let c = rgb(x, y); return abs(c.0 - bg.0) + abs(c.1 - bg.1) + abs(c.2 - bg.2) < 36
+        }
+        func rowIsPaper(_ y: Int) -> Bool { (0..<w).filter { isPaper($0, y) }.count > w * 9 / 10 }
+        func colIsPaper(_ x: Int, _ y0: Int, _ y1: Int) -> Bool {
+            let n = y1 - y0 + 1; return (y0...y1).filter { isPaper(x, $0) }.count > n * 9 / 10
+        }
+        var top = 0, bottom = h - 1
+        while top < bottom && rowIsPaper(top) { top += 1 }
+        while bottom > top && rowIsPaper(bottom) { bottom -= 1 }
+        var left = 0, right = w - 1
+        while left < right && colIsPaper(left, top, bottom) { left += 1 }
+        while right > left && colIsPaper(right, top, bottom) { right -= 1 }
+        // Un poco hacia dentro para no dejar el borde del marco.
+        let inset = 1
+        left = min(left + inset, right); right = max(right - inset, left)
+        top = min(top + inset, bottom); bottom = max(bottom - inset, top)
+        let fw = Double(right - left + 1) / Double(w), fh = Double(bottom - top + 1) / Double(h)
+        // Sin margen que valga la pena, o un recorte diminuto: se deja como está.
+        guard fw * fh < 0.85, fw > 0.15, fh > 0.15 else { return self }
+        // CGContext dibuja con el origen abajo: la fila 0 del buffer es la de arriba.
+        let sx = Double(cg.width) / Double(w), sy = Double(cg.height) / Double(h)
+        let rect = CGRect(x: Double(left) * sx, y: Double(top) * sy,
+                          width: Double(right - left + 1) * sx, height: Double(bottom - top + 1) * sy).integral
+        guard let cut = cg.cropping(to: rect) else { return self }
+        return UIImage(cgImage: cut, scale: scale, orientation: imageOrientation)
     }
 }
