@@ -2172,7 +2172,10 @@ struct PublishedTripCard: View {
     @State private var showStory = false
     @State private var page = 0
 
-    private var destName: String { journey.destination?.name ?? journey.place?.name ?? journey.title ?? "Mi viaje" }
+    private var destName: String {
+        TripPlaceLine.make(destination: journey.destination?.name ?? journey.place?.name ?? journey.title ?? "Mi viaje",
+                           spots: journey.spotNames ?? [])
+    }
     private var authorName: String { (journey.users?.fullName ?? "Buddy").capitalized }
     private var thumbs: [String] {
         let raw = journey.pageThumbs ?? []
@@ -2698,6 +2701,9 @@ struct StoryViewerSheet: View {
     /// true cuando quien abre el visor usa la transición nativa de zoom (iOS 18+):
     /// entonces abrir/cerrar y el arrastre hacia abajo los maneja el sistema.
     var systemDismiss = false
+    /// En la vista previa de publicar se deja la barra de estado: ocultarla
+    /// mueve la pantalla de atrás y la foto "vibraba" al volver a su tarjeta.
+    var hidesStatusBar = true
     /// Avisa qué publicación se está viendo: al cerrar, la foto vuelve a SU miniatura.
     var onShowing: (String) -> Void = { _ in }
     /// Con zoom no se cambia de trip ni se cierra al arrastrar: se mira la foto.
@@ -2754,13 +2760,25 @@ struct StoryViewerSheet: View {
             VStack(spacing: 0) {
                 topBar
                 Spacer()
+                // Descripción del trip (Keyla, 28 Nov 2026), sobre las miniaturas.
+                if let d = journey.description?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty {
+                    Text(d)
+                        .font(BT.subhead).foregroundStyle(.white)
+                        .lineLimit(4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Spacing.edge)
+                        .padding(.top, 40)
+                        .padding(.bottom, thumbs.count > 1 ? 0 : 16)
+                        .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom))
+                        .id("desc-\(journey.id)")
+                }
                 if thumbs.count > 1 { thumbStrip }
             }
             .opacity(chrome)
             .allowsHitTesting(!zoomed)
             .animation(.easeInOut(duration: 0.2), value: zoomed)
         }
-        .statusBarHidden()
+        .statusBarHidden(hidesStatusBar)
         // Fondo transparente: al arrastrar se ve la pantalla de abajo.
         .presentationBackground(.clear)
         // Vertical (Keyla, 21 Nov 2026): arriba = siguiente trip, abajo = cerrar,

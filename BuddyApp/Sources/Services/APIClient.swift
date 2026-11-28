@@ -540,10 +540,15 @@ final class APIClient {
         destinationId: String? = nil,
         placeId: String? = nil,
         spotId: String? = nil,
+        /// Sitios destacados al publicar (varios, solo etiquetas).
+        spotIds: [String] = [],
+        /// Sitios escritos a mano que no existen en Buddy (solo texto del trip).
+        spotLabels: [String] = [],
         osmId: String? = nil,
         lat: Double? = nil,
         lng: Double? = nil,
         title: String? = nil,
+        description: String? = nil,
         arrivalAt: Date? = nil,
         knowsHowToGet: Bool? = nil,
         hasLodging: Bool? = nil,
@@ -559,10 +564,13 @@ final class APIClient {
         if let destinationId   { body["destination_id"]   = destinationId }
         if let placeId         { body["place_id"]         = placeId }
         if let spotId          { body["spot_id"]          = spotId }
+        if !spotIds.isEmpty    { body["spot_ids"]         = spotIds }
+        if !spotLabels.isEmpty { body["spot_labels"]      = spotLabels }
         if let osmId           { body["osm_id"]           = osmId }
         if let lat             { body["lat"]               = lat }
         if let lng             { body["lng"]               = lng }
         if let title           { body["title"]             = title }
+        if let description, !description.isEmpty { body["description"] = description }
         if let arrivalAt       { body["arrival_at"]        = ISO8601DateFormatter().string(from: arrivalAt) }
         if let knowsHowToGet   { body["knows_how_to_get"] = knowsHowToGet }
         if let hasLodging      { body["has_lodging"]       = hasLodging }

@@ -57,6 +57,21 @@ final class MemoirPersistence {
 
     // MARK: - Save / Load pages
 
+    /// Borrador → trip real (Keyla, 28 Nov 2026): mueve la carpeta del borrador
+    /// al id del journey recién creado al publicar.
+    func moveAll(from oldId: String, to newId: String) {
+        let fm = FileManager.default
+        let src = root(for: oldId), dst = root(for: newId)
+        guard fm.fileExists(atPath: src.path) else { return }
+        try? fm.removeItem(at: dst)
+        try? fm.moveItem(at: src, to: dst)
+    }
+
+    /// Borra todo lo guardado de un journey (descartar un borrador).
+    func deleteAll(journeyId: String) {
+        try? FileManager.default.removeItem(at: root(for: journeyId))
+    }
+
     func save(_ pages: [CollagePage], journeyId: String) {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601

@@ -278,6 +278,10 @@ struct APIJourney: Decodable, Identifiable, Hashable {
     let id: String
     let userId: String?
     let title: String?
+    /// Descripción opcional al publicar (Keyla, 28 Nov 2026).
+    let description: String?
+    /// Sitios destacados del trip, en el orden elegido (feed: spot_names).
+    var spotNames: [String]? = nil
     let coverUrl: String?
     var status: String
     let isPublic: Bool?

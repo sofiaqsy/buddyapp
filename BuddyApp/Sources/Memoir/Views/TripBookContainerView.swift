@@ -343,7 +343,21 @@ struct TripCanvasEditorView: View {
     /// El botón cambia de nombre porque cambia lo que hace — decir "Guardar" y
     /// además publicar sería mentirle al usuario sobre el alcance de su toque.
     var onPublish: (() -> Void)? = nil
+    /// Trip en curso (Keyla, 28 Nov 2026): el editor es la pantalla del trip.
+    /// "Guardar" deja el borrador y cierra; "Publicar" (con confirmación) publica.
+    var onPublishTrip: (() -> Void)? = nil
+    /// Abrir la cámara al entrar si la página está vacía.
+    var autoOpenCamera = false
+    /// Invitado sin identidad: antes de publicar, iniciar sesión (como "Publicar este trip").
+    var signInBeforePublish = false
+    @State private var showIdentity = false
+    /// Borrador: al publicar se elige el lugar y se crea el trip (Keyla, 28 Nov 2026).
+    var onPublishDraft: ((APIJourney) -> Void)? = nil
+    @State private var showPlacePicker = false
+    @State private var publishPreview: [UIImage] = []
 
+    @State private var showPublishConfirm = false
+    @State private var showNothingToPublish = false
     @State private var canvasSize: CGSize = .zero
     @State private var photoPickerItems: [PhotosPickerItem] = []
     @State private var showPhotoPicker = false
@@ -458,8 +472,58 @@ struct TripCanvasEditorView: View {
                 isImportingPhotos = false
             }
         }
+        .task(id: autoOpenCamera) {
+            guard autoOpenCamera, vm.items.isEmpty else { return }
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            if vm.items.isEmpty { showCamera = true }
+        }
+        .sheet(isPresented: $showIdentity) {
+            IdentitySheet(purpose: .publish) {
+                if onPublishDraft != nil { showPlacePicker = true } else { showPublishConfirm = true }
+            }
+        }
+        .onChange(of: showPlacePicker) { _, open in
+            if open { publishPreview = bookVM.previewPages() }
+        }
+        .fullScreenCover(isPresented: $showPlacePicker) {
+            NavigationStack {
+                RegisterTripView(onJourneyCreated: { created in
+                    showPlacePicker = false
+                    bookVM.exitEdit(canvasSize: canvasSize)
+                    onPublishDraft?(created)
+                }, heading: "Publica tu trip", submitTitle: "Publicar trip",
+                   previewPhotos: publishPreview,
+                   onEditPhotos: { showPlacePicker = false })
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { showPlacePicker = false } label: { Image(systemName: "chevron.left") }
+                            .accessibilityLabel("Volver")
+                    }
+                }
+            }
+        }
+        .alert("¿Publicar este trip?", isPresented: $showPublishConfirm) {
+            Button("Publicar") {
+                if onPublishDraft != nil { showPlacePicker = true; return }
+                bookVM.exitEdit(canvasSize: canvasSize)
+                onPublishTrip?()
+            }
+            Button("Seguir editando", role: .cancel) {}
+        } message: { Text("Tus fotos se verán en tu perfil y en Comunidad.") }
+        .alert("Agrega al menos una foto", isPresented: $showNothingToPublish) {
+            Button("Agregar fotos") { showCamera = true }
+            Button("Cerrar", role: .cancel) {}
+        }
         .photoCapture(isPresented: $showCamera, maxCount: 10) { datas in
-            for d in datas { if let img = UIImage(data: d) { vm.addPhoto(img, in: pageSize) } }
+            // Decodificar y reducir fuera del hilo principal (Keyla, 28 Nov 2026):
+            // antes se hacía aquí, en el hilo de la pantalla, foto por foto.
+            let maxPx = CanvasViewModel.maxImagePx
+            Task {
+                let images = await Task.detached(priority: .userInitiated) {
+                    datas.compactMap { UIImage(data: $0)?.limitedToMaxDimension(maxPx) }
+                }.value
+                for img in images { vm.addPhoto(img, in: pageSize) }
+            }
         }
         .fullScreenCover(isPresented: $showFreeCrop) {
             if let sel = vm.selectedItem, !sel.isSticker {
@@ -549,35 +613,53 @@ struct TripCanvasEditorView: View {
 
             pillDivider
 
+            // Un solo botón (Keyla, 28 Nov 2026): abre la cámara, que tiene la galería
+            // en la misma pantalla; se pueden juntar fotos tomadas y de la galería.
             Button { activePanel = .none; showCamera = true } label: {
                 VStack(spacing: 4) {
-                    Image(systemName: "camera.fill").font(.system(size: 20, weight: .semibold))
-                    Text("Cámara").font(.system(size: 10, weight: .medium))
+                    Image(systemName: "photo.badge.plus").font(.system(size: 20, weight: .semibold))
+                    Text("Agregar fotos").font(.system(size: 10, weight: .medium))
                 }
-                .foregroundStyle(.white).frame(width: 68, height: 60)
+                .foregroundStyle(.white).frame(width: onPublishTrip == nil ? 136 : 92, height: 60)
             }.buttonStyle(.plain)
+            .accessibilityLabel("Agregar fotos: tomar una foto o elegir de la galería")
 
-            pillDivider
-
-            Button { activePanel = .none; showPhotoPicker = true } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: "photo.on.rectangle.angled").font(.system(size: 20, weight: .semibold))
-                    Text("Galería").font(.system(size: 10, weight: .medium))
-                }
-                .foregroundStyle(.white).frame(width: 68, height: 60)
-            }.buttonStyle(.plain)
+            if onPublishTrip != nil {
+                pillDivider
+                Button {
+                    activePanel = .none
+                    bookVM.exitEdit(canvasSize: canvasSize)
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: "tray.and.arrow.down").font(.system(size: 20, weight: .semibold))
+                        Text("Guardar").font(.system(size: 10, weight: .medium))
+                    }
+                    .foregroundStyle(.white).frame(width: 64, height: 60)
+                }.buttonStyle(.plain)
+                .accessibilityLabel("Guardar borrador y salir")
+            }
 
             pillDivider
 
             Button {
                 activePanel = .none
+                if onPublishTrip != nil {
+                    let hasContent = !vm.items.isEmpty || bookVM.pages.contains(where: MemoirPersistence.isPublishable)
+                    if !hasContent { showNothingToPublish = true }
+                    else if signInBeforePublish { showIdentity = true }
+                    // Borrador: la hoja del lugar con "Publicar trip" ya es la confirmación
+                    // (Keyla, 28 Nov 2026: la alerta sobraba).
+                    else if onPublishDraft != nil { showPlacePicker = true }
+                    else { showPublishConfirm = true }
+                    return
+                }
                 bookVM.exitEdit(canvasSize: canvasSize)
                 onPublish?()
             } label: {
                 VStack(spacing: 4) {
-                    Image(systemName: onPublish == nil ? "checkmark.circle.fill" : "arrow.up.circle.fill")
+                    Image(systemName: (onPublish == nil && onPublishTrip == nil) ? "checkmark.circle.fill" : "arrow.up.circle.fill")
                         .font(.system(size: 20, weight: .semibold))
-                    Text(onPublish == nil ? "Guardar" : "Publicar")
+                    Text((onPublish == nil && onPublishTrip == nil) ? "Guardar" : "Publicar")
                         .font(.system(size: 10, weight: .semibold))
                 }
                 // Botón principal bien visible sobre la barra oscura (Keyla, 25 Nov 2026):

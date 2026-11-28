@@ -1,9 +1,35 @@
 import SwiftUI
+import CoreLocation
 
 // MARK: – REGISTER TRIP SCREEN
 
 struct RegisterTripView: View {
     var onJourneyCreated: (APIJourney) -> Void = { _ in }
+    /// Al publicar un borrador se usa este mismo formulario (Keyla, 28 Nov 2026).
+    var heading: String = "Nuevo trip"
+    var submitTitle: String = "Crear trip"
+    /// Pre-visualización al publicar: fotos del trip y volver a editarlas.
+    var previewPhotos: [UIImage] = []
+    var onEditPhotos: (() -> Void)? = nil
+    /// Mismas URLs en cada apertura: no se llena la caché de copias.
+    @State private var previewToken = UUID().uuidString
+    @State private var previewJourney: APIJourney? = nil
+    /// Zoom nativo desde la tarjeta, como en Comunidad (Keyla, 28 Nov 2026):
+    /// al cerrar, la foto vuelve a su tarjeta en vez de bajar.
+    @Namespace private var previewZoom
+    @State private var previewIndex = 0
+    @State private var me: APIUser? = nil
+    private var isPublishMode: Bool { heading != "Nuevo trip" }
+    /// Al publicar (Keyla, 28 Nov 2026): sitio exacto y descripción, opcionales.
+    @State private var spots: [APIPlace] = []
+    @State private var spotsForDestination: String? = nil
+    @State private var selectedSpotIds: [String] = []
+    @State private var customSpotLabels: [String] = []
+    @State private var spotQuery = ""
+    @FocusState private var spotFieldFocused: Bool
+    @State private var descriptionText = ""
+    @FocusState private var descriptionFocused: Bool
+    @EnvironmentObject private var locationService: LocationService
 
     @EnvironmentObject var routeStore: RouteStore
 
@@ -38,21 +64,26 @@ struct RegisterTripView: View {
     private var canCreate: Bool { selectedDest != nil || selectedPlace != nil || prefilledDestinationId != nil }
 
     var body: some View {
+        ScrollViewReader { scrollProxy in
         ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 0) {
 
+                        if isPublishMode {
+                            publishHeader
+                        } else {
                         // Cabecera como "Tus trips" (Inicio es la base).
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Nuevo trip")
+                            Text(heading)
                                 .font(.system(.largeTitle).weight(.bold))
                                 .foregroundStyle(Color.brand)
                         }
                         .padding(.horizontal, Spacing.edge)
                         .padding(.top, Spacing.sm)
                         .padding(.bottom, Spacing.lg)
+                        }
 
                         // ── Destination ─────────────────────────
-                        sectionLabel("¿Dónde estás?", icon: "mappin.and.ellipse")
+                        sectionLabel(heading == "Nuevo trip" ? "¿Dónde estás?" : "Destino", icon: "mappin.and.ellipse")
 
                         // Search field
                         HStack(spacing: Spacing.sm) {
@@ -256,6 +287,9 @@ struct RegisterTripView: View {
                             .padding(.horizontal, Spacing.edge)
                         }
 
+                        if isPublishMode { publishExtras }
+
+                        if !isPublishMode {
                         // ── CTA al final del scroll ─────────────────
                         Button {
                             guard canCreate, !isCreating else { return }
@@ -266,7 +300,7 @@ struct RegisterTripView: View {
                                 if isCreating {
                                     ProgressView().tint(Color.inkInverse).scaleEffect(0.8)
                                 } else {
-                                    Text("Crear trip")
+                                    Text(submitTitle)
                                         .font(BT.footnoteBold)
                                     Image(systemName: "arrow.right")
                                         .font(.system(size: 13, weight: .bold))
@@ -282,9 +316,39 @@ struct RegisterTripView: View {
                         .padding(.horizontal, Spacing.edge)
                         .padding(.top, Spacing.xl)
                         .padding(.bottom, Spacing.xl)
+                        }
                     }
         }
+        .scrollDismissesKeyboard(.interactively)
+        // Al buscar un sitio, las sugerencias quedan a la vista encima del
+        // botón fijo de publicar (Keyla, 28 Nov 2026).
+        .onChange(of: spotQuery) { _, _ in scrollToSpotEnd(scrollProxy) }
+        .onChange(of: spotFieldFocused) { _, f in if f { scrollToSpotEnd(scrollProxy) } }
+        }
         .background(Color.canvas)
+        .safeAreaInset(edge: .bottom) {
+            // Al publicar, el botón siempre a la vista (Keyla, 28 Nov 2026).
+            if isPublishMode {
+                Button {
+                    guard canCreate, !isCreating else { return }
+                    Haptic.medium()
+                    createTrip()
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(submitTitle).font(BT.footnoteBold)
+                        Image(systemName: "arrow.right").font(.system(size: 13, weight: .bold))
+                    }
+                    .frame(maxWidth: .infinity).frame(minHeight: 52)
+                    .background(canCreate ? Color.brand : Color.inkMuted.opacity(0.2))
+                    .foregroundStyle(canCreate ? Color.inkInverse : Color.inkMuted)
+                    .clipShape(Capsule())
+                }
+                .disabled(!canCreate || isCreating)
+                .padding(.horizontal, Spacing.edge)
+                .padding(.top, Spacing.sm).padding(.bottom, Spacing.sm)
+                .background(Color.canvas)
+            }
+        }
         .overlay {
             if isCreating {
                 ZStack {
@@ -316,6 +380,18 @@ struct RegisterTripView: View {
             }
             await prefillCurrentLocation()
         }
+        // Vista previa = el MISMO visor de Comunidad (Keyla, 28 Nov 2026):
+        // deslizar, zoom y cerrar se comportan igual que al publicarlo.
+        .fullScreenCover(item: $previewJourney) { j in
+            // Igual que Comunidad: zoom nativo de iOS desde la tarjeta (Keyla, 28 Nov 2026).
+            {
+                var v = StoryViewerSheet(journeys: [j], start: j, systemDismiss: PhotoZoom.systemAvailable)
+                v.hidesStatusBar = false
+                return v
+            }()
+                .photoZoomDestination(id: "preview-\(previewIndex)", in: previewZoom)
+        }
+        .task(id: isPublishMode) { if isPublishMode, me == nil { me = try? await APIClient.shared.fetchCurrentUser() } }
         .alert("No pudimos crear tu trip", isPresented: $showCreateError) {
             Button("Reintentar") { createTrip() }
             Button("Cancelar", role: .cancel) {}
@@ -410,6 +486,303 @@ struct RegisterTripView: View {
 
     // MARK: – Create trip via buddy-core
 
+    /// Destino elegido para listar sus sitios.
+    private var currentDestinationId: String? { selectedDest?.id ?? prefilledDestinationId }
+
+    @ViewBuilder
+    private var publishExtras: some View {
+        VStack(alignment: .leading, spacing: Spacing.md) {
+            // Descripción (opcional), hasta 300 caracteres.
+            VStack(alignment: .leading, spacing: 8) {
+                optionalLabel("Descripción", icon: "pencil")
+                TextField("Cuenta en pocas palabras cómo fue tu trip…", text: $descriptionText, axis: .vertical)
+                    .lineLimit(4...6)
+                    .font(BT.callout).foregroundStyle(Color.ink)
+                    .focused($descriptionFocused)
+                    .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 30)
+                    .background(Color.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(alignment: .bottomTrailing) {
+                        Text("\(descriptionText.count)/280").font(BT.caption1).foregroundStyle(Color.inkMuted)
+                            .padding(12)
+                    }
+                    .onChange(of: descriptionText) { _, t in
+                        if t.count > 280 { descriptionText = String(t.prefix(280)) }
+                    }
+            }
+            // Sitios destacados (Keyla, 28 Nov 2026): un buscador. Sugiere los
+            // sitios de Buddy del destino (más cercanos primero) y, si no está,
+            // "Agregar «…»" lo guarda como etiqueta solo de este trip.
+            VStack(alignment: .leading, spacing: 10) {
+                optionalLabel("Sitios destacados", icon: "storefront")
+                if !selectedSpotIds.isEmpty || !customSpotLabels.isEmpty {
+                    FlowLayout(spacing: 8) {
+                        ForEach(selectedSpotIds, id: \.self) { id in
+                            if let sp = spots.first(where: { $0.id == id }) {
+                                selectedChip(sp.name) { selectedSpotIds.removeAll { $0 == id } }
+                            }
+                        }
+                        ForEach(customSpotLabels, id: \.self) { label in
+                            selectedChip(label) { customSpotLabels.removeAll { $0 == label } }
+                        }
+                    }
+                }
+                if spotCount < 10 {
+                    HStack(spacing: Spacing.sm) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(Color.inkMuted).font(.system(size: 15))
+                        TextField("Busca o agrega un sitio", text: $spotQuery)
+                            .font(BT.callout)
+                            // Nombres de lugares: sin autocorrector ("Cascada" no es "Cascade").
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.words)
+                            .focused($spotFieldFocused)
+                            .submitLabel(.done)
+                            .onSubmit { addTypedSpot() }
+                            .onChange(of: spotQuery) { _, t in if t.count > 60 { spotQuery = String(t.prefix(60)) } }
+                        if !spotQuery.isEmpty {
+                            Button { spotQuery = "" } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(Color.inkMuted)
+                            }
+                            .accessibilityLabel("Borrar búsqueda")
+                        }
+                    }
+                    .padding(.horizontal, 16).frame(height: 52)
+                    .background(Color.surface, in: Capsule())
+                    .cardShadow()
+                    if spotFieldFocused || !spotQuery.isEmpty { spotSuggestions }
+                    Color.clear.frame(height: 1).id("spotEnd")
+                } else {
+                    Text("Llegaste al máximo de 10 sitios.").font(BT.caption1).foregroundStyle(Color.inkMuted)
+                }
+            }
+        }
+        .padding(.horizontal, Spacing.edge)
+        .padding(.top, Spacing.lg)
+        .task(id: currentDestinationId) { await loadSpots() }
+    }
+
+    private func scrollToSpotEnd(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("spotEnd", anchor: .bottom) }
+        }
+    }
+
+    private var spotCount: Int { selectedSpotIds.count + customSpotLabels.count }
+
+    /// Sin tildes ni mayúsculas, para buscar "cafe" y encontrar "Café".
+    private func norm(_ s: String) -> String {
+        s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    private var spotMatches: [APIPlace] {
+        let q = norm(spotQuery)
+        let free = spots.filter { !selectedSpotIds.contains($0.id) }
+        return Array((q.isEmpty ? free : free.filter { norm($0.name).contains(q) }).prefix(5))
+    }
+
+    /// "Agregar «…»" solo si lo escrito no es ya un sitio de Buddy ni uno agregado.
+    private var canAddTyped: Bool {
+        let q = norm(spotQuery)
+        guard !q.isEmpty else { return false }
+        return !spots.contains { norm($0.name) == q } && !customSpotLabels.contains { norm($0) == q }
+    }
+
+    @ViewBuilder private var spotSuggestions: some View {
+        let rows = spotMatches
+        if !rows.isEmpty || canAddTyped {
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { i, sp in
+                    if i > 0 { Divider().padding(.leading, 44) }
+                    Button { Haptic.select(); pick(sp) } label: {
+                        HStack(spacing: 12) {
+                            LocationPin(size: 15).frame(width: 20)
+                            Text(sp.name).font(BT.callout).foregroundStyle(Color.ink).lineLimit(1)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16).frame(height: 48)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if canAddTyped {
+                    if !rows.isEmpty { Divider().padding(.leading, 44) }
+                    Button { Haptic.select(); addTypedSpot() } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Color.brand).frame(width: 20)
+                            Text("Agregar «\(spotQuery.trimmingCharacters(in: .whitespaces))»")
+                                .font(BT.footnoteBold).foregroundStyle(Color.brand).lineLimit(1)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16).frame(height: 48)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .background(Color.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .cardShadow()
+        }
+    }
+
+    private func pick(_ sp: APIPlace) {
+        guard spotCount < 10, !selectedSpotIds.contains(sp.id) else { return }
+        selectedSpotIds.append(sp.id)
+        spotQuery = ""
+        spotFieldFocused = true   // seguir agregando sin volver a tocar el campo
+    }
+
+    /// Lo escrito: si es un sitio de Buddy, se elige ese; si no, queda como etiqueta.
+    private func addTypedSpot() {
+        let text = spotQuery.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty, spotCount < 10 else { return }
+        if let sp = spots.first(where: { norm($0.name) == norm(text) }) { pick(sp); return }
+        if !customSpotLabels.contains(where: { norm($0) == norm(text) }) { customSpotLabels.append(text) }
+        spotQuery = ""
+        spotFieldFocused = true
+    }
+
+    private func selectedChip(_ title: String, remove: @escaping () -> Void) -> some View {
+        Button { Haptic.select(); remove() } label: {
+            HStack(spacing: 6) {
+                Text(title).font(BT.footnoteBold).lineLimit(1)
+                Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+            }
+            .foregroundStyle(Color.inkInverse)
+            .padding(.horizontal, 14).frame(height: 36)
+            .background(Color.brand, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Quitar \(title)")
+    }
+
+    private func optionalLabel(_ title: String, icon: String, optional: Bool = true) -> some View {
+        HStack(spacing: 12) {
+            AppIcon(name: icon, size: 17)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Color.brand)
+                .frame(width: 40, height: 40)
+                .background(Color.paleSage, in: RoundedRectangle(cornerRadius: 12))
+            Text(title).font(.system(.title3).weight(.bold)).foregroundStyle(Color.ink)
+                .accessibilityAddTraits(.isHeader)
+            if optional { Text("(opcional)").font(BT.footnote).foregroundStyle(Color.inkMuted) }
+        }
+    }
+
+    // MARK: – Publicar: cabecera y pre-visualización
+
+    @ViewBuilder
+    private var publishHeader: some View {
+        VStack(alignment: .leading, spacing: Spacing.lg) {
+            // Título grande como "Tus trips"; sin ícono (Keyla, 28 Nov 2026).
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Publica tu trip")
+                    .font(.system(.largeTitle).weight(.bold))
+                    .foregroundStyle(Color.brand)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Comparte tu viaje con la comunidad.")
+                    .font(BT.subhead).foregroundStyle(Color.inkMuted)
+            }
+            if !previewPhotos.isEmpty {
+                VStack(spacing: 10) {
+                    previewCollage
+                    Text("Así se verá en Comunidad")
+                        .font(BT.caption1).foregroundStyle(Color.inkMuted)
+                }
+                .padding(.top, Spacing.sm)
+            }
+        }
+        .padding(.horizontal, Spacing.edge)
+        .padding(.top, Spacing.sm)
+        .padding(.bottom, Spacing.lg)
+    }
+
+    /// Las portadas como las tarjetas de "Trips publicados" (Keyla, 28 Nov 2026).
+    private var previewCollage: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(previewPhotos.indices, id: \.self) { i in
+                    // Igual que las tarjetas de Comunidad (StoryCarouselCard): botón
+                    // .pressable que abre el visor directo, zoom en el botón y la
+                    // sombra FUERA de la fuente del zoom; con la sombra dentro, la
+                    // foto volvía a un marco más grande y "vibraba" al llegar.
+                    Button {
+                        Haptic.light()
+                        previewIndex = i
+                        previewJourney = makePreviewJourney()
+                    } label: {
+                        Image(uiImage: previewPhotos[i]).resizable().scaledToFill()
+                            .frame(width: 168, height: 210)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.pressable)
+                    .photoZoomSource(id: "preview-\(i)", in: previewZoom)
+                    .cardShadow()
+                    .accessibilityLabel("Ver portada \(i + 1)")
+                }
+            }
+            .padding(.horizontal, Spacing.edge)
+            // Centrado cuando cabe; si hay más portadas, se desliza.
+            .frame(minWidth: UIScreen.main.bounds.width)
+        }
+        .padding(.horizontal, -Spacing.edge)
+    }
+
+    /// Arma la publicación tal como la mandará el servidor, con las fotos locales
+    /// en la caché de imágenes, para abrirla en el visor real.
+    private func makePreviewJourney() -> APIJourney? {
+        let token = previewToken
+        let urls: [String] = previewPhotos.enumerated().compactMap { i, img in
+            guard let u = URL(string: "https://preview.buddy.local/\(token)/\(i).jpg") else { return nil }
+            ImageCache.shared.set(img, for: u)
+            return u.absoluteString
+        }
+        let t = searchText.trimmingCharacters(in: .whitespaces)
+        let dest = selectedDest?.name ?? selectedPlace?.title ?? (t.isEmpty ? "Mi viaje" : t)
+        let names = selectedSpotIds.compactMap { id in spots.first { $0.id == id }?.name } + customSpotLabels
+        let desc = descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var json: [String: Any] = [
+            "id": "preview-\(token)", "status": "completed",
+            "destination": ["id": NSNull(), "name": dest, "city": dest],
+            "users": ["full_name": me?.fullName ?? "Tú", "avatar_url": me?.avatarUrl ?? NSNull()],
+            "page_thumbs": urls,
+            "spot_names": names,
+        ]
+        if !desc.isEmpty { json["description"] = desc }
+        do {
+            let data = try JSONSerialization.data(withJSONObject: json)
+            return try JSONDecoder.buddy.decode(APIJourney.self, from: data)
+        } catch {
+            dlog("[RegisterTrip] vista previa no se pudo armar: \(error)")
+            return nil
+        }
+    }
+
+    /// Lugar que verá la comunidad: "Villa Rica · Plaza de Villa Rica, Aneczú".
+    private var previewPlaceName: String {
+        let t = searchText.trimmingCharacters(in: .whitespaces)
+        let dest = selectedDest?.name ?? selectedPlace?.title ?? (t.isEmpty ? "Mi viaje" : t)
+        let names = selectedSpotIds.compactMap { id in spots.first { $0.id == id }?.name } + customSpotLabels
+        return TripPlaceLine.make(destination: dest, spots: names)
+    }
+
+    private func loadSpots() async {
+        guard let dest = currentDestinationId, dest != spotsForDestination else { return }
+        let list = (try? await APIClient.shared.fetchPlaces(destinationId: dest)) ?? []
+        await MainActor.run {
+            spotsForDestination = dest
+            // Más cercanos primero (sin ubicación: orden del servidor).
+            let here = locationService.userLocation
+            spots = list.filter { $0.active != false }.sorted { a, b in
+                guard let here else { return false }
+                return here.distance(from: CLLocation(latitude: a.lat, longitude: a.lng))
+                     < here.distance(from: CLLocation(latitude: b.lat, longitude: b.lng))
+            }
+            selectedSpotIds.removeAll { id in !spots.contains { $0.id == id } }
+        }
+    }
+
     private func createTrip() {
         // Resolver qué enviar al backend según el origen del lugar seleccionado
         var destinationId: String? = selectedDest?.id ?? prefilledDestinationId
@@ -442,9 +815,12 @@ struct RegisterTripView: View {
                 let journey = try await APIClient.shared.createJourney(
                     destinationId: destinationId,
                     placeId:       placeId,
+                    spotIds:       isPublishMode ? selectedSpotIds : [],
+                    spotLabels:    isPublishMode ? customSpotLabels : [],
                     osmId:         osmId,
                     lat:           lat,
                     lng:           lng,
+                    description:   isPublishMode ? descriptionText.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
                     arrivalAt:     quickOption == .here ? nil : selectedDate,
                     knowsHowToGet: quickOption == .here ? nil : knowsHowToGet,
                     hasLodging:    quickOption == .here ? nil : hasLodging
@@ -779,5 +1155,14 @@ struct QuickOptionCard: View {
         .buttonStyle(.pressable)
         .accessibilityLabel(subtitle.isEmpty ? title : "\(title), \(subtitle)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+
+/// Línea del lugar en el visor (Keyla, 28 Nov 2026): "Villa Rica · Plaza, Aneczú".
+enum TripPlaceLine {
+    static func make(destination: String, spots: [String]) -> String {
+        let s = spots.filter { !$0.isEmpty && $0 != destination }
+        return s.isEmpty ? destination : "\(destination) · \(s.joined(separator: ", "))"
     }
 }

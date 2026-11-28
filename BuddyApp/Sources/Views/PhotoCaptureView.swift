@@ -16,6 +16,14 @@ struct PhotoCaptureView: View {
     @State private var loadingGallery = false
     @State private var showGallery = false
     @State private var galleryError = false
+    /// Fotos tomadas en esta sesión de cámara (modo varias fotos): la cámara
+    /// sigue abierta y se terminan con "Listo" (Keyla, 28 Nov 2026).
+    @State private var shots: [CapturedShot] = []
+    @State private var flash = false
+    @State private var confirmDiscard = false
+    @State private var shutterHaptic = UIImpactFeedbackGenerator(style: .medium)
+    private var continuous: Bool { maxCount > 1 }
+    private var remaining: Int { max(0, maxCount - shots.count) }
 
     var body: some View {
         ZStack {
@@ -42,15 +50,50 @@ struct PhotoCaptureView: View {
 
             VStack {
                 HStack {
-                    Button { dismiss() } label: {
+                    Button { if shots.isEmpty { dismiss() } else { confirmDiscard = true } } label: {
                         Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
                             .frame(width: 44, height: 44).background(.black.opacity(0.35), in: Circle())
                     }
                     .accessibilityLabel("Cerrar")
                     Spacer()
+                    if !shots.isEmpty {
+                        Button { finish([]) } label: {
+                            Text("Listo (\(shots.count))").font(BT.footnoteBold).foregroundStyle(Color.ink)
+                                .padding(.horizontal, 18).frame(height: 44).background(.white, in: Capsule())
+                        }
+                        .accessibilityLabel("Listo, \(shots.count) fotos")
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    }
                 }
                 .padding(.horizontal, 16).padding(.top, 8)
                 Spacer()
+                if !shots.isEmpty {
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(shots) { shot in
+                                    ZStack(alignment: .topTrailing) {
+                                        Image(uiImage: shot.thumb).resizable().scaledToFill()
+                                            .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 10))
+                                        Button { withAnimation(.snappy(duration: 0.2)) { shots.removeAll { $0.id == shot.id } } } label: {
+                                            Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                                                .frame(width: 22, height: 22).background(.black.opacity(0.6), in: Circle())
+                                        }
+                                        .padding(3)
+                                        .accessibilityLabel("Quitar foto")
+                                    }
+                                    .id(shot.id)
+                                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+                                }
+                            }
+                            .padding(.horizontal, 24).padding(.top, 8)
+                        }
+                        .onChange(of: shots.count) { _, _ in
+                            if let last = shots.last { withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(last.id, anchor: .trailing) } }
+                        }
+                    }
+                    .padding(.bottom, 12)
+                }
                 HStack {
                     // Galería en la misma pantalla.
                     // Botón propio + photosPicker(isPresented:): responde aunque la pantalla
@@ -65,14 +108,14 @@ struct PhotoCaptureView: View {
                     }
                     .accessibilityLabel("Elegir de la galería")
                     Spacer()
-                    Button { camera.capture() } label: {
+                    Button { shoot() } label: {
                         ZStack {
                             Circle().stroke(.white, lineWidth: 4).frame(width: 78, height: 78)
                             Circle().fill(.white).frame(width: 64, height: 64)
                         }
                     }
-                    .disabled(camera.state != .running || camera.capturing)
-                    .opacity(camera.state == .running ? 1 : 0.4)
+                    .disabled(camera.state != .running || camera.capturing || remaining == 0)
+                    .opacity(camera.state == .running && remaining > 0 ? 1 : 0.4)
                     .accessibilityLabel("Tomar foto")
                     Spacer()
                     Button { camera.flip() } label: {
@@ -87,11 +130,19 @@ struct PhotoCaptureView: View {
                 .padding(.horizontal, 24).padding(.bottom, 24)
             }
 
-            if loadingGallery || camera.capturing {
+            // Destello del obturador: respuesta inmediata, sin esperar el procesamiento.
+            Color.white.opacity(flash ? 0.55 : 0).ignoresSafeArea().allowsHitTesting(false)
+
+            if loadingGallery {
                 ProgressView().tint(.white).controlSize(.large)
             }
         }
-        .photosPicker(isPresented: $showGallery, selection: $galleryItems, maxSelectionCount: max(1, maxCount), matching: .images)
+        .animation(.snappy(duration: 0.2), value: shots.count)
+        .confirmationDialog("¿Descartar \(shots.count == 1 ? "la foto" : "las \(shots.count) fotos")?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Descartar", role: .destructive) { shots = []; dismiss() }
+            Button("Seguir tomando fotos", role: .cancel) {}
+        }
+        .photosPicker(isPresented: $showGallery, selection: $galleryItems, maxSelectionCount: max(1, remaining), matching: .images)
         // Sin cámara (o sin permiso), la galería se abre sola.
         .onChange(of: camera.state) { _, st in
             if st == .unavailable || st == .denied { showGallery = true }
@@ -101,12 +152,19 @@ struct PhotoCaptureView: View {
             Button("Cerrar", role: .cancel) {}
         } message: { Text("Puede estar guardada en iCloud y no se pudo descargar. Revisa tu conexión y prueba otra vez, o elige otra foto.") }
         .statusBarHidden()
-        .task { await camera.start() }
-        .onDisappear { camera.stop() }
-        .onChange(of: camera.captured) { _, data in
-            guard let data else { return }
-            onPick([data]); dismiss()
+        .task {
+            shutterHaptic.prepare()
+            camera.onShot = { data, thumb in
+                if continuous {
+                    shots.append(CapturedShot(data: data, thumb: thumb))
+                    if shots.count >= maxCount { finish([]) }
+                } else {
+                    onPick([data]); dismiss()
+                }
+            }
+            await camera.start()
         }
+        .onDisappear { camera.stop() }
         .onChange(of: galleryItems) { _, items in
             guard !items.isEmpty else { return }
             loadingGallery = true
@@ -118,18 +176,51 @@ struct PhotoCaptureView: View {
                 loadingGallery = false
                 // Vaciar la selección: si una foto falla, volver a elegirla sí cuenta (Keyla, 26 Nov 2026).
                 galleryItems = []
-                if !out.isEmpty { onPick(out); dismiss() }
-                else { galleryError = true }
+                if out.isEmpty { galleryError = true; return }
+                if continuous {
+                    // La galería se suma a la tira y la cámara sigue abierta (Keyla, 28 Nov 2026):
+                    // se pueden juntar fotos tomadas y de la galería; se termina con "Listo".
+                    let thumbs = await Task.detached(priority: .userInitiated) {
+                        out.map { ImageDownsample.image($0, maxPixel: 240) }
+                    }.value
+                    for (d, t) in zip(out, thumbs) where shots.count < maxCount {
+                        shots.append(CapturedShot(data: d, thumb: t ?? UIImage()))
+                    }
+                } else {
+                    finish(out)
+                }
             }
         }
     }
 
+    /// Obturador (Keyla, 28 Nov 2026): vibración y destello AL TOCAR, no cuando
+    /// la foto termina de procesarse; la foto se procesa fuera del hilo principal.
+    private func shoot() {
+        guard camera.state == .running, !camera.capturing, remaining > 0 else { return }
+        shutterHaptic.impactOccurred()
+        shutterHaptic.prepare()
+        flash = true
+        withAnimation(.easeOut(duration: 0.18)) { flash = false }
+        camera.capture()
+    }
+
+    /// Entrega las fotos tomadas (y las de la galería) y cierra.
+    private func finish(_ extra: [Data]) {
+        let all = shots.map(\.data) + extra
+        shots = []
+        if !all.isEmpty { onPick(all) }
+        dismiss()
+    }
+
     /// Carga una foto de la galería: primero como datos y, si no se puede leer
     /// (algunas fotos HEIC, Live Photos o de iCloud), como archivo de imagen.
+    /// La reducción a JPEG corre fuera del hilo principal.
     static func loadJPEG(_ item: PhotosPickerItem) async -> Data? {
-        if let d = try? await item.loadTransferable(type: Data.self), let j = jpeg(d) { return j }
+        if let d = try? await item.loadTransferable(type: Data.self),
+           let j = await Task.detached(priority: .userInitiated, operation: { ImageDownsample.jpeg(d) }).value { return j }
         if let f = try? await item.loadTransferable(type: PickedImageFile.self),
-           let d = try? Data(contentsOf: f.url), let j = jpeg(d) { return j }
+           let d = try? Data(contentsOf: f.url),
+           let j = await Task.detached(priority: .userInitiated, operation: { ImageDownsample.jpeg(d) }).value { return j }
         return nil
     }
 
@@ -177,14 +268,22 @@ extension View {
 final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
     enum State { case starting, running, denied, unavailable }
     @Published var state: State = .starting
+    /// true solo mientras el sensor toma la foto; el procesamiento no bloquea la siguiente.
     @Published var capturing = false
-    @Published var captured: Data? = nil
+    /// Foto lista: JPEG (máx. 1600 px) y miniatura para la tira.
+    var onShot: ((Data, UIImage) -> Void)?
+    private let processing = DispatchQueue(label: "buddy.camera.processing", qos: .userInitiated)
     let session = AVCaptureSession()
     private let output = AVCapturePhotoOutput()
     private var position: AVCaptureDevice.Position = .back
     private let queue = DispatchQueue(label: "buddy.camera")
 
     func start() async {
+        #if targetEnvironment(simulator)
+        // El simulador no tiene cámara: una cámara de prueba para revisar el flujo
+        // (obturador, tira de miniaturas, "Listo"). Nunca llega a un teléfono.
+        state = .running; return
+        #endif
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized: break
         case .notDetermined:
@@ -225,16 +324,70 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
     }
 
     func capture() {
+        guard !capturing else { return }
         capturing = true
-        output.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
+        #if targetEnvironment(simulator)
+        let n = Int.random(in: 0...359)
+        capturing = false   // como la cámara real: el sensor queda libre antes de procesar
+        processing.async {
+            let img = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 1600)).image { c in
+                UIColor(hue: CGFloat(n) / 360, saturation: 0.5, brightness: 0.8, alpha: 1).setFill()
+                c.fill(CGRect(x: 0, y: 0, width: 1200, height: 1600))
+                ("Foto de prueba \(n)" as NSString).draw(at: CGPoint(x: 80, y: 760), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 90), .foregroundColor: UIColor.white])
+            }
+            guard let raw = img.jpegData(compressionQuality: 0.9), let jpeg = ImageDownsample.jpeg(raw),
+                  let thumb = ImageDownsample.image(raw, maxPixel: 240) else { return }
+            Task { @MainActor in self.onShot?(jpeg, thumb) }
+        }
+        return
+        #endif
+        let settings = AVCapturePhotoSettings()
+        // Prioriza la rapidez del disparo sin bajar del equilibrio estándar.
+        settings.photoQualityPrioritization = output.maxPhotoQualityPrioritization == .quality ? .balanced : output.maxPhotoQualityPrioritization
+        output.capturePhoto(with: settings, delegate: self)
     }
 
     nonisolated func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-        let data = photo.fileDataRepresentation()
-        Task { @MainActor in
-            self.capturing = false
-            if let data, let img = UIImage(data: data), let j = PhotoCaptureView.jpeg(img) { self.captured = j }
+        let raw = photo.fileDataRepresentation()
+        // Ya se puede tomar la siguiente: lo que sigue no toca el hilo principal.
+        Task { @MainActor in self.capturing = false }
+        guard let raw else { return }
+        processing.async {
+            // Una sola lectura con ImageIO: sin decodificar la foto completa ni redibujarla.
+            guard let jpeg = ImageDownsample.jpeg(raw),
+                  let thumb = ImageDownsample.image(raw, maxPixel: 240) else { return }
+            Task { @MainActor in self.onShot?(jpeg, thumb) }
         }
+    }
+}
+
+/// Una foto tomada en la sesión de cámara.
+struct CapturedShot: Identifiable {
+    let id = UUID()
+    let data: Data
+    let thumb: UIImage
+}
+
+/// Reducción de fotos con ImageIO, segura fuera del hilo principal: lee la foto
+/// ya reducida (sin decodificarla completa) y la codifica en JPEG 0.8, máx. 1600 px.
+enum ImageDownsample {
+    static func cgImage(_ data: Data, maxPixel: Int) -> CGImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel] as CFDictionary)
+    }
+    static func image(_ data: Data, maxPixel: Int) -> UIImage? {
+        cgImage(data, maxPixel: maxPixel).map { UIImage(cgImage: $0) }
+    }
+    static func jpeg(_ data: Data, maxPixel: Int = 1600, quality: CGFloat = 0.8) -> Data? {
+        guard let cg = cgImage(data, maxPixel: maxPixel) else { return nil }
+        let out = NSMutableData()
+        guard let dst = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dst, cg, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        return CGImageDestinationFinalize(dst) ? out as Data : nil
     }
 }
 

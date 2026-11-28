@@ -81,11 +81,19 @@ struct CompartirLugarSheet: View {
     /// Con esto, el mapa devuelve un borrador en vez de crear el lugar y el journey.
     var onDraft: ((RecommendDraft) -> Void)? = nil
 
+    /// Abre directo en el mapa (el formulario ya muestra los cercanos; 28 Nov 2026).
+    var startsOnMap = false
+
     init(onOpenPlace: ((APIPlaceCard) -> Void)? = nil, onDraft: ((RecommendDraft) -> Void)? = nil,
-         onCreated: @escaping (APIJourney) -> Void) {
+         startsOnMap: Bool = false, onCreated: @escaping (APIJourney) -> Void) {
         self.onOpenPlace = onOpenPlace
         self.onDraft = onDraft
+        self.startsOnMap = startsOnMap
         self.onCreated = onCreated
+        _step = State(initialValue: startsOnMap ? .map : .choose)
+        if startsOnMap, let l = LocationService.current?.userLocation {
+            _mapStart = State(initialValue: (l.coordinate.latitude, l.coordinate.longitude))
+        }
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -130,7 +138,8 @@ struct CompartirLugarSheet: View {
                 // en el mapa vuelve al paso 1; en el paso 1 cierra.
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button {
-                        if step == .choose { dismiss() } else { withAnimation { step = .choose } }
+                        if step == .choose || (startsOnMap && step == .map) { dismiss() }
+                        else { withAnimation { step = startsOnMap ? .map : .choose } }
                     } label: {
                         Image(systemName: "chevron.left").fontWeight(.semibold)
                     }
@@ -1387,5 +1396,276 @@ extension APINearbySpot {
                      coverAuthorName: nil, coverAuthorAvatarUrl: nil,
                      category: nil, photoCount: 0, isNew: false, buddyCount: 0, buddies: [],
                      status: status)
+    }
+}
+
+// MARK: - Recomienda un lugar (formulario único)
+
+/// "Recomienda un lugar" en una sola pantalla (Keyla, 28 Nov 2026), con las
+/// mismas piezas que "Publica tu trip": título grande, Lugar, Fotos,
+/// Comentario (opcional) y el botón fijo abajo. El lugar se elige con el
+/// selector de siempre (cercanos, mapa, "no encontramos este lugar"); nada se
+/// crea en el servidor hasta tocar "Recomendar".
+struct RecomendarLugarView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var place: RecommendDraft? = nil
+    @State private var showPicker = false
+    @State private var pickedCard: APIPlaceCard? = nil
+    @State private var pickedDraft: RecommendDraft? = nil
+    @State private var nearby: [APINearbySpot] = []
+    @State private var photos: [UIImage] = []
+    @State private var showCapture = false
+    @State private var comment = ""
+    @FocusState private var commentFocused: Bool
+    private let maxPhotos = 10
+
+    private var canRecommend: Bool { place != nil && !photos.isEmpty }
+
+    /// Lo que falta, en una frase: el botón dice por qué no se puede tocar aún.
+    private var missingHint: String? {
+        if place == nil && photos.isEmpty { return "Elige un lugar y agrega al menos una foto" }
+        if place == nil { return "Elige el lugar que quieres recomendar" }
+        if photos.isEmpty { return "Agrega al menos una foto" }
+        return nil
+    }
+
+    private let photoColumns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8),
+                                GridItem(.flexible(), spacing: 8)]
+
+    // Rediseño "diario de viaje" (Keyla, 28 Nov 2026): sin íconos decorativos,
+    // jerarquía con tipografía y espacio; la foto y el nombre primero.
+    var body: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 36) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Recomienda un lugar")
+                            .font(.system(.largeTitle).weight(.bold))
+                            .foregroundStyle(Color.brand)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Comparte ese lugar que vale la pena descubrir.")
+                            .font(BT.callout).foregroundStyle(Color.inkMuted)
+                    }
+                    .padding(.top, Spacing.sm)
+
+                    // 1. El lugar
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            sectionTitle("¿Qué lugar quieres recomendar?")
+                            if let p = place {
+                                (Text("Recomiendas ").foregroundColor(Color.inkMuted)
+                                 + Text(p.title).foregroundColor(Color.brand).bold())
+                                    .font(BT.subhead).lineLimit(1)
+                                    .accessibilityLabel("Lugar elegido: \(p.title)")
+                            }
+                        }
+                        if !nearby.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(alignment: .top, spacing: 12) {
+                                    ForEach(nearby.prefix(8)) { spot in
+                                        placeCard(spot)
+                                    }
+                                }
+                                .padding(.horizontal, Spacing.edge).padding(.vertical, 4)
+                            }
+                            .scrollTargetBehavior(.viewAligned)
+                            .padding(.horizontal, -Spacing.edge)
+                        }
+                        Button { Haptic.light(); showPicker = true } label: {
+                            HStack(spacing: 6) {
+                                Text(nearby.isEmpty ? "Buscar el lugar en el mapa" : "Buscar otro lugar en el mapa")
+                                Image(systemName: "arrow.right").font(.system(size: 12, weight: .semibold))
+                            }
+                            .font(BT.footnoteBold).foregroundStyle(Color.brand)
+                            .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // 2. Las fotos
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            sectionTitle("Tus fotos")
+                            if photos.isEmpty {
+                                Text("Las fotos reales ayudan a otros a decidir.")
+                                    .font(BT.subhead).foregroundStyle(Color.inkMuted)
+                            }
+                        }
+                        LazyVGrid(columns: photoColumns, alignment: .leading, spacing: 8) {
+                            ForEach(photos.indices, id: \.self) { i in
+                                Color.clear
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .overlay { Image(uiImage: photos[i]).resizable().scaledToFill() }
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(alignment: .topTrailing) {
+                                        Button { withAnimation(.snappy) { _ = photos.remove(at: i) } } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundStyle(.white)
+                                                .frame(width: 24, height: 24)
+                                                .background(.black.opacity(0.5), in: Circle())
+                                                .frame(width: 44, height: 44)
+                                        }
+                                        .accessibilityLabel("Quitar foto \(i + 1)")
+                                    }
+                            }
+                            if photos.count < maxPhotos {
+                                Button { showCapture = true } label: {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(Color.border, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                                        .aspectRatio(1, contentMode: .fit)
+                                        .overlay {
+                                            VStack(spacing: 4) {
+                                                Image(systemName: "plus").font(.system(size: 18, weight: .regular))
+                                                Text(photos.isEmpty ? "Agregar" : "Más").font(BT.caption1)
+                                            }
+                                            .foregroundStyle(Color.brand)
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Agregar fotos")
+                            }
+                        }
+                    }
+
+                    // 3. Comentario (opcional): se guarda como descripción de la recomendación.
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            sectionTitle("Cuéntanos más")
+                            Text("opcional").font(BT.footnote).foregroundStyle(Color.inkMuted)
+                        }
+                        TextField("Qué te gustó de este lugar…", text: $comment, axis: .vertical)
+                            .lineLimit(3...6)
+                            .font(BT.callout).foregroundStyle(Color.ink)
+                            .focused($commentFocused)
+                            .padding(16).padding(.bottom, 14)
+                            .background(Color.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.border, lineWidth: 1))
+                            .overlay(alignment: .bottomTrailing) {
+                                if !comment.isEmpty {
+                                    Text("\(comment.count)/280").font(BT.caption2).foregroundStyle(Color.inkMuted)
+                                        .padding(10)
+                                }
+                            }
+                            .onChange(of: comment) { _, t in if t.count > 280 { comment = String(t.prefix(280)) } }
+                    }
+                }
+                .padding(.horizontal, Spacing.edge)
+                .padding(.bottom, Spacing.xl)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.canvas)
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 6) {
+                    if let missingHint {
+                        Text(missingHint).font(BT.caption1).foregroundStyle(Color.inkMuted)
+                    }
+                    Button {
+                        Haptic.medium()
+                        recommend()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("Recomendar lugar").font(BT.footnoteBold)
+                        }
+                        .frame(maxWidth: .infinity).frame(minHeight: 52)
+                        .background(canRecommend ? Color.brand : Color.inkMuted.opacity(0.2))
+                        .foregroundStyle(canRecommend ? Color.inkInverse : Color.inkMuted)
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canRecommend)
+                }
+                .padding(.horizontal, Spacing.edge)
+                .padding(.vertical, Spacing.sm)
+                .background(Color.canvas)
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: { Image(systemName: "chevron.left").fontWeight(.semibold) }
+                        .accessibilityLabel("Volver")
+                }
+            }
+            .toolbarBackground(.hidden, for: .navigationBar)
+        }
+        // El selector de siempre: cercanos, mapa o "no encontramos este lugar".
+        .sheet(isPresented: $showPicker, onDismiss: {
+            if let c = pickedCard { place = RecommendDraft(title: c.name, spotId: c.id); pickedCard = nil }
+            if let d = pickedDraft { place = d; pickedDraft = nil }
+        }) {
+            CompartirLugarSheet(onOpenPlace: { card in pickedCard = card },
+                                onDraft: { d in pickedDraft = d }, startsOnMap: true) { _ in }
+        }
+        .task {
+            guard nearby.isEmpty, let l = LocationService.current?.userLocation else { return }
+            nearby = (try? await APIClient.shared.fetchNearbySpots(lat: l.coordinate.latitude,
+                                                                   lng: l.coordinate.longitude)) ?? []
+        }
+        .photoCapture(isPresented: $showCapture, maxCount: max(1, maxPhotos - photos.count)) { datas in
+            let maxPx = CanvasViewModel.maxImagePx
+            Task {
+                let imgs = await Task.detached(priority: .userInitiated) {
+                    datas.compactMap { UIImage(data: $0)?.limitedToMaxDimension(maxPx) }
+                }.value
+                photos.append(contentsOf: imgs.prefix(maxPhotos - photos.count))
+            }
+        }
+    }
+
+    private func sectionTitle(_ t: String) -> some View {
+        Text(t).font(.system(.title3).weight(.semibold)).foregroundStyle(Color.ink)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// Foto y nombre, sin distancia; elegido = borde verde fino y un check pequeño.
+    private func placeCard(_ spot: APINearbySpot) -> some View {
+        let on = place?.spotId == spot.id
+        return Button {
+            Haptic.light()
+            withAnimation(.snappy) { place = on ? nil : RecommendDraft(title: spot.name, spotId: spot.id) }
+        } label: {
+            HomePlaceCard(card: spot.asPlaceCard, large: false, showsCategory: false, tall: true, showsDistance: false)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10).strokeBorder(on ? Color.brand : .clear, lineWidth: 2)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if on {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .bold)).foregroundStyle(Color.inkInverse)
+                            .frame(width: 24, height: 24).background(Color.brand, in: Circle())
+                            .padding(8)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
+                .opacity(place != nil && !on ? 0.6 : 1)
+        }
+        .buttonStyle(.pressable)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// Igual que RecomendarFotosView: crea el lugar (si es nuevo) y la
+    /// recomendación, guarda cada foto como página y publica en segundo plano;
+    /// el aviso de subida muestra el avance y permite reintentar.
+    private func recommend() {
+        guard let d = place, !photos.isEmpty else { return }
+        let imgs = photos
+        let text = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        dismiss()
+        Task {
+            var spotId = d.spotId
+            if spotId == nil, let name = d.newName {
+                spotId = try? await APIClient.shared.proposeSpot(name: name, lat: d.lat, lng: d.lng, categoryId: d.categoryId).id
+            }
+            guard let spotId,
+                  let j = try? await APIClient.shared.createJourney(spotId: spotId, description: text.isEmpty ? nil : text,
+                                                                    attachToTrip: false) else { return }
+            let pages = imgs.compactMap { MemoirPersistence.shared.photoPage($0, journeyId: j.id) }
+            guard !pages.isEmpty else { return }
+            MemoirPersistence.shared.save(pages, journeyId: j.id)
+            try? await APIClient.shared.publishJourney(journeyId: j.id, tripId: j.tripId, pages: pages)
+            await MainActor.run {
+                Haptic.success()
+                NotificationCenter.default.post(name: .journeyPublished, object: j.id)
+            }
+        }
     }
 }

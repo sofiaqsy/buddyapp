@@ -48,6 +48,7 @@ struct TripsView: View {
     // ConexionesView para gatear "Oportunidades para ayudar".
     @StateObject private var chatStore = ChatStore.shared
 
+    @State private var closeToProfileAfterEditor = false
     struct EditTarget: Identifiable {
         let id = UUID()
         let journey: APIJourney
@@ -231,6 +232,12 @@ struct TripsView: View {
                         selectedTripId = creado.id
                         popToSelf()
                         Task { await loadJourneys(trigger: "registerTrip") }
+                        // Directo al editor del trip con la cámara (Keyla, 28 Nov 2026);
+                        // al cerrarlo se vuelve al perfil, sin la pantalla intermedia.
+                        if embedded {
+                            closeToProfileAfterEditor = true
+                            editTarget = EditTarget(journey: creado, pageIndex: -1)
+                        }
                     }
                 }
             }
@@ -265,8 +272,14 @@ struct TripsView: View {
                 }
             }
         }
-        .fullScreenCover(item: $editTarget) { target in
-            TripEditorSheet(journey: target.journey, initialPage: target.pageIndex) {
+        .fullScreenCover(item: $editTarget, onDismiss: {
+            if closeToProfileAfterEditor {
+                closeToProfileAfterEditor = false
+                pathB.wrappedValue = NavigationPath()
+            }
+        }) { target in
+            TripEditorSheet(journey: target.journey, initialPage: target.pageIndex,
+                            isTripWorkspace: closeToProfileAfterEditor) {
                 Task { await loadJourneys(trigger: "sheetDismiss:editor") }
             }
         }
@@ -649,6 +662,57 @@ struct TripSelectorCard: View {
 
 // MARK: - TripFeedCard (Instagram-style)
 
+/// Trip borrador en el teléfono (Keyla, 28 Nov 2026): "Nuevo trip" abre la cámara
+/// y el editor sin pedir el lugar; las fotos se guardan aquí (sirve sin señal).
+/// El lugar se elige al publicar: ahí se crea el trip en el servidor, se mueven
+/// las fotos a su id y se publica.
+@MainActor
+final class TripDraftStore: ObservableObject {
+    static let shared = TripDraftStore()
+    private static let key = "tripDraftId"
+    @Published private(set) var draftId: String? = UserDefaults.standard.string(forKey: key)
+    @Published private(set) var hasPhotos = false
+
+    private init() {
+        refresh()
+        NotificationCenter.default.addObserver(forName: .memoirPageSaved, object: nil, queue: .main) { _ in
+            Task { @MainActor in TripDraftStore.shared.refresh() }
+        }
+    }
+
+    static func isDraft(_ id: String) -> Bool { id.hasPrefix("draft-") }
+
+    /// El borrador actual o uno nuevo.
+    func currentOrNew() -> APIJourney {
+        if let id = draftId { return Self.journey(id) }
+        let id = "draft-" + UUID().uuidString.lowercased()
+        draftId = id
+        UserDefaults.standard.set(id, forKey: Self.key)
+        return Self.journey(id)
+    }
+
+    /// El borrador como trip en curso, solo si ya tiene fotos.
+    var journeyWithPhotos: APIJourney? { (draftId != nil && hasPhotos) ? Self.journey(draftId!) : nil }
+
+    func refresh() {
+        guard let id = draftId else { hasPhotos = false; return }
+        hasPhotos = MemoirPersistence.shared.load(journeyId: id).contains { !$0.itemSnapshots.isEmpty }
+    }
+
+    /// Publicado (las fotos ya se movieron) o descartado.
+    func clear(deleteFiles: Bool) {
+        if deleteFiles, let id = draftId { MemoirPersistence.shared.deleteAll(journeyId: id) }
+        draftId = nil
+        hasPhotos = false
+        UserDefaults.standard.removeObject(forKey: Self.key)
+    }
+
+    static func journey(_ id: String) -> APIJourney {
+        let json = #"{"id":"\#(id)","status":"active"}"#
+        return try! JSONDecoder().decode(APIJourney.self, from: Data(json.utf8))
+    }
+}
+
 struct TripFeedCard: View {
     let journey: APIJourney
     var onEdit: (Int) -> Void
@@ -673,6 +737,10 @@ struct TripFeedCard: View {
     @State private var isCanceling = false
     @State private var showBlankPublishAlert = false
     @State private var hasBuddies: Bool = true
+    /// "Agregar fotos" directo al trip (Keyla, 28 Nov 2026): cámara + galería y las
+    /// fotos quedan en el trip, una por momento, sin pasar por el editor.
+    @State private var showQuickAdd = false
+    @State private var isAddingPhotos = false
 
     /// Hay al menos una portada con contenido real (no en blanco)
     private var hasPublishableContent: Bool {
@@ -722,6 +790,9 @@ struct TripFeedCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
 
+            // Agregar fotos directo (cámara con galería en la misma pantalla).
+            Color.clear.frame(height: 0)
+                .photoCapture(isPresented: $showQuickAdd, maxCount: 10) { datas in addPhotos(datas) }
             // — Trip header — tapping photo or name goes to the map
             Button(action: { onMapTap?() }) {
                 HStack(spacing: 10) {
@@ -784,7 +855,7 @@ struct TripFeedCard: View {
                             addMomentSlide
                                 .tag(pages.count)
                                 .contentShape(Rectangle())
-                                .onTapGesture { Haptic.light(); onEdit(-1) }
+                                .onTapGesture { Haptic.light(); showQuickAdd = true }
                         }
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
@@ -1034,12 +1105,23 @@ struct TripFeedCard: View {
                             .font(.system(size: 22, weight: .light))
                             .foregroundStyle(.white)
                     }
-                    Text("Agregar otro momento")
+                    Text("Agregar fotos")
                         .font(BT.footnoteBold)
                         .foregroundStyle(.white)
                 }
             }
+            .overlay { if isAddingPhotos { addingOverlay } }
             .clipped()
+    }
+
+    private var addingOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.45)
+            VStack(spacing: 8) {
+                ProgressView().tint(.white)
+                Text("Agregando fotos…").font(BT.footnoteBold).foregroundStyle(.white)
+            }
+        }
     }
 
     @ViewBuilder
@@ -1058,8 +1140,8 @@ struct TripFeedCard: View {
             .overlay(Color.black.opacity(0.35))
             .overlay {
                 VStack(spacing: Spacing.md) {
-                    // + button goes to editor
-                    Button { onEdit(-1) } label: {
+                    // + agrega fotos directo al trip (el editor es opcional: tocar una foto)
+                    Button { Haptic.light(); showQuickAdd = true } label: {
                         ZStack {
                             Circle()
                                 .strokeBorder(.white.opacity(0.7),
@@ -1081,15 +1163,56 @@ struct TripFeedCard: View {
                             .foregroundStyle(.white.opacity(0.8))
                             .multilineTextAlignment(.center)
                     }
+                    Button { Haptic.light(); showQuickAdd = true } label: {
+                        Label("Agregar fotos", systemImage: "photo.badge.plus")
+                            .font(BT.footnoteBold).foregroundStyle(Color.brand)
+                            .padding(.horizontal, 18).frame(height: 44)
+                            .background(.white, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(Spacing.lg)
             }
+            .overlay { if isAddingPhotos { addingOverlay } }
             .clipped()
             .contentShape(Rectangle())
-            .onTapGesture { if !isCompleted { Haptic.light(); onEdit(-1) } else { onMapTap?() } }
+            .onTapGesture { if !isCompleted { Haptic.light(); showQuickAdd = true } else { onMapTap?() } }
     }
 
     // MARK: - Logic
+
+    /// Cada foto se vuelve un momento del trip con la foto a página completa
+    /// (el mismo diseño que pone el editor a la primera foto) y se guarda al
+    /// instante. Editar (stickers, marcos, diseños) queda opcional: tocar el momento.
+    private func addPhotos(_ datas: [Data]) {
+        guard !datas.isEmpty else { return }
+        isAddingPhotos = true
+        let maxPx = CanvasViewModel.maxImagePx
+        let jId = journey.id
+        Task {
+            let images = await Task.detached(priority: .userInitiated) {
+                datas.compactMap { UIImage(data: $0)?.limitedToMaxDimension(maxPx) }
+            }.value
+            let book = TripBookViewModel(journeyId: jId)
+            // El libro nuevo trae una página vacía de relleno: no dejarla delante.
+            if book.pages.count == 1, !MemoirPersistence.isPublishable(book.pages[0]),
+               book.pages[0].itemSnapshots.isEmpty {
+                book.pages = []
+            }
+            let size = CanvasViewModel.pageSize
+            for img in images {
+                book.addPage()
+                book.editingVM.canvasSize = size
+                book.editingVM.addPhoto(img, in: size)
+                book.exitEdit(canvasSize: size)
+            }
+            let firstNew = max(0, book.pages.count - images.count)
+            pages = book.pages
+            currentPage = firstNew
+            isAddingPhotos = false
+            if !images.isEmpty { Haptic.success() }
+        }
+    }
 
     private func deletePage(at index: Int) {
         guard pages.indices.contains(index) else { return }
@@ -1250,16 +1373,22 @@ struct TripEditorSheet: View {
     /// muestra recién cuando el journey está publicado, así que dejarla guardada
     /// sin publicar sería trabajo que el usuario cree hecho y no se ve.
     let publishesOnSave: Bool
+    /// Trip en curso abierto directo desde Yo o al crearlo (Keyla, 28 Nov 2026).
+    var isTripWorkspace: Bool = false
     let onDismiss: () -> Void
 
     @StateObject private var bookVM: TripBookViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var didStart = false
+    @EnvironmentObject private var authState: AuthState
+    /// Cámara al entrar solo si el trip aún no tiene fotos (Keyla, 28 Nov 2026).
+    @State private var openCameraOnStart = false
 
-    init(journey: APIJourney, initialPage: Int, publishesOnSave: Bool = false, onDismiss: @escaping () -> Void) {
+    init(journey: APIJourney, initialPage: Int, publishesOnSave: Bool = false, isTripWorkspace: Bool = false, onDismiss: @escaping () -> Void) {
         self.journey = journey
         self.initialPage = initialPage
         self.publishesOnSave = publishesOnSave
+        self.isTripWorkspace = isTripWorkspace
         self.onDismiss = onDismiss
         _bookVM = StateObject(wrappedValue: TripBookViewModel(journeyId: journey.id))
     }
@@ -1278,14 +1407,83 @@ struct TripEditorSheet: View {
         }
     }
 
+    /// Borrador: el trip ya se creó con el lugar elegido. Se guardan las páginas,
+    /// se mueven al id real y se publica; el banner de subida muestra el avance.
+    private func publishDraft(_ created: APIJourney) {
+        let draftId = journey.id
+        let pages = bookVM.pages
+        MemoirPersistence.shared.save(pages, journeyId: draftId)
+        MemoirPersistence.shared.moveAll(from: draftId, to: created.id)
+        TripDraftStore.shared.clear(deleteFiles: false)
+        JourneysStore.shared.insertar(created)
+        let publishable = pages.filter(MemoirPersistence.isPublishable)
+        Task {
+            let ok: Bool
+            do { try await APIClient.shared.publishJourney(journeyId: created.id, tripId: created.tripId, pages: publishable); ok = true }
+            catch { ok = false }
+            _ = try? await JourneysStore.shared.refresh(trigger: "publishDraft")
+            await MainActor.run {
+                if ok {
+                    Haptic.success()
+                    NotificationCenter.default.post(name: .journeyPublished, object: created.id)
+                } else { Haptic.error() }
+            }
+        }
+    }
+
+    /// Publicar el trip desde el editor: mismas páginas y mismo endpoint que
+    /// "Publicar este trip"; al terminar el trip pasa a Trips publicados.
+    private func publishTrip() {
+        let pages = bookVM.pages.filter(MemoirPersistence.isPublishable)
+        guard !pages.isEmpty else { return }
+        let jId = journey.id
+        let tripId = journey.tripId
+        Task {
+            // Progreso, "listo" y "Reintentar" los muestra el banner de subida
+            // (UploadStatus). Solo se celebra si de verdad se publicó.
+            let ok: Bool
+            do { try await APIClient.shared.publishJourney(journeyId: jId, tripId: tripId, pages: pages); ok = true }
+            catch { ok = false }
+            _ = try? await JourneysStore.shared.refresh(trigger: "publishFromEditor")
+            await MainActor.run {
+                if ok {
+                    Haptic.success()
+                    NotificationCenter.default.post(name: .journeyPublished, object: jId)
+                } else {
+                    Haptic.error()
+                }
+            }
+        }
+    }
+
     var body: some View {
         TripCanvasEditorView(vm: bookVM.editingVM, bookVM: bookVM,
-                             onPublish: publishesOnSave ? publish : nil)
+                             onPublish: publishesOnSave ? publish : nil,
+                             onPublishTrip: isTripWorkspace ? publishTrip : nil,
+                             autoOpenCamera: openCameraOnStart,
+                             signInBeforePublish: isTripWorkspace && !authState.isLoggedIn,
+                             onPublishDraft: (isTripWorkspace && TripDraftStore.isDraft(journey.id)) ? publishDraft : nil)
             .onAppear {
                 // Guard: onAppear puede dispararse 2x (fullScreenCover/NavigationStack)
                 // → sin esto, "Nueva portada" creaba 2 páginas.
                 guard !didStart else { return }
                 didStart = true
+                if isTripWorkspace {
+                    // Páginas vacías que quedaron si la app se cerró a mitad: fuera.
+                    // Solo páginas de verdad vacías: sin fotos y con el fondo por defecto (o ninguno).
+                    let withPhotos = bookVM.pages.filter { pg in
+                        !pg.itemSnapshots.isEmpty || (pg.backgroundImageFile.map { !$0.hasPrefix("bg_strip_") } ?? false)
+                    }
+                    if withPhotos.count != bookVM.pages.count, !withPhotos.isEmpty {
+                        bookVM.pages = withPhotos
+                        let jId = journey.id
+                        Task.detached(priority: .utility) { MemoirPersistence.shared.save(withPhotos, journeyId: jId) }
+                    }
+                    // Con fotos: se abre en la primera para revisar y publicar.
+                    // Sin fotos: página nueva y la cámara.
+                    if !withPhotos.isEmpty { bookVM.enterEdit(at: 0); return }
+                    openCameraOnStart = true
+                }
                 if initialPage == -1 {
                     // "Nuevo momento": si el libro solo tiene la página vacía que
                     // crea el init, edítala en vez de añadir otra (evita una página

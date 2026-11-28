@@ -42,6 +42,25 @@ final class TripBookViewModel: ObservableObject {
         loadPage(at: index)
     }
 
+    /// Portadas para la pre-visualización al publicar (Keyla, 28 Nov 2026):
+    /// cada página tal como se verá publicada (su miniatura renderizada).
+    func previewPages() -> [UIImage] {
+        var out: [UIImage] = []
+        let currentId = pages[safe: currentPageIndex]?.id
+        for page in pages {
+            let live = (page.id == currentId && isEditing) ? editingVM : vmCache[page.id]
+            if let vm = live, vm.canvasSize != .zero,
+               let f = persistence.generateThumbnail(vm: vm, canvasSize: vm.canvasSize, pageId: page.id, journeyId: journeyId),
+               let img = persistence.loadThumbnail(f, journeyId: journeyId) {
+                out.append(img)
+            } else if let t = page.thumbnailFileName,
+                      let img = persistence.loadThumbnail(t, journeyId: journeyId) {
+                out.append(img)
+            }
+        }
+        return out
+    }
+
     func exitEdit(canvasSize: CGSize = .zero) {
         let jId = journeyId
         dlog("📓 [exitEdit] journeyId=\(jId) pageCount=\(pages.count) canvasSize=\(canvasSize)")

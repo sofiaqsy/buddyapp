@@ -17,8 +17,12 @@ struct YoView: View {
     @State private var journeys: [APIJourney] = []
     /// Lugares que recomienda — sección aparte de los viajes propios.
     @State private var shares: [APIPlaceCard] = []
+    /// Trip en curso abierto en su editor (Keyla, 28 Nov 2026).
+    @State private var tripEditorJourney: APIJourney?
+    @State private var cancelTripTarget: APIJourney?
     @State private var pendingRecommendPlace: APIPlaceCard?
     @State private var showCompartirLugar = false
+    @State private var showRecomendarForm = false
     /// Journey creado por la sheet, en espera del onDismiss para recargar. El
     /// perfil no puede refrescar antes: la sheet sigue arriba y el usuario
     /// vería la lista moverse debajo.
@@ -373,6 +377,7 @@ struct YoView: View {
         }
         // Del mapa: el lugar y la recomendación se crean al publicar (Keyla, 26 Nov 2026).
         .fullScreenCover(item: $editingDraft) { d in RecomendarFotosView(draft: d) }
+        .fullScreenCover(isPresented: $showRecomendarForm) { RecomendarLugarView() }
         // El lugar ya se creó (CompartirLugarSheet ya cerró su propio spinner
         // al llamar onCreated), pero el editor todavía no se presenta: eso
         // pasa recién en el onDismiss de arriba, después de que la animación
@@ -753,8 +758,9 @@ struct YoView: View {
 
                     // La misma tarjeta de "Cerca de ti" en Inicio (Keyla, 25 Nov 2026).
                     ForEach(shares, id: \.id) { place in
+                        // Abre el mapa del lugar en Fotos con "Añadir foto" (Keyla, 27 Nov 2026).
                         Button {
-                            navPath.append(place)
+                            navPath.append(RecommendPlaceRoute(card: place))
                         } label: {
                             HomePlaceCard(card: place, large: false, tall: true, showsDistance: true, widthOverride: 120)
                         }
@@ -773,7 +779,8 @@ struct YoView: View {
     private var addPlaceCard: some View {
         Button {
             Haptic.medium()
-            showCompartirLugar = true
+            // Una sola pantalla: lugar, fotos y comentario (Keyla, 28 Nov 2026).
+            showRecomendarForm = true
         } label: {
             VStack(spacing: 8) {
                 Image(systemName: "plus")
@@ -781,7 +788,7 @@ struct YoView: View {
                     .foregroundStyle(Color.brand)
                     .frame(width: 44, height: 44)
                     .background(Color.sageTint, in: Circle())
-                Text("Añadir lugar")
+                Text("Recomendar")
                     .font(BT.footnoteBold)
                     .foregroundStyle(Color.brand)
             }
@@ -818,15 +825,44 @@ struct YoView: View {
                     visibleId: selectedStory == nil ? nil : zoomId,
                     onAdd: {
                         Haptic.medium()
-                        navPath.append(MyTripsRoute())
-                        // Sin trip en curso, "Nuevo trip" abre directo el registro
-                        // (Keyla, 25 Nov 2026); al volver se ve el trip creado.
-                        let enCurso = JourneysStore.shared.journeys.contains {
+                        // "Editar trip": el editor del trip es la pantalla del trip
+                        // (Keyla, 28 Nov 2026): Agregar fotos · Guardar · Publicar.
+                        if let trip = JourneysStore.shared.journeys.first(where: {
                             $0.tripId != nil && ["active", "planning"].contains($0.status ?? "")
+                        }) {
+                            tripEditorJourney = trip
+                            return
                         }
-                        if !enCurso { navPath.append("register") }
-                    }
+                        // Sin trip en curso: borrador en el teléfono, directo a la cámara;
+                        // el lugar se elige al publicar (Keyla, 28 Nov 2026).
+                        tripEditorJourney = TripDraftStore.shared.currentOrNew()
+                    },
+                    onCancelTrip: { cancelTripTarget = $0 }
                 )
+                .fullScreenCover(item: $tripEditorJourney) { trip in
+                    TripEditorSheet(journey: trip, initialPage: -1, isTripWorkspace: true) {
+                        TripDraftStore.shared.refresh()
+                        if TripDraftStore.isDraft(trip.id) { return }
+                        Task { _ = try? await JourneysStore.shared.refresh(trigger: "yoEditorClosed") }
+                    }
+                }
+                .confirmationDialog("¿Cancelar este trip?", isPresented: Binding(
+                    get: { cancelTripTarget != nil }, set: { if !$0 { cancelTripTarget = nil } }),
+                    titleVisibility: .visible) {
+                    Button("Cancelar trip", role: .destructive) {
+                        guard let t = cancelTripTarget else { return }
+                        cancelTripTarget = nil
+                        Haptic.success()
+                        // Borrador: solo existe en el teléfono.
+                        if TripDraftStore.isDraft(t.id) { TripDraftStore.shared.clear(deleteFiles: true); return }
+                        Task {
+                            try? await APIClient.shared.cancelJourney(journeyId: t.id)
+                            _ = try? await JourneysStore.shared.refresh(trigger: "cancelFromYo")
+                            await MainActor.run { NotificationCenter.default.post(name: .journeyCancelled, object: t.id) }
+                        }
+                    }
+                    Button("Volver", role: .cancel) {}
+                } message: { Text("Las fotos que no publicaste se pierden.") }
         }
     }
 
@@ -850,6 +886,8 @@ struct YoView: View {
         AccountStore.shared.activeBusinessId = nil
         AccountStore.shared.businesses = []
         FincasAuth.clear()
+        // El borrador de trip es de esta persona: no queda en el teléfono.
+        TripDraftStore.shared.clear(deleteFiles: true)
         // `userDidLogOut` ya fue emitido por signOut(); AuthState lo escucha y
         // pone isLoggedIn = false. Limpiamos el estado local de la vista.
         user         = nil
@@ -1946,10 +1984,14 @@ struct ProfileTripsGrid: View {
     var visibleId: String? = nil
     /// Primera celda "Nuevo trip" (abre Mis trips), como "Añadir lugar".
     var onAdd: (() -> Void)? = nil
+    /// Mantener presionado "Editar trip" → "Cancelar trip" (Keyla, 28 Nov 2026).
+    var onCancelTrip: ((APIJourney) -> Void)? = nil
     /// Con un trip en curso la celda muestra su vista previa y dice "Editar trip".
     @ObservedObject private var journeysStore = JourneysStore.shared
+    @ObservedObject private var draftStore = TripDraftStore.shared
     private var currentTrip: APIJourney? {
         journeysStore.journeys.first { $0.tripId != nil && ["active", "planning"].contains($0.status ?? "") }
+            ?? draftStore.journeyWithPhotos
     }
 
     var body: some View {
@@ -1973,6 +2015,13 @@ struct ProfileTripsGrid: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Editar trip en curso")
+                    .contextMenu {
+                        if let onCancelTrip {
+                            Button(role: .destructive) { onCancelTrip(trip) } label: {
+                                Label("Cancelar trip", systemImage: "xmark.circle")
+                            }
+                        }
+                    }
                 } else if let onAdd {
                     Button(action: onAdd) {
                         Color.clear
