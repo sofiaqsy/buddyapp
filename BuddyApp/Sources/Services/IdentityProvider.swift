@@ -316,6 +316,8 @@ struct FincasProduct: Decodable, Identifiable, Hashable {
         /// Lectura pública: una foto por presentación.
         var photoUrl: String? = nil
         var label: String {
+            // Servicio: "por noche" (sin el 1) (Keyla, 29 Nov 2026).
+            if let u = unit, u.hasPrefix("por "), packSize == nil || packSize == 1 { return u }
             let size = packSize.map { $0.truncatingRemainder(dividingBy: 1) == 0 ? String(Int($0)) : String($0) } ?? ""
             return [size, unit ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
         }

@@ -986,7 +986,10 @@ struct InicioView: View {
     @ViewBuilder private var homeComposer: some View {
         HomeRowsView(
             cards: exploreCards,
-            placeName: resolvedLocation?.destinationName ?? locationService.currentCity ?? (lastHeroName.isEmpty ? nil : lastHeroName),
+            // Lejos de Villa Rica o sin ubicación: el hero es Villa Rica (Keyla, 29 Nov 2026).
+            placeName: locationService.userLocation.map { $0.distance(from: HomeRowsView.villaRicaCenter) <= Double(HomeRowsView.localRadiusMeters) } != true
+                ? "Villa Rica"
+                : (resolvedLocation?.destinationName ?? locationService.currentCity ?? (lastHeroName.isEmpty ? nil : lastHeroName)),
             reshuffleToken: reshuffleToken,
             showsLocationPrompt: effectiveTripJourney == nil && effectiveHomeContext == nil,
             locationPrompt: AnyView(locationContext),
@@ -1644,8 +1647,15 @@ struct InicioView: View {
         // refreshHomeCommunityContext arriba.
     }
 
-    private var feedLat: Double? { locationService.userLocation?.coordinate.latitude }
-    private var feedLng: Double? { locationService.userLocation?.coordinate.longitude }
+    /// Sin ubicación o lejos de Villa Rica (Keyla, 29 Nov 2026): Inicio pide los
+    /// lugares alrededor del centro de Villa Rica.
+    private var feedOrigin: CLLocation {
+        // Con permiso y sin fix todavía: la ubicación reciente que el sistema ya conoce.
+        if let u = locationService.userLocation ?? locationService.ubicacionConocida(maxEdad: 600), u.distance(from: HomeRowsView.villaRicaCenter) <= Double(HomeRowsView.localRadiusMeters) { return u }
+        return HomeRowsView.villaRicaCenter
+    }
+    private var feedLat: Double? { feedOrigin.coordinate.latitude }
+    private var feedLng: Double? { feedOrigin.coordinate.longitude }
 
 
     private func activatePendingJourney(_ journey: APIJourney) async {
@@ -3714,6 +3724,9 @@ struct HomeRowsView: View {
     /// Fila "Productos locales" (Keyla, 23 Nov 2026): una tarjeta por
     /// presentación de los negocios de la zona, como en su panel.
     @State private var localProducts: [LocalProductTile] = []
+    /// Fila "Servicios locales" (Keyla, 28 Nov 2026): lo que ofrecen transporte,
+    /// guías, centros recreativos y hospedaje, aparte de los productos.
+    @State private var localServices: [LocalProductTile] = []
     /// Coincidencias en productos: id del lugar -> productos que coinciden.
     @State private var productHits: [String: [ProductSearchHit.P]] = [:]
     @FocusState private var searchFocused: Bool
@@ -3761,7 +3774,7 @@ struct HomeRowsView: View {
         let store = RouteStore.shared(forDestination: id)
         _ = await store.ensureLoaded(destinationId: id)
         let destName = local.first { $0.destinationId == id }?.destinationName
-        let origin = LocationService.current?.userLocation
+        let origin: CLLocation? = origin
         guideTourist = store.route.places
             .filter { Self.touristCategories.contains($0.categoryName ?? "") }
             .map { p in
@@ -3795,14 +3808,36 @@ struct HomeRowsView: View {
     /// "Cerca de ti" = a pocos minutos.
     static let nearbyRadiusMeters = 3_000
 
+    /// Centro de Villa Rica (destination.lat/lng en la base).
+    static let villaRicaCenter = CLLocation(latitude: -10.7351432, longitude: -75.2676019)
+    /// Sin ubicación o lejos de Villa Rica (Keyla, 29 Nov 2026): todo se mide desde el
+    /// centro y la fila se llama "En el centro de Villa Rica".
+    private var userInVillaRica: Bool {
+        guard let u = LocationService.current?.userLocation else { return false }
+        return u.distance(from: Self.villaRicaCenter) <= Double(Self.localRadiusMeters)
+    }
+    private var origin: CLLocation { userInVillaRica ? LocationService.current!.userLocation! : Self.villaRicaCenter }
+    private var originCards: [APIPlaceCard] {
+        if userInVillaRica { return cards }
+        return cards.map { c -> APIPlaceCard in
+            var c = c
+            if let la = c.lat, let lo = c.lng {
+                c.distanceMeters = Int(Self.villaRicaCenter.distance(from: CLLocation(latitude: la, longitude: lo)))
+            }
+            return c
+        }
+        .sorted { ($0.distanceMeters ?? .max) < ($1.distanceMeters ?? .max) }
+    }
+
     /// Lugares de la zona. Si no hay ninguno cerca (otra ciudad, sin GPS), se
     /// muestra todo para no dejar el Home vacío.
     private var local: [APIPlaceCard] {
         // Los que ENTREGAN aquí cuentan como de la zona aunque estén lejos
         // (cobertura del negocio, Keyla 22 Nov 2026): salen en su fila de
         // categoría con "A domicilio".
-        let near = cards.filter { $0.delivers == true || ($0.distanceMeters ?? 0) <= Self.localRadiusMeters }
-        return near.isEmpty ? cards : near
+        let all = originCards
+        let near = all.filter { $0.delivers == true || ($0.distanceMeters ?? 0) <= Self.localRadiusMeters }
+        return near.isEmpty ? all : near
     }
 
     private var nearby: [APIPlaceCard] {
@@ -3856,9 +3891,12 @@ struct HomeRowsView: View {
                             }
                             if !localProducts.isEmpty { productsRow }
                             if !nearby.isEmpty {
-                                row(title: "Cerca de ti", subtitle: "Lugares a pocos minutos",
+                                row(title: userInVillaRica ? "Cerca de ti" : "En el centro de Villa Rica",
+                                    subtitle: userInVillaRica ? "Lugares a pocos minutos" : "Lugares cerca de la Plaza",
                                     items: nearby, large: false, category: Self.nearbyRoute, capsuleAction: true, tall: true, showsDistance: true)
                             }
+                            // Después de Cerca de ti (Keyla, 28 Nov 2026).
+                            if !localServices.isEmpty { servicesRow }
                             // Sin filas por categoría (Keyla, 23 Nov 2026).
                             // Siempre al final: una mezcla de todos los lugares de
                             // la zona, en orden rotativo.
@@ -4079,7 +4117,7 @@ struct HomeRowsView: View {
     /// Los lugares sin negocio responden vacío. Un error deja la fila oculta.
     private func loadLocalProducts() async {
         let spots = Array(local.prefix(20))
-        guard !spots.isEmpty else { localProducts = []; return }
+        guard !spots.isEmpty else { localProducts = []; localServices = []; return }
         let pages = await withTaskGroup(of: (APIPlaceCard, [FincasProduct]).self) { group in
             for c in spots {
                 group.addTask {
@@ -4091,11 +4129,25 @@ struct HomeRowsView: View {
             for await r in group { out[r.0.id] = r }
             return out
         }
-        // Una lista por tienda, en el orden de los lugares de la zona.
+        localProducts = interleaved(spots, pages: pages) { !Self.isServiceCategory($0.category) }
+        localServices = interleaved(spots, pages: pages) { Self.isServiceCategory($0.category) }
+    }
+
+    /// Categorías cuyo catálogo son servicios, no cosas para llevar (Keyla, 28 Nov 2026).
+    static func isServiceCategory(_ category: String?) -> Bool {
+        guard let c = category?.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .init(identifier: "es"))
+        else { return false }
+        return ["transport", "vehicul", "guia", "actividad", "recreat", "jardin", "hosped", "hotel", "hostal", "aloja"]
+            .contains { c.contains($0) }
+    }
+
+    /// Una lista por tienda, en el orden de los lugares de la zona, intercaladas.
+    private func interleaved(_ spots: [APIPlaceCard], pages: [String: (APIPlaceCard, [FincasProduct])],
+                             include: (APIPlaceCard) -> Bool) -> [LocalProductTile] {
         // Tocar Inicio otra vez (reshuffleToken) vuelve a pedir los productos y
         // cambia el orden de tiendas y productos (Keyla, 23 Nov 2026).
         var perStore: [[LocalProductTile]] = []
-        for c in rotated(spots) {
+        for c in rotated(spots) where include(c) {
             guard let (card, items) = pages[c.id] else { continue }
             var mine: [LocalProductTile] = []
             for p in items {
@@ -4118,7 +4170,7 @@ struct HomeRowsView: View {
             tiles += batch
             round += 1
         }
-        localProducts = Array(tiles.prefix(20))
+        return Array(tiles.prefix(20))
     }
 
     private func shuffled(_ tiles: [LocalProductTile]) -> [LocalProductTile] {
@@ -4136,6 +4188,30 @@ struct HomeRowsView: View {
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 10) {
                     ForEach(localProducts) { t in
+                        Button {
+                            ProductFocus.set(spotId: t.card.id, productId: t.product.id, presentationId: t.pres?.id)
+                            onOpenPlace(t.card)
+                        } label: {
+                            ProductCardFace(product: t.product, pres: t.pres, side: 114)
+                        }
+                        .buttonStyle(.pressable)
+                        .accessibilityHint("Abre \(t.card.name)")
+                    }
+                }
+                .padding(.horizontal, Spacing.edge)
+            }
+            .scrollIndicators(.hidden)
+            .id(reshuffleToken)
+        }
+    }
+
+    private var servicesRow: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            rowHeader("Servicios locales", subtitle: "Transporte, actividades y estadías", category: nil,
+                      icon: "car")
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 10) {
+                    ForEach(localServices) { t in
                         Button {
                             ProductFocus.set(spotId: t.card.id, productId: t.product.id, presentationId: t.pres?.id)
                             onOpenPlace(t.card)

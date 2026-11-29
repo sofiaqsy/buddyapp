@@ -3150,6 +3150,7 @@ struct BusinessHomeView: View {
     var onSwitchAccount: () -> Void = {}
     var onLogout: () -> Void = {}
     @ObservedObject private var store = AccountStore.shared
+    @State private var offersServices = false   // negocio de servicios (Keyla, 29 Nov 2026)
     @State private var section = 1   // 1 Mi negocio (primero) · 0 Productos (Keyla 20 Nov 2026)
     @State private var newName = ""
     @State private var newPrice = ""
@@ -3185,7 +3186,7 @@ struct BusinessHomeView: View {
                 if !isLinked { Color.clear.frame(height: 0).task { await checkApproval() } }  // el chip "En revisión" ya lo dice; se consulta solo (Keyla, 21 Nov 2026)
                 Picker("", selection: $section) {
                     Text("Mi negocio").tag(1)
-                    Text("Productos").tag(0)
+                    Text(offersServices ? "Servicios" : "Productos").tag(0)
                 }
                 .pickerStyle(.segmented)
                 // Las dos secciones quedan vivas; solo se oculta la otra. Así cambiar
@@ -3507,11 +3508,11 @@ struct BusinessHomeView: View {
 
     private var remoteProducts: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            SectionTitle(title: "Productos", count: remoteTotal)
+            SectionTitle(title: offersServices ? "Servicios" : "Productos", count: remoteTotal)
             NavigationLink(value: FincasProductRoute(farmId: business.id, product: nil)) {
                 HStack(spacing: 8) {
                     Image(systemName: "plus").font(.system(size: 14, weight: .bold))
-                    Text("Nuevo producto").font(BT.footnoteBold)
+                    Text(offersServices ? "Nuevo servicio" : "Nuevo producto").font(BT.footnoteBold)
                 }
                 .foregroundStyle(Color.inkInverse)
                 .frame(maxWidth: .infinity).frame(height: 48)
@@ -3542,7 +3543,7 @@ struct BusinessHomeView: View {
                     }
                 }
             } else if remote.isEmpty {
-                Text("Este negocio aún no tiene productos.").font(BT.footnote).foregroundStyle(Color.inkMuted)
+                Text(offersServices ? "Este negocio aún no tiene servicios." : "Este negocio aún no tiene productos.").font(BT.footnote).foregroundStyle(Color.inkMuted)
             } else {
                 VStack(spacing: Spacing.sm) {
                     ForEach(remote) { p in
@@ -3561,10 +3562,12 @@ struct BusinessHomeView: View {
                             .onAppear { Task { await loadRemote(reset: false) } }
                     }
                 }
-                Text("Toca un producto para editarlo. Mantén presionado para quitarlo.")
+                Text(offersServices ? "Toca un servicio para editarlo. Mantén presionado para quitarlo."
+                                    : "Toca un producto para editarlo. Mantén presionado para quitarlo.")
                     .font(BT.caption1).foregroundStyle(Color.inkMuted)
             }
         }
+        .task(id: business.id) { offersServices = await OfferUnits.businessIsService(business.id) }
         .confirmationDialog("¿Quitar este producto?", isPresented: Binding(get: { productToArchive != nil }, set: { if !$0 { productToArchive = nil } }),
                             titleVisibility: .visible) {
             Button("Quitar producto", role: .destructive) {
@@ -3674,7 +3677,7 @@ struct BusinessHomeView: View {
                     .background(Color.sageTint, in: Capsule())
                 }
                 .buttonStyle(.pressable)
-                PresentationHelpButton()
+                PresentationHelpButton(isService: offersServices)
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 4)
@@ -4062,7 +4065,7 @@ struct FincasProductEditView: View {
     @State private var presKeys: [String: String] = [:]
 
     private var isNew: Bool { route.product == nil }
-    private let units = ["g", "kg", "ml", "L", "unidad"]
+    @State private var isService = false
 
     var body: some View {
         ScrollView {
@@ -4070,14 +4073,14 @@ struct FincasProductEditView: View {
                 // Desde una presentación: título propio y sin el campo Nombre;
                 // el producto se ve como subtítulo (Keyla, 26 Nov 2026).
                 Text(focusId.map { $0.hasPrefix("new-") ? "Nueva presentación" : "Editar presentación" }
-                     ?? (isNew ? "Nuevo producto" : "Editar producto"))
+                     ?? (isNew ? (isService ? "Nuevo servicio" : "Nuevo producto") : (isService ? "Editar servicio" : "Editar producto")))
                     .font(.system(.largeTitle).weight(.bold))
                     .foregroundStyle(Color.brand)
                 if focusId != nil {
                     Text(name).font(BT.subhead).foregroundStyle(Color.inkMuted)
                         .padding(.top, -12)
                 } else {
-                    field("Nombre", text: $name, placeholder: "Ej. Café tostado")
+                    field("Nombre", text: $name, placeholder: isService ? "Ej. Paseo en bote" : "Ej. Café tostado")
                 }
                 // Desde el lápiz de una presentación: solo nombre y esa presentación
                 // (Keyla, 23 Nov 2026: descripción y estado sobran ahí).
@@ -4112,7 +4115,8 @@ struct FincasProductEditView: View {
                 SectionTitle(title: "Presentaciones", count: pres.count)
                 ForEach($pres) { $p in presCard($p) }
                 Button {
-                    pres.append(PresDraft(id: "new-\(UUID().uuidString)", size: "", unit: "g", price: "", stock: "", visible: true))
+                    pres.append(PresDraft(id: "new-\(UUID().uuidString)", size: isService ? "1" : "",
+                                          unit: isService ? "por persona" : "g", price: "", stock: "", visible: true))
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "plus").font(.system(size: 14, weight: .bold))
@@ -4147,6 +4151,7 @@ struct FincasProductEditView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(Color.canvas)
         .onAppear(perform: fill)
+        .task { isService = await OfferUnits.businessIsService(route.farmId) }
         .task { await fillMissingPhotos() }
         .fullScreenCover(item: $photoViewer) { v in PlacePhotoViewer(photos: v.photos, inicial: v.start) }
         .confirmationDialog("¿Quitar esta foto?", isPresented: Binding(get: { photoToRemove != nil }, set: { if !$0 { photoToRemove = nil } }),
@@ -4219,16 +4224,22 @@ struct FincasProductEditView: View {
     private func presCard(_ p: Binding<PresDraft>) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("Tamaño y unidad").frame(maxWidth: .infinity, alignment: .leading)
+                // Servicio: "Cobro" sin tamaño (siempre 1) (Keyla, 29 Nov 2026).
+                Text(OfferUnits.isService(p.wrappedValue.unit) ? "Cobro" : "Tamaño y unidad").frame(maxWidth: .infinity, alignment: .leading)
                 Text("Precio (S/)").frame(maxWidth: .infinity, alignment: .leading)
             }
             .font(BT.caption1).foregroundStyle(Color.inkMuted)
             HStack(spacing: 8) {
+                if !OfferUnits.isService(p.wrappedValue.unit) {
                 TextField("Tamaño", text: p.size).keyboardType(.decimalPad)
                     .font(BT.callout).padding(.horizontal, 12).frame(height: 44)
                     .background(Color.canvas, in: Capsule())
+                }
                 Menu {
-                    ForEach(units, id: \.self) { u in Button(u) { p.wrappedValue.unit = u } }
+                    OfferUnitMenuItems(isService: isService) { u in
+                        p.wrappedValue.unit = u
+                        if OfferUnits.isService(u) { p.wrappedValue.size = "1" }
+                    }
                 } label: {
                     HStack(spacing: 4) {
                         Text(p.wrappedValue.unit).foregroundStyle(Color.ink)
@@ -4241,7 +4252,7 @@ struct FincasProductEditView: View {
                     .font(BT.callout).padding(.horizontal, 12).frame(height: 44)
                     .background(Color.canvas, in: Capsule())
             }
-            Text("Stock (unidades, opcional)").font(BT.caption1).foregroundStyle(Color.inkMuted)
+            Text(OfferUnits.isService(p.wrappedValue.unit) ? "Cupos (opcional)" : "Stock (unidades, opcional)").font(BT.caption1).foregroundStyle(Color.inkMuted)
             HStack(spacing: 8) {
                 TextField("Stock", text: p.stock).keyboardType(.numberPad)
                     .font(BT.callout).padding(.horizontal, 12).frame(height: 44)
@@ -4386,7 +4397,7 @@ struct FincasProductEditView: View {
 
     /// Valida una presentación y la convierte al formato del API.
     private func payload(_ d: PresDraft) -> [String: Any]? {
-        guard let size = parseNumber(d.size), size > 0 else { errorText = "El tamaño debe ser mayor que 0."; return nil }
+        guard let size = OfferUnits.isService(d.unit) ? 1 : parseNumber(d.size), size > 0 else { errorText = "El tamaño debe ser mayor que 0."; return nil }
         guard let price = parseNumber(d.price), price >= 0 else { errorText = "Escribe el precio en soles, por ejemplo 25.90."; return nil }
         var out: [String: Any] = ["packSize": size, "unit": d.unit, "price": (price * 100).rounded() / 100, "visible": d.visible]
         let stockText = d.stock.trimmingCharacters(in: .whitespaces)

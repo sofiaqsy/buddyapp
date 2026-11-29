@@ -541,6 +541,7 @@ struct NewProductFlow: View {
     @State private var showExamples = false
     @State private var busy = false
     @State private var errorText: String?
+    @State private var isService = false
     // Llaves fijas: reintentar "Crear" no duplica nada.
     @State private var productKey = UUID().uuidString
     @State private var presKey = UUID().uuidString
@@ -549,7 +550,6 @@ struct NewProductFlow: View {
     @State private var createdPresId: String?
     @FocusState private var focus: Field?
     enum Field { case name, size, price }
-    private let units = ["g", "kg", "ml", "L", "unidad"]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -592,8 +592,13 @@ struct NewProductFlow: View {
             }
         }
         .background(Color.canvas)
-        .navigationTitle(existing == nil ? "Nuevo producto" : "Nueva presentación")
+        .navigationTitle(existing == nil ? (isService ? "Nuevo servicio" : "Nuevo producto") : "Nueva presentación")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            isService = await OfferUnits.businessIsService(farmId)
+            // Un servicio empieza en "por persona" (si aún no se tocó la medida).
+            if isService, unit == "g", size == "250" { unit = "por persona"; size = "1" }
+        }
         // Un solo botón de volver (abajo, junto al principal) y el deslizar a la derecha.
         .navigationBarBackButtonHidden(true)
         .animation(.easeInOut(duration: 0.2), value: step)
@@ -658,7 +663,7 @@ struct NewProductFlow: View {
 
     private var nameStep: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            TextField("Ej. Café tostado", text: $name)
+            TextField(isService ? "Ej. Paseo en bote" : "Ej. Café tostado", text: $name)
                 .focused($focus, equals: .name)
                 .font(BT.callout)
                 .padding(.horizontal, 16).frame(height: 50)
@@ -675,7 +680,7 @@ struct NewProductFlow: View {
         // Etiquetas claras arriba de cada campo (Keyla, 26 Nov 2026): "Tamaño" solo no se entendía.
         // Los ejemplos van detrás de un "?" (Keyla, 26 Nov 2026).
         HStack(spacing: 6) {
-            Text("¿Cuánto trae y cuánto cuesta?").font(BT.footnoteBold).foregroundStyle(Color.ink)
+            Text(isService ? "¿Cómo cobras y cuánto cuesta?" : "¿Cuánto trae y cuánto cuesta?").font(BT.footnoteBold).foregroundStyle(Color.ink)
             Button { showExamples = true } label: {
                 Image(systemName: "questionmark.circle").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.brand)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -684,9 +689,11 @@ struct NewProductFlow: View {
             .popover(isPresented: $showExamples, arrowEdge: .top) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Ejemplos").font(BT.footnoteBold).foregroundStyle(Color.ink)
-                    Text("Café: 250 g a S/ 20").font(BT.footnote).foregroundStyle(Color.ink)
-                    Text("Llavero: 1 unidad a S/ 10").font(BT.footnote).foregroundStyle(Color.ink)
-                    Text("Miel: 500 ml a S/ 25").font(BT.footnote).foregroundStyle(Color.ink)
+                    ForEach(isService
+                            ? ["Habitación doble: S/ 170 por noche", "Tour al mirador: S/ 30 por persona", "Taxi al centro: S/ 15 por viaje"]
+                            : ["Café: 250 g a S/ 20", "Llavero: 1 unidad a S/ 10", "Miel: 500 ml a S/ 25"], id: \.self) {
+                        Text($0).font(BT.footnote).foregroundStyle(Color.ink)
+                    }
                 }
                 .padding(16)
                 .presentationCompactAdaptation(.popover)
@@ -694,15 +701,21 @@ struct NewProductFlow: View {
         }
         .padding(.top, 4)
         HStack(alignment: .bottom, spacing: 8) {
+            // Servicio ("por noche"): sin cantidad, siempre 1.
+            if !OfferUnits.isService(unit) {
             fieldLabel("Cantidad") {
             TextField("250", text: $size).keyboardType(.decimalPad)
                 .focused($focus, equals: .size)
                 .font(BT.callout).padding(.horizontal, 12).frame(height: 44)
                 .background(Color.surface, in: Capsule())
             }
-            fieldLabel("Medida") {
+            }
+            fieldLabel(isService ? "Cobro" : "Medida") {
             Menu {
-                ForEach(units, id: \.self) { u in Button(u) { unit = u } }
+                OfferUnitMenuItems(isService: isService) { u in
+                    unit = u
+                    if OfferUnits.isService(u) { size = "1" }
+                }
             } label: {
                 HStack(spacing: 4) {
                     Text(unit).foregroundStyle(Color.ink)
@@ -754,9 +767,9 @@ struct NewProductFlow: View {
                                 .frame(width: 44, height: 44).background(Color.brand, in: Circle())
                         }
                     },
-                    name: existing?.name ?? (name.trimmingCharacters(in: .whitespaces).isEmpty ? "Nombre del producto" : name.trimmingCharacters(in: .whitespaces)),
+                    name: existing?.name ?? (name.trimmingCharacters(in: .whitespaces).isEmpty ? (isService ? "Nombre del servicio" : "Nombre del producto") : name.trimmingCharacters(in: .whitespaces)),
                     price: number(price).map { PlaceGuideDetailSheet.soles($0) },
-                    label: size.isEmpty ? nil : "\(size) \(unit)",
+                    label: OfferUnits.isService(unit) ? unit : (size.isEmpty ? nil : "\(size) \(unit)"),
                     side: 148, // 30 % más grande que en Inicio (Keyla, 26 Nov 2026)
                     textHidden: step == .photo)
             }
@@ -850,6 +863,7 @@ struct NewProductFlow: View {
 
 /// "?" junto a "Nueva presentación": qué es y un ejemplo (Keyla, 26 Nov 2026).
 struct PresentationHelpButton: View {
+    var isService = false
     @State private var open = false
     var body: some View {
         Button { open = true } label: {
@@ -860,14 +874,52 @@ struct PresentationHelpButton: View {
         .popover(isPresented: $open, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("¿Qué es una presentación?").font(BT.footnoteBold).foregroundStyle(Color.ink)
-                Text("Es otra forma de vender el mismo producto: otro tamaño o empaque, con su precio y su foto.")
+                Text(isService ? "Es otra forma de ofrecer el mismo servicio: otro tipo o duración, con su precio y su foto."
+                               : "Es otra forma de vender el mismo producto: otro tamaño o empaque, con su precio y su foto.")
                     .font(BT.footnote).foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
-                Text("Ej. Café en bolsa de 250 g a S/ 20 y en bolsa de 1 kg a S/ 60.")
+                Text(isService ? "Ej. Habitación simple a S/ 120 por noche y doble a S/ 170 por noche."
+                               : "Ej. Café en bolsa de 250 g a S/ 20 y en bolsa de 1 kg a S/ 60.")
                     .font(BT.footnote).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
             }
             .padding(16)
             .frame(width: 280)
             .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+/// Productos y servicios (Keyla, 29 Nov 2026): un negocio de servicios (transporte,
+/// guías, hospedaje, recreo) cobra "por noche", "por persona"… en vez de g o kg.
+/// La unidad se guarda tal cual ("por noche"); con cantidad 1 la etiqueta es solo la unidad.
+enum OfferUnits {
+    static let product = ["g", "kg", "ml", "L", "unidad"]
+    static let service = ["por persona", "por noche", "por día", "por hora", "por recorrido", "por viaje"]
+    static func isService(_ unit: String) -> Bool { unit.hasPrefix("por ") }
+
+    @MainActor private static var cache: [String: Bool] = [:]
+
+    /// Si la categoría principal del negocio es de servicios.
+    @MainActor static func businessIsService(_ farmId: String) async -> Bool {
+        if let v = cache[farmId] { return v }
+        async let c = try? await APIClient.shared.fetchSpotCategories()
+        async let f = try? await APIClient.shared.fetchFarmCategories(farmId: farmId)
+        let (cats, farm) = await (c, f)
+        guard let main = farm?.main, let name = cats?.first(where: { $0.id == main })?.name else { return false }
+        let v = HomeRowsView.isServiceCategory(name)
+        cache[farmId] = v
+        return v
+    }
+}
+
+/// El menú de unidades con los dos grupos; primero el del tipo de negocio.
+struct OfferUnitMenuItems: View {
+    let isService: Bool
+    let pick: (String) -> Void
+    var body: some View {
+        let groups = isService ? [("Servicios", OfferUnits.service), ("Productos", OfferUnits.product)]
+                               : [("Productos", OfferUnits.product), ("Servicios", OfferUnits.service)]
+        ForEach(groups, id: \.0) { g in
+            Section(g.0) { ForEach(g.1, id: \.self) { u in Button(u) { pick(u) } } }
         }
     }
 }

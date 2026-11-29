@@ -515,7 +515,7 @@ struct APIPlaceCard: Codable, Identifiable, Hashable {
     let lng: Double?
     /// Distancia que calculó place_cards_by_distance al pedir la lista — la
     /// misma que decidió el orden. nil en las vías que no ordenan por cercanía.
-    let distanceMeters: Int?
+    var distanceMeters: Int?
     let coverUrl: String?
     let coverUrls: [String]?
     /// Las mismas fotos que coverUrls, cada una con quien la subió. Solo lo
