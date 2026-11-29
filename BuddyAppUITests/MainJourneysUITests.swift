@@ -21,8 +21,10 @@ final class MainJourneysUITests: XCTestCase {
     }
 
     private func noPartnerNames(_ screen: String) {
-        for word in ["Apartalo", "Apártalo", "fincas"] {
-            let hit = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", word)).firstMatch
+        // "fincas" en minúscula es el sistema del socio; "Fincas" con mayúscula es una
+        // categoría real del catálogo (Finca Rosal) y sí puede verse (29 Nov 2026).
+        for (word, op) in [("Apartalo", "CONTAINS[c]"), ("Apártalo", "CONTAINS[c]"), ("fincas", "CONTAINS")] {
+            let hit = app.descendants(matching: .any).matching(NSPredicate(format: "label \(op) %@", word)).firstMatch
             XCTAssertFalse(hit.exists, "\(screen) muestra \"\(word)\"")
         }
     }

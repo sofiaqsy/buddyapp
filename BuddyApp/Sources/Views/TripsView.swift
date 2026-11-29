@@ -2231,6 +2231,9 @@ struct StoryCarouselCard: View {
             // perdía su etiqueta para VoiceOver (y las pruebas no lo encontraban).
             .modifier(OptionalZoomSource(id: zoomKey ?? journey.id, namespace: zoomNamespace ?? photoZoom))
             .accessibilityLabel("Trip de \(author) en \(place)")
+            // Autor a la izquierda; me gusta y guardar a la derecha (Keyla, 29 Nov 2026).
+            // Botones aparte del enlace: tocarlos no abre el perfil.
+            HStack(spacing: 0) {
             // El autor abre su perfil, a pantalla completa.
             if let id = journey.users?.id {
                 NavigationLink(value: TravelerProfileRoute(travelerId: id, name: journey.users?.fullName,
@@ -2266,6 +2269,10 @@ struct StoryCarouselCard: View {
                     Text(author).font(BT.footnoteBold).foregroundStyle(Color.ink).lineLimit(1)
                 }
                 .padding(.horizontal, 12).frame(height: 48)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+                TripReactionButtons(journey: journey)
+                    .padding(.trailing, 4)
             }
         }
         .frame(width: 200)
@@ -2495,5 +2502,103 @@ extension UIImage {
                           width: Double(right - left + 1) * sx, height: Double(bottom - top + 1) * sy).integral
         guard let cut = cg.cropping(to: rect) else { return self }
         return UIImage(cgImage: cut, scale: scale, orientation: imageOrientation)
+    }
+}
+
+// MARK: - Me gusta (Keyla, 29 Nov 2026; "Guardar" se quitó el mismo día a pedido de Keyla)
+// Un solo estado por trip para la tarjeta, el visor y Guardados. Cambia al
+// instante (señal débil en Villa Rica) y vuelve atrás si el servidor falla.
+
+@MainActor
+final class TripReactionStore: ObservableObject {
+    static let shared = TripReactionStore()
+    struct State: Equatable { var liked = false; var count = 0; var saved = false }
+    @Published private(set) var states: [String: State] = [:]
+    @Published var notice: String? = nil
+    /// Trips con una petición en curso: el feed que llega no pisa el cambio local.
+    private var pending: Set<String> = []
+    /// Cambia cuando se guarda o quita un trip: Guardados se recarga.
+    @Published private(set) var savedVersion = 0
+
+    func state(_ j: APIJourney) -> State {
+        states[j.id] ?? State(liked: j.likedByMe ?? false, count: j.likesCount ?? 0, saved: j.savedByMe ?? false)
+    }
+
+    /// Lo que trae el servidor gana, salvo que haya un cambio local en curso.
+    func seed(_ journeys: [APIJourney]) {
+        for j in journeys where !pending.contains(j.id) && (j.likedByMe != nil || j.savedByMe != nil) {
+            states[j.id] = State(liked: j.likedByMe ?? false, count: j.likesCount ?? 0, saved: j.savedByMe ?? false)
+        }
+    }
+
+    func toggleLike(_ j: APIJourney) { toggle(j, kind: "like") }
+
+    private func toggle(_ j: APIJourney, kind: String) {
+        let before = state(j)
+        var after = before
+        if kind == "like" { after.liked.toggle(); after.count = max(0, before.count + (after.liked ? 1 : -1)) }
+        else { after.saved.toggle() }
+        states[j.id] = after
+        pending.insert(j.id)
+        let on = kind == "like" ? after.liked : after.saved
+        Task {
+            defer { pending.remove(j.id) }
+            do {
+                let r = try await APIClient.shared.setTripReaction(tripId: j.id, kind: kind, on: on)
+                states[j.id] = State(liked: r.likedByMe, count: r.likesCount, saved: r.savedByMe)
+                if kind == "save" { savedVersion += 1 }
+            } catch {
+                states[j.id] = before
+                notice = "No pudimos guardar tu cambio. Revisa tu conexión."
+            }
+        }
+    }
+}
+
+/// Corazón con número. `onDark` para el visor (fondo negro).
+struct TripReactionButtons: View {
+    let journey: APIJourney
+    var onDark = false
+    @ObservedObject private var store = TripReactionStore.shared
+    @EnvironmentObject private var authState: AuthState
+    @State private var askSignIn = false
+    /// Solo el botón que se tocó muestra el aviso de error.
+    @State private var actedAt: Date? = nil
+    @State private var showNotice = false
+
+    var body: some View {
+        let s = store.state(journey)
+        let tint: Color = onDark ? .white : Color.ink
+        HStack(spacing: onDark ? 18 : 0) {
+            Button { act { store.toggleLike(journey) } } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: s.liked ? "heart.fill" : "heart")
+                        .font(.system(size: onDark ? 22 : 17, weight: .semibold))
+                        .foregroundStyle(s.liked ? Color(red: 1, green: 0.19, blue: 0.25) : tint)   // rojo (Keyla, 29 Nov 2026)
+                        .contentTransition(.symbolEffect(.replace))
+                    if s.count > 0 {
+                        Text("\(s.count)").font(onDark ? BT.subhead : BT.footnoteBold).foregroundStyle(tint)
+                            .monospacedDigit()
+                    }
+                }
+                .frame(minWidth: onDark ? 32 : 30, minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(s.liked ? "Quitar me gusta" : "Me gusta")
+            .accessibilityValue(s.count == 1 ? "1 me gusta" : "\(s.count) me gusta")
+        }
+        .buttonStyle(.plain)
+        .sheet(isPresented: $askSignIn) { IdentitySheet(purpose: .react) {} }
+        .onChange(of: store.notice) { _, n in
+            if n != nil, let t = actedAt, Date().timeIntervalSince(t) < 40 { showNotice = true }
+        }
+        .alert(store.notice ?? "", isPresented: $showNotice) {
+            Button("OK") { store.notice = nil; actedAt = nil }
+        }
+    }
+
+    /// Invitados: primero iniciar sesión (el servidor exige cuenta verificada).
+    private func act(_ f: () -> Void) {
+        guard Session.isVerified else { askSignIn = true; return }
+        Haptic.light(); actedAt = Date(); f()
     }
 }

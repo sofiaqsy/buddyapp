@@ -723,6 +723,14 @@ final class APIClient {
     }
 
     /// Feed "Historias de viajeros" con cursor pagination + ranking servidor.
+    // MARK: Me gusta y Guardar (Keyla, 29 Nov 2026, buddy-core migración 042)
+    struct TripReactionState: Decodable { let likesCount: Int; let likedByMe: Bool; let savedByMe: Bool }
+
+    /// kind: "like" o "save". PUT marca, DELETE quita; repetir no cambia nada.
+    func setTripReaction(tripId: String, kind: String, on: Bool) async throws -> TripReactionState {
+        try await request(path: "/trips/\(tripId)/\(kind)", method: on ? "PUT" : "DELETE", body: on ? [:] : nil)
+    }
+
     func fetchStories(destinationId: String?, lat: Double?, lng: Double?,
                       cursor: String?, limit: Int = 10) async throws -> FeedPage {
         var q = "limit=\(limit)"

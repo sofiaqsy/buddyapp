@@ -2714,6 +2714,8 @@ struct StoryViewerSheet: View {
     /// En la vista previa de publicar se deja la barra de estado: ocultarla
     /// mueve la pantalla de atrás y la foto "vibraba" al volver a su tarjeta.
     var hidesStatusBar = true
+    /// Me gusta y Guardar: no en la vista previa de un trip sin publicar.
+    var showsReactions = true
     /// Avisa qué publicación se está viendo: al cerrar, la foto vuelve a SU miniatura.
     var onShowing: (String) -> Void = { _ in }
     /// Con zoom no se cambia de trip ni se cierra al arrastrar: se mira la foto.
@@ -2770,6 +2772,13 @@ struct StoryViewerSheet: View {
             VStack(spacing: 0) {
                 topBar
                 Spacer()
+                // Me gusta y Guardar (Keyla, 29 Nov 2026). No en la vista previa de publicar.
+                if showsReactions {
+                    HStack { Spacer(); TripReactionButtons(journey: journey, onDark: true) }
+                        .padding(.horizontal, Spacing.edge)
+                        .shadow(color: .black.opacity(0.4), radius: 6)
+                        .id("react-\(journey.id)")
+                }
                 // Descripción del trip (Keyla, 28 Nov 2026), sobre las miniaturas.
                 if let d = journey.description?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty {
                     Text(d)
@@ -3743,7 +3752,12 @@ struct HomeRowsView: View {
     /// Búsqueda inteligente (Keyla, 20 Nov 2026): sin tildes ni mayúsculas,
     /// todas las palabras, y también en los productos de cada lugar.
     private var searchResults: [APIPlaceCard] {
-        PlaceSearch.results(local, query: query,
+        // También los lugares turísticos de la guía (cataratas, miradores): salen en
+        // Inicio pero no vienen en el feed, y la búsqueda no los encontraba
+        // (auditoría, 29 Nov 2026).
+        let ids = Set(local.map { $0.id.lowercased() })
+        let pool = local + guideTourist.filter { !ids.contains($0.id.lowercased()) }
+        return PlaceSearch.results(pool, query: query,
                             text: { "\($0.name) \($0.category ?? "")" },
                             hasProductHit: { productHits[$0.id.lowercased()] != nil })
     }

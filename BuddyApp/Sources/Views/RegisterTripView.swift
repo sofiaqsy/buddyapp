@@ -387,6 +387,7 @@ struct RegisterTripView: View {
             {
                 var v = StoryViewerSheet(journeys: [j], start: j, systemDismiss: PhotoZoom.systemAvailable)
                 v.hidesStatusBar = false
+                v.showsReactions = false
                 return v
             }()
                 .photoZoomDestination(id: "preview-\(previewIndex)", in: previewZoom)

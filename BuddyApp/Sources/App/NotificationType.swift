@@ -31,6 +31,10 @@ enum NotificationType: String {
     /// Priority: Low — one-time celebratory milestone.
     case firstHelpCompleted = "first_help_completed"
 
+    /// Alguien dio me gusta a tu trip en Comunidad (Keyla, 29 Nov 2026).
+    /// Priority: Low — máximo uno por persona y trip cada 24 h (servidor).
+    case tripLiked          = "trip_liked"
+
     init?(userInfo: [AnyHashable: Any]) {
         guard let raw = userInfo["type"] as? String else { return nil }
         self.init(rawValue: raw)

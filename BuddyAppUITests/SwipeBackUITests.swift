@@ -25,8 +25,9 @@ final class SwipeBackUITests: XCTestCase {
     func test_swipeRight_onInfoPanel_goesBack() {
         let app = XCUIApplication()
         XCTAssertTrue(openPlace(app))
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.72))
-        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.72)))
+        // Sobre la cabecera del panel (nombre): ahí cuenta el gesto (29 Nov 2026).
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.62))
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.62)))
         XCTAssertTrue(backOnInicio(app), "Deslizar en el panel de información no volvió")
     }
 }

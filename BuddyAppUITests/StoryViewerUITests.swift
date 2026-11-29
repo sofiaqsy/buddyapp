@@ -61,7 +61,8 @@ final class PlacePhotoViewerUITests: XCTestCase {
         let cards = app.descendants(matching: .any).matching(identifier: "placeCard")
         guard cards.firstMatch.waitForExistence(timeout: 25), cards.count > index else { return false }
         let card = cards.element(boundBy: index)
-        guard card.isHittable else { return false }   // solo tarjetas en pantalla
+        // Solo tarjetas en pantalla (isHittable fallaba con las que están fuera).
+        guard card.exists, app.frame.contains(card.frame) else { return false }
         card.tap()
         let fotos = app.buttons["Fotos"].firstMatch
         guard fotos.waitForExistence(timeout: 15) else { return false }

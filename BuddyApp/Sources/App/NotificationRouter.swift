@@ -45,6 +45,10 @@ enum NotificationRouter {
 
         case .firstHelpCompleted:
             switchTab(.conexiones)
+
+        case .tripLiked:
+            // Tus trips publicados están en Yo.
+            switchTab(.yo)
         }
     }
 

@@ -298,10 +298,15 @@ struct TripDetailView: View {
                     // atrás, como en el resto de la app (Keyla, 21 Nov 2026). Con
                     // .gesture (no simultáneo) las filas de fotos que se desplazan
                     // de lado siguen moviéndose sin volver.
-                    .gesture(
+                    // Simultáneo para que el contenido que se desplaza no se lo trague
+                    // (auditoría, 29 Nov 2026: ya no volvía). Solo cuenta si empieza
+                    // en la cabecera (barrita, nombre, pestañas), donde no hay filas
+                    // de fotos que se mueven de lado.
+                    .simultaneousGesture(
                         DragGesture(minimumDistance: 25)
                             .onEnded { v in
                                 let w = v.translation.width, h = v.translation.height
+                                guard v.startLocation.y < 150 else { return }
                                 if w > 90, w > abs(h) * 2 || v.predictedEndTranslation.width > 220 && w > abs(h) * 2 {
                                     Haptic.light(); dismiss()
                                 }

@@ -306,6 +306,9 @@ struct APIJourney: Decodable, Identifiable, Hashable {
     let placeCount: Int?
     let stickerCount: Int?
     let pageThumbs: [String]?   // portadas compuestas (para el collage del álbum)
+    /// Me gusta y Guardar de Comunidad (Keyla, 29 Nov 2026): vienen del feed.
+    var likedByMe: Bool? = nil
+    var savedByMe: Bool? = nil
 
     var daysUntilArrival: Int? {
         guard let date = arrivalAt else { return nil }
