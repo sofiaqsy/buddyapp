@@ -906,7 +906,7 @@ struct YoView: View {
             try await APIClient.shared.deleteAccount()
             AuthService.shared.signOut()
         } catch {
-            print("[YoView] deleteAccount error:", error.localizedDescription)
+            dlog("[YoView] deleteAccount error: \(error.localizedDescription)")
         }
     }
 
@@ -1168,7 +1168,7 @@ struct YoView: View {
 
         guard let uiImg = UIImage(data: data),
               let jpegData = uiImg.limitedToMaxDimension(400).jpegData(compressionQuality: 0.85) else {
-            print("🖼️ [uploadAvatar] ❌ compresión JPEG falló")
+            dlog("🖼️ [uploadAvatar] ❌ compresión JPEG falló")
             return
         }
         dlog("🖼️ [uploadAvatar] JPEG comprimido: \(jpegData.count / 1024) KB — enviando a backend…")
@@ -1183,7 +1183,7 @@ struct YoView: View {
                 Haptic.success()
             }
         } catch {
-            print("🖼️ [uploadAvatar] ❌ \(error)")
+            dlog("🖼️ [uploadAvatar] ❌ \(error)")
             await MainActor.run { isUploadingAvatar = false; avatarUploadFailed = true }
         }
     }
@@ -1196,7 +1196,7 @@ struct YoView: View {
         Haptic.success()
         Task {
             do { try await APIClient.shared.cancelJourney(journeyId: journey.id) }
-            catch { print("❌ [deletePublication] \(error)") }
+            catch { dlog("❌ [deletePublication] \(error)") }
         }
     }
 
@@ -1218,7 +1218,7 @@ struct YoView: View {
                 unattendedPlaceName = place.name
             }
         } catch {
-            print("❌ [YoView] loadUnattendedDemand falló: \(error.localizedDescription)")
+            dlog("❌ [YoView] loadUnattendedDemand falló: \(error.localizedDescription)")
         }
     }
 
@@ -1269,7 +1269,7 @@ struct YoView: View {
             me = try? await APIClient.shared.fetchCurrentUser()
         }
         guard let me else {
-            print("👤 [YoView] ❌ fetchCurrentUser falló — token inválido, sin red, o sin perfil en DB")
+            dlog("👤 [YoView] ❌ fetchCurrentUser falló — token inválido, sin red, o sin perfil en DB")
             isLoading = false; return
         }
         dlog("👤 [YoView] fetchCurrentUser ✅ → id=\(me.id.prefix(8)) name=\(me.fullName ?? "nil") role=\(me.role ?? "nil")")
@@ -5474,7 +5474,7 @@ struct BusinessProfileEditor: View {
                 }
                 .disabled(busy)
             }
-            Text("Hasta \(maxVideos) videos cortos: cómo llegar, tu finca, tu proceso.")
+            Text("Hasta \(maxVideos) videos cortos: cómo llegar, tu negocio, tu proceso.")
                 .font(BT.caption1).foregroundStyle(Color.inkMuted)
         }
     }

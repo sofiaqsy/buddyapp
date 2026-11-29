@@ -581,7 +581,7 @@ struct TripsView: View {
                 }
                 dlog("🧳 [TripsView.load] journeys=\(fetched.map { "\($0.destination?.name ?? $0.place?.name ?? "·"):\($0.status ?? "nil"):trip=\(($0.tripId ?? "nil").prefix(6))" })")
             } else {
-                print("⚠️ [TripsView] travelerId cambió durante el fetch — descarto resultado")
+                dlog("⚠️ [TripsView] travelerId cambió durante el fetch — descarto resultado")
             }
         }
         // Selección por defecto: el activo, o el primero de la lista ordenada.
@@ -1965,7 +1965,7 @@ struct TravelerStoriesSection: View {
                 return
             } catch {
                 if Task.isCancelled { return }
-                print("❌ [TravelerStories] intento \(attempt + 1) falló: \(error)")
+                dlog("❌ [TravelerStories] intento \(attempt + 1) falló: \(error)")
                 if attempt == 0 { try? await Task.sleep(nanoseconds: 800_000_000) }
             }
         }
@@ -1999,7 +1999,7 @@ struct TravelerStoriesSection: View {
                 dlog("🗞️ [TravelerStories] página \(intento + 1) sin novedades (\(page.items.count) repetidos) — sigo")
             } catch {
                 if Task.isCancelled { return }
-                print("❌ [TravelerStories] loadMore: \(error)")
+                dlog("❌ [TravelerStories] loadMore: \(error)")
                 return
             }
         }
@@ -2201,7 +2201,8 @@ struct StoryCarouselCard: View {
             Button { Haptic.light(); if let onOpen { onOpen() } else { showStory = true } } label: {
                 // Misma foto 4:5 en todas: la portada sin el margen de la página
                 // (antes salía una foto pequeña en el centro; Keyla, 28 Nov 2026).
-                TripCoverImage(urlString: cover, place: place)
+                // La imagen original, sin recortar: el recorte la dejaba borrosa (Keyla, 29 Nov 2026).
+                TripCoverImage(urlString: cover, place: place, trim: false)
                 .frame(width: 200, height: 250)
                 .clipped()
                 .overlay(alignment: .topLeading) {
@@ -2404,13 +2405,16 @@ struct MyTripsEntryCard: View {
 struct TripCoverImage: View {
     let urlString: String?
     let place: String
+    /// Solo la página compuesta lleva margen que recortar; la foto original va tal cual.
+    var trim = true
     @State private var image: UIImage?
 
     private static let trimmed = NSCache<NSString, UIImage>()
 
-    init(urlString: String?, place: String) {
+    init(urlString: String?, place: String, trim: Bool = true) {
         self.urlString = urlString
         self.place = place
+        self.trim = trim
         _image = State(initialValue: urlString.flatMap { Self.trimmed.object(forKey: $0 as NSString) })
     }
 
@@ -2429,7 +2433,8 @@ struct TripCoverImage: View {
         .task(id: urlString) {
             guard image == nil, let s = urlString, let url = URL(string: s),
                   let raw = await ImageCache.shared.load(url) else { return }
-            let cut = await Task.detached(priority: .userInitiated) { raw.trimmingPageMargin() }.value
+            let doTrim = trim
+            let cut = doTrim ? await Task.detached(priority: .userInitiated) { raw.trimmingPageMargin() }.value : raw
             Self.trimmed.setObject(cut, forKey: s as NSString)
             image = cut
         }

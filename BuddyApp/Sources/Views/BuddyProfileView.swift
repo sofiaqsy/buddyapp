@@ -703,7 +703,7 @@ struct PlaceZonePickerSheet: View {
                     isSearching = false
                 }
             } catch {
-                print("❌ [PlaceZonePickerSheet] q=\(q) error: \(error)")
+                dlog("❌ [PlaceZonePickerSheet] q=\(q) error: \(error)")
                 await MainActor.run { isSearching = false }
             }
         }
@@ -1031,7 +1031,7 @@ struct BuddyGuideMapSheet: View {
             let lng = currentCenter.longitude
             do {
                 let updated = try await APIClient.shared.updateSpot(id: movId, lat: lat, lng: lng)
-                print("✏️ [BuddyGuideMapSheet] moved spot=\(movId.prefix(8)) lat=\(lat) lng=\(lng)")
+                dlog("✏️ [BuddyGuideMapSheet] moved spot=\(movId.prefix(8)) lat=\(lat) lng=\(lng)")
                 await MainActor.run {
                     if let i = localSpots.firstIndex(where: { $0.id == movId }) {
                         let old = localSpots[i]
@@ -1045,7 +1045,7 @@ struct BuddyGuideMapSheet: View {
                 }
                 Haptic.success()
             } catch {
-                print("❌ [BuddyGuideMapSheet] move error=\(error)")
+                dlog("❌ [BuddyGuideMapSheet] move error=\(error)")
                 await MainActor.run { isSaving = false; saveError = "Error al mover el lugar" }
                 Haptic.error()
             }
@@ -1065,7 +1065,7 @@ struct BuddyGuideMapSheet: View {
                 lng: currentCenter.longitude,
                 placeType: spotPlaceType
             )
-            print("➕ [BuddyGuideMapSheet] created spot=\(created.id.prefix(8)) name=\"\(created.name)\"")
+            dlog("➕ [BuddyGuideMapSheet] created spot=\(created.id.prefix(8)) name=\"\(created.name)\"")
             await MainActor.run {
                 let newSpot = APIPlaceGuideSpot(id: created.id, name: created.name,
                                                 lat: created.lat, lng: created.lng, coverUrl: created.coverUrl)
@@ -1079,7 +1079,7 @@ struct BuddyGuideMapSheet: View {
             }
             Haptic.success()
         } catch {
-            print("❌ [BuddyGuideMapSheet] create error=\(error)")
+            dlog("❌ [BuddyGuideMapSheet] create error=\(error)")
             await MainActor.run { isSaving = false; saveError = "Error al guardar el lugar" }
             Haptic.error()
         }
@@ -1091,7 +1091,7 @@ struct BuddyGuideMapSheet: View {
         await MainActor.run { isSaving = true; saveError = nil }
         do {
             let updated = try await APIClient.shared.updateSpot(id: spot.id, name: name, placeType: spotPlaceType)
-            print("✏️ [BuddyGuideMapSheet] updated spot=\(spot.id.prefix(8)) name=\"\(updated.name)\"")
+            dlog("✏️ [BuddyGuideMapSheet] updated spot=\(spot.id.prefix(8)) name=\"\(updated.name)\"")
             await MainActor.run {
                 if let i = localSpots.firstIndex(where: { $0.id == spot.id }) {
                     localSpots[i] = APIPlaceGuideSpot(id: updated.id, name: updated.name,
@@ -1105,7 +1105,7 @@ struct BuddyGuideMapSheet: View {
             }
             Haptic.success()
         } catch {
-            print("❌ [BuddyGuideMapSheet] update error=\(error)")
+            dlog("❌ [BuddyGuideMapSheet] update error=\(error)")
             await MainActor.run { isSaving = false; saveError = "Error al actualizar el lugar" }
             Haptic.error()
         }
@@ -1116,14 +1116,14 @@ struct BuddyGuideMapSheet: View {
         defer { Task { await MainActor.run { deletingId = nil } } }
         do {
             try await APIClient.shared.deleteSpot(id: id)
-            print("🗑️ [BuddyGuideMapSheet] deleted spot=\(id.prefix(8))")
+            dlog("🗑️ [BuddyGuideMapSheet] deleted spot=\(id.prefix(8))")
             await MainActor.run {
                 withAnimation { localSpots.removeAll { $0.id == id } }
                 editingSpot = nil
                 if localSpots.isEmpty { editMode = false }
             }
         } catch {
-            print("❌ [BuddyGuideMapSheet] delete spot=\(id.prefix(8)) error=\(error)")
+            dlog("❌ [BuddyGuideMapSheet] delete spot=\(id.prefix(8)) error=\(error)")
             Haptic.error()
         }
     }
@@ -1236,12 +1236,12 @@ private struct BuddyEditSheet: View {
         defer { isLoading = false }
         do {
             let page = try await APIClient.shared.fetchGuideSpots(id: zoneId, source: source, cursor: nil)
-            print("📋 [BuddyEditSheet] first page spots=\(page.spots.count) hasMore=\(page.hasMore)")
+            dlog("📋 [BuddyEditSheet] first page spots=\(page.spots.count) hasMore=\(page.hasMore)")
             spots      = page.spots
             nextCursor = page.nextCursor
             hasMore    = page.hasMore
         } catch {
-            print("❌ [BuddyEditSheet] loadFirst error=\(error)")
+            dlog("❌ [BuddyEditSheet] loadFirst error=\(error)")
             loadError = true
         }
     }
@@ -1252,12 +1252,12 @@ private struct BuddyEditSheet: View {
         defer { isLoading = false }
         do {
             let page = try await APIClient.shared.fetchGuideSpots(id: zoneId, source: source, cursor: cursor)
-            print("📋 [BuddyEditSheet] next page spots=\(page.spots.count) hasMore=\(page.hasMore)")
+            dlog("📋 [BuddyEditSheet] next page spots=\(page.spots.count) hasMore=\(page.hasMore)")
             spots     += page.spots
             nextCursor = page.nextCursor
             hasMore    = page.hasMore
         } catch {
-            print("❌ [BuddyEditSheet] loadMore error=\(error)")
+            dlog("❌ [BuddyEditSheet] loadMore error=\(error)")
         }
     }
 }

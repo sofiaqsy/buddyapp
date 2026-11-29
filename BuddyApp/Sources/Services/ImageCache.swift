@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import ImageIO
 
 // MARK: – Image Cache (memory + disk)
 
@@ -15,8 +16,57 @@ final class ImageCache {
     }()
 
     private init() {
-        memory.totalCostLimit = 80 * 1024 * 1024  // 80 MB
+        memory.totalCostLimit = 150 * 1024 * 1024  // 150 MB de bitmaps decodificados (antes 80 MB contaba bytes JPEG)
         memory.countLimit = 120
+        trimDisk()
+    }
+
+    /// Lado mayor al decodificar (Keyla, 29 Nov 2026, auditoría): alcanza para el
+    /// visor a pantalla completa y evita decodificar fotos gigantes.
+    static let maxPixelSize = 2048
+    /// Disco acotado: al pasar de 200 MB se borran las más viejas hasta 150 MB.
+    static let diskLimitBytes = 200 * 1024 * 1024
+    static let diskTargetBytes = 150 * 1024 * 1024
+
+    /// Decodifica YA (no al primer dibujo en el main) y reduce si es enorme.
+    static func decode(_ data: Data) -> UIImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+        else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return UIImage(data: data) }
+        return UIImage(cgImage: cg)
+    }
+
+    /// Costo real en memoria: el bitmap decodificado, no los bytes JPEG.
+    static func cost(_ image: UIImage) -> Int {
+        guard let cg = image.cgImage else { return Int(image.size.width * image.size.height * image.scale * image.scale * 4) }
+        return cg.bytesPerRow * cg.height
+    }
+
+    private func trimDisk() {
+        let dir = diskURL
+        Task.detached(priority: .background) {
+            let fm = FileManager.default
+            let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+            guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys) else { return }
+            var items = files.compactMap { f -> (URL, Int, Date)? in
+                guard let v = try? f.resourceValues(forKeys: Set(keys)) else { return nil }
+                return (f, v.fileSize ?? 0, v.contentModificationDate ?? .distantPast)
+            }
+            var total = items.reduce(0) { $0 + $1.1 }
+            guard total > ImageCache.diskLimitBytes else { return }
+            items.sort { $0.2 < $1.2 }   // las más viejas primero
+            for (f, size, _) in items where total > ImageCache.diskTargetBytes {
+                try? fm.removeItem(at: f)
+                total -= size
+            }
+            dlog("🧹 [ImageCache] disco recortado a \(total / 1_048_576) MB")
+        }
     }
 
     /// Solo memoria, sin disco: barato para leer en el main al crear la vista.
@@ -31,8 +81,8 @@ final class ImageCache {
             return img
         }
         let file = diskURL.appendingPathComponent(key)
-        if let data = try? Data(contentsOf: file), let img = UIImage(data: data) {
-            memory.setObject(img, forKey: key as NSString, cost: data.count)
+        if let data = try? Data(contentsOf: file), let img = Self.decode(data) {
+            memory.setObject(img, forKey: key as NSString, cost: Self.cost(img))
             ImageCache.logOrigin("disco", url)
             return img
         }
@@ -55,11 +105,12 @@ final class ImageCache {
     func set(_ image: UIImage, for url: URL) {
         let key = cacheKey(url)
         // Memoria: NSCache es thread-safe, se puede escribir desde cualquier hilo
-        let data = image.jpegData(compressionQuality: 0.85) ?? Data()
-        memory.setObject(image, forKey: key as NSString, cost: data.count)
-        // Disco: JPEG encoding + write nunca en el main thread
+        memory.setObject(image, forKey: key as NSString, cost: Self.cost(image))
+        // Disco: el JPEG se codifica y escribe fuera del hilo que llama (antes se
+        // codificaba aquí, a veces en el main).
         let file = diskURL.appendingPathComponent(key)
-        Task(priority: .utility) {
+        Task.detached(priority: .utility) {
+            guard let data = image.jpegData(compressionQuality: 0.85) else { return }
             try? data.write(to: file, options: .atomic)
         }
     }
@@ -72,7 +123,7 @@ final class ImageCache {
     /// puede pedir una clave concreta.
     func remove(_ url: URL) {
         let key = cacheKey(url)
-        print("🧹 [ImageCache] remove \(ImageCache.shortLog(url))")
+        dlog("🧹 [ImageCache] remove \(ImageCache.shortLog(url))")
         memory.removeObject(forKey: key as NSString)
         let file = diskURL.appendingPathComponent(key)
         Task(priority: .utility) { try? FileManager.default.removeItem(at: file) }
@@ -94,7 +145,7 @@ final class ImageCache {
         }
         let tarea = Task<UIImage?, Never>(priority: .userInitiated) { [weak self] in
             guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let image = UIImage(data: data) else { return nil }
+                  let image = ImageCache.decode(data) else { return nil }
             // Se guardan los bytes descargados tal cual: ya son JPEG. Antes se
             // volvía a codificar cada foto (jpegData), CPU de más por imagen.
             self?.store(image, data: data, key: key)
@@ -109,7 +160,7 @@ final class ImageCache {
     }
 
     private func store(_ image: UIImage, data: Data, key: String) {
-        memory.setObject(image, forKey: key as NSString, cost: data.count)
+        memory.setObject(image, forKey: key as NSString, cost: Self.cost(image))
         let file = diskURL.appendingPathComponent(key)
         Task(priority: .utility) {
             try? data.write(to: file, options: .atomic)

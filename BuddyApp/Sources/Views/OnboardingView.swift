@@ -36,7 +36,7 @@ struct OnboardingView: View {
     }
 
     private func advance(to next: Step) {
-        print("🔀 [Onboarding] \(step) → \(next)")
+        dlog("🔀 [Onboarding] \(step) → \(next)")
         withAnimation(.easeInOut(duration: 0.25)) { step = next }
     }
 }
@@ -90,16 +90,16 @@ struct WelcomeStep: View {
                         switch result {
                         case .failure(let err):
                             let nsErr = err as NSError
-                            print("🍎 [Apple.onCompletion] failure code=\(nsErr.code)")
+                            dlog("🍎 [Apple.onCompletion] failure code=\(nsErr.code)")
                             if nsErr.code != ASAuthorizationError.canceled.rawValue {
                                 socialError = "Error con Apple: \(err.localizedDescription)"
                             }
                         case .success(let auth):
-                            print("🍎 [Apple.onCompletion] success")
+                            dlog("🍎 [Apple.onCompletion] success")
                             guard let cred = auth.credential as? ASAuthorizationAppleIDCredential,
                                   let tokenData = cred.identityToken,
                                   let token = String(data: tokenData, encoding: .utf8) else {
-                                print("🍎 [Apple.onCompletion] ❌ no token")
+                                dlog("🍎 [Apple.onCompletion] ❌ no token")
                                 socialError = "No se pudo leer el token de Apple."
                                 return
                             }
@@ -170,13 +170,13 @@ struct WelcomeStep: View {
 
     // Apple: credencial ya lista desde SignInWithAppleButton.onCompletion
     private func handleSocialSignIn(credential: IdentityCredential) {
-        print("🍎 [WelcomeStep] Apple credential — email=\(credential.email ?? "nil") name=\(credential.fullName ?? "nil")")
+        dlog("🍎 [WelcomeStep] Apple credential — email=\(credential.email ?? "nil") name=\(credential.fullName ?? "nil")")
         socialLoading = true; socialError = nil
         Task {
             do {
                 let result      = try await AuthService.shared._postToBackend(credential)
                 let destination = AuthCoordinator.shared.handle(result)
-                print("🍎 [WelcomeStep] ✅ status=\(result.status) destination=\(destination)")
+                dlog("🍎 [WelcomeStep] ✅ status=\(result.status) destination=\(destination)")
                 await MainActor.run {
                     socialLoading = false
                     switch destination {
@@ -185,7 +185,7 @@ struct WelcomeStep: View {
                     }
                 }
             } catch {
-                print("🍎 [WelcomeStep] ❌ \(error)")
+                dlog("🍎 [WelcomeStep] ❌ \(error)")
                 await MainActor.run {
                     socialLoading = false
                     socialError = "No se pudo iniciar sesión con Apple."
@@ -212,7 +212,7 @@ struct WelcomeStep: View {
                 }
             } catch {
                 let nsErr = error as NSError
-                print("🌐 [WelcomeStep] ❌ code=\(nsErr.code) \(error)")
+                dlog("🌐 [WelcomeStep] ❌ code=\(nsErr.code) \(error)")
                 await MainActor.run {
                     socialLoading = false
                     let cancelCodes = [ASAuthorizationError.canceled.rawValue, 1]

@@ -400,7 +400,7 @@ struct CompartirLugarSheet: View {
                 await MainActor.run {
                     isSubmitting = false
                     errorMessage = "No pudimos registrar este lugar. Inténtalo de nuevo."
-                    print("❌ [CompartirLugarSheet] proposeSpot failed: \(error)")
+                    dlog("❌ [CompartirLugarSheet] proposeSpot failed: \(error)")
                 }
             }
         }
@@ -459,7 +459,7 @@ struct CompartirLugarSheet: View {
                 await MainActor.run {
                     isSubmitting = false
                     errorMessage = "No pudimos compartir este lugar. Inténtalo de nuevo."
-                    print("❌ [CompartirLugarSheet] createJourney failed: \(error)")
+                    dlog("❌ [CompartirLugarSheet] createJourney failed: \(error)")
                 }
             }
         }

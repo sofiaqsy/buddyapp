@@ -1,3 +1,7 @@
+# AVISO (auditoría, 29 Nov 2026): este archivo está DESACTUALIZADO frente a
+# BuddyApp.xcodeproj (bundle id real com.vrcoffe.buddyapp, textos de permisos en
+# español, y faltan los targets BuddyAppTests y BuddyAppUITests). NO correr
+# `xcodegen generate` hasta sincronizarlo: borraría los tests y cambiaría la app.
 name: BuddyApp
 options:
   bundleIdPrefix: com.buddyapp

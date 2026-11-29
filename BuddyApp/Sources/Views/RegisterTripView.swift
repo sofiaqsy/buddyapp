@@ -141,7 +141,7 @@ struct RegisterTripView: View {
                                         do {
                                             popularDests = try await APIClient.shared.fetchDestinations()
                                         } catch {
-                                            print("❌ [RegisterTrip] retry fetchDestinations: \(error)")
+                                            dlog("❌ [RegisterTrip] retry fetchDestinations: \(error)")
                                             popularDestsLoadFailed = true
                                         }
                                     }
@@ -375,7 +375,7 @@ struct RegisterTripView: View {
             do {
                 popularDests = try await APIClient.shared.fetchDestinations()
             } catch {
-                print("❌ [RegisterTrip] fetchDestinations error: \(error)")
+                dlog("❌ [RegisterTrip] fetchDestinations error: \(error)")
                 popularDestsLoadFailed = true
             }
             await prefillCurrentLocation()
@@ -417,7 +417,7 @@ struct RegisterTripView: View {
                 let ctx = try await APIClient.shared.fetchPlaceContext(id: id, source: source)
                 await MainActor.run { placeContext = ctx; isLoadingContext = false }
             } catch {
-                print("❌ [context] id=\(id) error: \(error)")
+                dlog("❌ [context] id=\(id) error: \(error)")
                 await MainActor.run { isLoadingContext = false }
             }
         }
@@ -446,7 +446,7 @@ struct RegisterTripView: View {
                 fetchContext(id: resolved.destinationId, source: "destination")
             }
         } catch {
-            print("❌ [RegisterTrip] prefill resolveLocation: \(error)")
+            dlog("❌ [RegisterTrip] prefill resolveLocation: \(error)")
         }
     }
 
@@ -478,7 +478,7 @@ struct RegisterTripView: View {
                     isSearching = false
                 }
             } catch {
-                print("❌ [triggerSearch] q=\(q) error: \(error)")
+                dlog("❌ [triggerSearch] q=\(q) error: \(error)")
                 await MainActor.run { isSearching = false }
             }
         }
@@ -830,7 +830,7 @@ struct RegisterTripView: View {
                     onJourneyCreated(journey)
                 }
             } catch {
-                print("❌ [createTrip] error: \(error)")
+                dlog("❌ [createTrip] error: \(error)")
                 await MainActor.run { showCreateError = true }
             }
         }

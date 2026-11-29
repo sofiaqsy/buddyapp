@@ -136,7 +136,7 @@ struct ContactarBuddyView: View {
     }
 
     var body: some View {
-        let _ = print("🔶 [ContactarBuddyView] body — phase=\(phase)")
+        let _ = dlog("🔶 [ContactarBuddyView] body — phase=\(phase)")
         NavigationStack {
             ZStack {
                 Color.canvas.ignoresSafeArea()
@@ -197,7 +197,7 @@ struct ContactarBuddyView: View {
             //
             // Cancelar es ahora una acción consciente: el menú ⋯ de la
             // conversación.
-            print("🚪 [onDisappear] phase=\(phase) → soltando poll+SSE; la solicitud sigue viva")
+            dlog("🚪 [onDisappear] phase=\(phase) → soltando poll+SSE; la solicitud sigue viva")
             pollTask?.cancel()
             stopSSEMatch()
         }
@@ -345,10 +345,10 @@ struct ContactarBuddyView: View {
             }
             dlog("🔎 [checkStatus] userId=\(userId) — \(matches.count) match(es) recibidos")
             for m in matches {
-                print("   • match id=\(m.id) status=\(m.status ?? "nil") travelerId=\(m.travelerId) buddyId=\(m.buddyId ?? "nil")")
+                dlog("   • match id=\(m.id) status=\(m.status ?? "nil") travelerId=\(m.travelerId) buddyId=\(m.buddyId ?? "nil")")
             }
             if let active = matchActivo(en: matches, userId: userId) {
-                print("✅ [checkStatus] match activo encontrado id=\(active.id) status=\(active.status ?? "nil") → abriendo chat")
+                dlog("✅ [checkStatus] match activo encontrado id=\(active.id) status=\(active.status ?? "nil") → abriendo chat")
                 match = active
                 let cat = initialRequest?.category
                 chosenCategory = (cat == nil || cat == "general") ? nil : cat
@@ -356,7 +356,7 @@ struct ContactarBuddyView: View {
                 dlog("⏱️ [tiempo] checkStatus completo en \(Cronometro.ms(desde: tCheckStatus))ms → matched")
                 return
             }
-            print("⚠️ [checkStatus] NINGÚN match activo para userId=\(userId) → buscando solicitudes abiertas")
+            dlog("⚠️ [checkStatus] NINGÚN match activo para userId=\(userId) → buscando solicitudes abiertas")
             // La encuesta pendiente la presenta RootView globalmente (en cualquier
             // tab y en tiempo real), así que aquí no hace falta detectarla.
             // La solicitud PROPIA sale de /my-request. Antes se buscaba en
@@ -382,12 +382,12 @@ struct ContactarBuddyView: View {
             } else if let seed = initialRequest {
                 // La Home ya eligió → crear la solicitud directamente.
                 // handleRequest() requiere phase == .selectCategory; se setea antes de llamarlo.
-                print("⚡️ [checkStatus] initialRequest=\(seed.category) → solicitando directo")
+                dlog("⚡️ [checkStatus] initialRequest=\(seed.category) → solicitando directo")
                 phase = .selectCategory
                 dlog("⏱️ [tiempo] checkStatus completo en \(Cronometro.ms(desde: tCheckStatus))ms → solicitando directo")
                 await handleRequest(category: seed.category, description: seed.description)
             } else {
-                print("📋 [checkStatus] sin match ni solicitud → \(startsConversation ? "conversación" : "selector de categoría")")
+                dlog("📋 [checkStatus] sin match ni solicitud → \(startsConversation ? "conversación" : "selector de categoría")")
                 phase = startsConversation ? .composing : .selectCategory
                 dlog("⏱️ [tiempo] checkStatus completo en \(Cronometro.ms(desde: tCheckStatus))ms → \(startsConversation ? "conversación" : "selector")")
             }
@@ -397,11 +397,11 @@ struct ContactarBuddyView: View {
     func handleRequest(category: String, description: String?) async {
         dlog("📤 [handleRequest] Session.hasSession=\(Session.hasSession) travelerId=\(Session.travelerId?.prefix(8) ?? "NIL") category=\(category)")
         guard phase == .selectCategory || phase == .composing else {
-            print("⚠️ [handleRequest] ignorado — phase ya es \(phase)")
+            dlog("⚠️ [handleRequest] ignorado — phase ya es \(phase)")
             return
         }
         guard let userId = effectiveUserId else {
-            print("❌ [handleRequest] effectiveUserId=nil — session missing at request time")
+            dlog("❌ [handleRequest] effectiveUserId=nil — session missing at request time")
             return
         }
         let destIdOpt2: String? = resolvedDestinationId
@@ -436,7 +436,7 @@ struct ContactarBuddyView: View {
                 phase = .error("Ya tienes una solicitud activa. Inténtalo en un momento.")
                 return
             }
-            print("🔁 [handleRequest] 409 active_request_exists → retomando request \(requestId)")
+            dlog("🔁 [handleRequest] 409 active_request_exists → retomando request \(requestId)")
             activeRequestId = requestId
             isExpandingSearch = false
             enEspera = nil
@@ -459,9 +459,9 @@ struct ContactarBuddyView: View {
         Task {
             do {
                 try await APIClient.shared.cancelHelpRequest(requestId: capturedRid)
-                print("🗑️ [cancelActiveRequestOnServer] cancelado requestId=\(capturedRid)")
+                dlog("🗑️ [cancelActiveRequestOnServer] cancelado requestId=\(capturedRid)")
             } catch {
-                print("⚠️ [cancelActiveRequestOnServer] cancelHelpRequest falló para \(capturedRid): \(error)")
+                dlog("⚠️ [cancelActiveRequestOnServer] cancelHelpRequest falló para \(capturedRid): \(error)")
             }
         }
     }
@@ -3616,7 +3616,7 @@ struct BuddyChatView: View {
                         } else {
                             // User is reading history: show a "N nuevos" badge instead
                             unseenCount += (newCount - oldCount)
-                            print("📬 [scroll] \(newCount - oldCount) new msg(s) while reading — unseenCount=\(unseenCount)")
+                            dlog("📬 [scroll] \(newCount - oldCount) new msg(s) while reading — unseenCount=\(unseenCount)")
                         }
                     }
                     // Load-more prepends older messages (isLoadingMore == true):
@@ -3638,7 +3638,7 @@ struct BuddyChatView: View {
                 }
                 .onChange(of: inputFocused) { _, focused in
                     let t = KeyboardTiming.now()
-                    print("⌨️ [focus] inputFocused → \(focused) t=\(String(format: "%.3f", t.truncatingRemainder(dividingBy: 1000)))")
+                    dlog("⌨️ [focus] inputFocused → \(focused) t=\(String(format: "%.3f", t.truncatingRemainder(dividingBy: 1000)))")
                     if focused, let tap = lastTapTimestamp {
                         dlog("⏱ [keyboard] tap→focus delta = \(String(format: "%.1f", (t - tap) * 1000))ms")
                     }
@@ -3797,7 +3797,7 @@ struct BuddyChatView: View {
             Task { await APIClient.shared.markMessagesRead(matchId: match.id) }
         }
         .onDisappear {
-            print("🔌 [presence] chat onDisappear — cancelling SSE (leaves 'online')")
+            dlog("🔌 [presence] chat onDisappear — cancelling SSE (leaves 'online')")
             sseTask?.cancel()
             if ChatPresenceTracker.shared.activeChatMatchId == match.id {
                 ChatPresenceTracker.shared.activeChatMatchId = nil
@@ -3808,13 +3808,13 @@ struct BuddyChatView: View {
         // sigue vivo hasta que iOS lo suspende (puede tardar), y el otro participante seguiría
         // viendo el punto verde aunque el usuario ya no esté mirando la pantalla.
         .onChange(of: scenePhase) { oldPhase, newPhase in
-            print("📲 [presence] scenePhase \(oldPhase) → \(newPhase) (match=\(match.id.prefix(6)))")
+            dlog("📲 [presence] scenePhase \(oldPhase) → \(newPhase) (match=\(match.id.prefix(6)))")
             if newPhase == .background {
-                print("🔌 [presence] app backgrounded — cancelling SSE so the other side sees 'offline'")
+                dlog("🔌 [presence] app backgrounded — cancelling SSE so the other side sees 'offline'")
                 sseTask?.cancel()
                 buddyIsOnline = false
             } else if newPhase == .active, oldPhase == .background {
-                print("🔌 [presence] app foregrounded — reconnecting SSE so the other side sees 'online' again")
+                dlog("🔌 [presence] app foregrounded — reconnecting SSE so the other side sees 'online' again")
                 startSSE()
             }
         }
@@ -3837,14 +3837,14 @@ struct BuddyChatView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { n in
             let t = KeyboardTiming.now()
             let duration = (n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0
-            print("⌨️ [keyboard] willShow t=\(String(format: "%.3f", t.truncatingRemainder(dividingBy: 1000))) animDuration=\(String(format: "%.2f", duration))s")
+            dlog("⌨️ [keyboard] willShow t=\(String(format: "%.3f", t.truncatingRemainder(dividingBy: 1000))) animDuration=\(String(format: "%.2f", duration))s")
             if let tap = lastTapTimestamp {
                 dlog("⏱ [keyboard] tap→willShow delta = \(String(format: "%.1f", (t - tap) * 1000))ms")
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
             let t = KeyboardTiming.now()
-            print("⌨️ [keyboard] didShow t=\(String(format: "%.3f", t.truncatingRemainder(dividingBy: 1000)))")
+            dlog("⌨️ [keyboard] didShow t=\(String(format: "%.3f", t.truncatingRemainder(dividingBy: 1000)))")
             if let tap = lastTapTimestamp {
                 dlog("⏱ [keyboard] tap→didShow TOTAL = \(String(format: "%.1f", (t - tap) * 1000))ms  ← this is what the user actually perceives")
             }
@@ -3985,7 +3985,7 @@ struct BuddyChatView: View {
                                 let t = KeyboardTiming.now()
                                 lastTapTimestamp = t
                                 keyboardSignpostState = KeyboardTiming.signposter.beginInterval("TapToKeyboard")
-                                print("👆 [keyboard] raw tap t=\(String(format: "%.3f", t.truncatingRemainder(dividingBy: 1000)))")
+                                dlog("👆 [keyboard] raw tap t=\(String(format: "%.3f", t.truncatingRemainder(dividingBy: 1000)))")
                             }
                         )
 
@@ -4199,12 +4199,12 @@ struct BuddyChatView: View {
     }
 
     private func sendPickedPhoto(_ item: PhotosPickerItem) async {
-        print("📷 [chat] sendPickedPhoto — loading transferable…")
+        dlog("📷 [chat] sendPickedPhoto — loading transferable…")
         guard let data = try? await item.loadTransferable(type: Data.self) else {
-            print("❌ [chat] sendPickedPhoto — loadTransferable falló (nil)")
+            dlog("❌ [chat] sendPickedPhoto — loadTransferable falló (nil)")
             return
         }
-        print("📷 [chat] sendPickedPhoto — data cargada: \(data.count / 1024) KB")
+        dlog("📷 [chat] sendPickedPhoto — data cargada: \(data.count / 1024) KB")
         await sendImage(data: data)
     }
 
@@ -4214,10 +4214,10 @@ struct BuddyChatView: View {
         let clientId = UUID().uuidString
         do {
             let msg = try await APIClient.shared.uploadChatImage(matchId: match.id, imageData: data, clientMessageId: clientId)
-            print("✅ [chat] sendImage — mensaje recibido id=\(msg.id) imageUrl=\(msg.imageUrl ?? "nil")")
+            dlog("✅ [chat] sendImage — mensaje recibido id=\(msg.id) imageUrl=\(msg.imageUrl ?? "nil")")
             await MainActor.run { messages.append(msg) }
         } catch {
-            print("❌ [chat] sendImage — error: \(error)")
+            dlog("❌ [chat] sendImage — error: \(error)")
             await MainActor.run { sendFailed = true }
         }
         await MainActor.run { isSendingImage = false }
@@ -4280,7 +4280,7 @@ struct BuddyChatView: View {
             .onAppear {
                 #if DEBUG
                 BuddyMessageBubble._appears += 1
-                print("👁 [virtual] onAppear #\(BuddyMessageBubble._appears) idx=\(i) id=\(msg.id.prefix(6))")
+                dlog("👁 [virtual] onAppear #\(BuddyMessageBubble._appears) idx=\(i) id=\(msg.id.prefix(6))")
                 #endif
             }
     }
@@ -4312,7 +4312,7 @@ struct BuddyChatView: View {
             ChatStore.shared.updateCache(messages, for: match.id)
             dlog("⏱ [chat] loadMessages: \(fetched.count) msgs, network=\(networkMs)ms, cache written")
         } catch {
-            print("❌ loadMessages error → \(error)")
+            dlog("❌ loadMessages error → \(error)")
         }
     }
 
@@ -4334,7 +4334,7 @@ struct BuddyChatView: View {
                 ChatStore.shared.updateCache(messages, for: match.id)
             }
         } catch {
-            print("❌ loadMoreMessages error → \(error)")
+            dlog("❌ loadMoreMessages error → \(error)")
             prependAnchorId = nil
         }
     }
@@ -4367,7 +4367,7 @@ struct BuddyChatView: View {
             // Restore text so the user can retry; pendingSendKey se mantiene para el retry
             inputText = text
             sendFailed = true
-            print("❌ [chat] sendMessage failed: \(error)")
+            dlog("❌ [chat] sendMessage failed: \(error)")
         }
         // ChatStore.load() omitted: SSE handles the delivered message bubble;
         // load() would fire 11 parallel network fetches for no visible benefit.
@@ -4413,7 +4413,7 @@ struct BuddyChatView: View {
             withAnimation(.easeOut(duration: 0.2)) { pendingAudioLocalURL = nil }
             try? FileManager.default.removeItem(at: fileURL)
         } catch {
-            print("❌ [mic] audio send error: \(error)")
+            dlog("❌ [mic] audio send error: \(error)")
             withAnimation { pendingAudioLocalURL = nil }
             sendFailed = true // reuse same "No se pudo enviar" alert
         }
@@ -4515,7 +4515,7 @@ struct BuddyChatView: View {
                                           let presenceUserId = obj["userId"] as? String,
                                           let status          = obj["status"]  as? String,
                                           presenceUserId != effectiveUserId {
-                                    print("🟢 [presence] other user \(presenceUserId) → \(status)")
+                                    dlog("🟢 [presence] other user \(presenceUserId) → \(status)")
                                     await MainActor.run { buddyIsOnline = status == "online" }
                                 } else if let msg = try? JSONDecoder.buddy.decode(APIMessage.self, from: data) {
                                     await MainActor.run {
@@ -4601,7 +4601,7 @@ struct BuddyMessageBubble: View {
             // If you see this firing on every inputFocused/GPS update after the fix,
             // uncomment _printChanges() to see exactly which property changed:
             // Self._printChanges()
-            print("🔵 [render] bubble body eval #\(BuddyMessageBubble._bodyEvals) id=\(message.id.prefix(6))")
+            dlog("🔵 [render] bubble body eval #\(BuddyMessageBubble._bodyEvals) id=\(message.id.prefix(6))")
         }()
         #endif
 
@@ -5242,7 +5242,7 @@ struct KeyboardPrewarmer: UIViewRepresentable {
         let tf = UITextField()
         tf.inputView = UIView()   // replaces keyboard window with empty UIView (0 px, invisible)
         guard !KeyboardPrewarmer.hasWarmed else {
-            print("⌨️ [prewarmer] already warmed — skipping")
+            dlog("⌨️ [prewarmer] already warmed — skipping")
             return tf
         }
         KeyboardPrewarmer.hasWarmed = true
@@ -5250,10 +5250,10 @@ struct KeyboardPrewarmer: UIViewRepresentable {
         // No need to defer further; the text-input service init runs in the background.
         DispatchQueue.main.async {
             let ok = tf.becomeFirstResponder()
-            print("⌨️ [prewarmer] becomeFirstResponder → \(ok) (inputView=UIView, zero visual artifact)")
+            dlog("⌨️ [prewarmer] becomeFirstResponder → \(ok) (inputView=UIView, zero visual artifact)")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 tf.resignFirstResponder()
-                print("⌨️ [prewarmer] done — keyboard subsystem ready for first tap")
+                dlog("⌨️ [prewarmer] done — keyboard subsystem ready for first tap")
             }
         }
         return tf

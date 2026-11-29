@@ -276,7 +276,7 @@ struct InicioView: View {
             lastContactSheetJourney = nil
             Task { await refreshTripState() }
         }) { journey in
-            let _ = print("🟡 [sheet:contact] render — journey=\(journey.id)")
+            let _ = dlog("🟡 [sheet:contact] render — journey=\(journey.id)")
             ContactarBuddyView(
                 journey: journey,
                 initialRequest: confirmedHelpSeed,
@@ -310,7 +310,7 @@ struct InicioView: View {
             )
         }
         .sheet(isPresented: $showPendingContactSheet) {
-            let _ = print("🟡 [sheet:pending] render — pendingJourney=\(pendingJourney?.id ?? "nil")")
+            let _ = dlog("🟡 [sheet:pending] render — pendingJourney=\(pendingJourney?.id ?? "nil")")
             if let journey = pendingJourney {
                 ContactarBuddyView(journey: journey, preselectedCategory: "transport")
             }
@@ -547,7 +547,7 @@ struct InicioView: View {
                 }
             }
         } catch {
-            print("❌ [pioneerHelpFlow] error: \(error)")
+            dlog("❌ [pioneerHelpFlow] error: \(error)")
             await MainActor.run { navPath.append("register") }
         }
     }
@@ -567,7 +567,7 @@ struct InicioView: View {
                 }
             }
         } catch {
-            print("❌ [pioneerHelpFlow dest] error: \(error)")
+            dlog("❌ [pioneerHelpFlow dest] error: \(error)")
             await MainActor.run { navPath.append("register") }
         }
     }
@@ -585,7 +585,7 @@ struct InicioView: View {
                 return
             }
             guard let dest = resolvedLocation else {
-                print("🔵 [startConversationFromHome] sin destino resuelto → registro")
+                dlog("🔵 [startConversationFromHome] sin destino resuelto → registro")
                 navPath.append("register")
                 return
             }
@@ -599,7 +599,7 @@ struct InicioView: View {
     /// El trip se crea recién cuando un buddy acepta.
     private func openHelp(forDestinationId destId: String) async {
         await MainActor.run {
-            print("🔵 [openHelp] destId=\(destId)")
+            dlog("🔵 [openHelp] destId=\(destId)")
             homeHelpSeed = nil
             homeHelpSheet = HomeHelpItem(destinationId: destId, seed: nil)
         }
@@ -1102,7 +1102,7 @@ struct InicioView: View {
             // Red caída ≠ "no estás en ningún sitio". Conservar la última
             // resolución: borrarla mandaba el Home a modo pioneer por un
             // túnel o un ascensor, y volvía con otro contenido al salir.
-            print("🏠 [refreshResolvedLocation] ⚠️ red caída — conservo \(resolvedLocation?.destinationName ?? "nil")")
+            dlog("🏠 [refreshResolvedLocation] ⚠️ red caída — conservo \(resolvedLocation?.destinationName ?? "nil")")
         } catch {
             // 204 sin match (el body vacío no decodifica) → fuera de cobertura.
             await MainActor.run { applyResolvedLocation(nil) }
@@ -1121,7 +1121,7 @@ struct InicioView: View {
         if let id = resolution?.destinationId, id != previousId { RouteStore.prefetch(destinationId: id) }
 
         guard let resolution else {
-            if previousId != nil { print("🏠 [location] \(previousName ?? "?") → fuera de cobertura") }
+            if previousId != nil { dlog("🏠 [location] \(previousName ?? "?") → fuera de cobertura") }
             return
         }
         // Solo en el CAMBIO, no en la primera resolución: al abrir la app
@@ -1185,7 +1185,7 @@ struct InicioView: View {
                     homeCommunityContext = APIPlaceContext(buddies: 0, totalBuddies: 0, stories: 0, status: "pioneer")
                     homeBuddyCount = 0
                 }
-                print("🏠 [refreshHomeCommunityContext] ❌ no context found — pioneer mode")
+                dlog("🏠 [refreshHomeCommunityContext] ❌ no context found — pioneer mode")
             }
             return
         }
@@ -1247,11 +1247,11 @@ struct InicioView: View {
             recentHelperTotal: help.count,
             onContactBuddy: {
                 if isActive {
-                    print("🔵 [onContactBuddy] active — opening sheet journey=\(journey.id)")
+                    dlog("🔵 [onContactBuddy] active — opening sheet journey=\(journey.id)")
                     lastContactSheetJourney = journey
                     contactSheetJourney = journey
                 } else {
-                    print("🔵 [onContactBuddy] pending — journey=\(journey.id) pendingJourney_before=\(pendingJourney?.id ?? "nil")")
+                    dlog("🔵 [onContactBuddy] pending — journey=\(journey.id) pendingJourney_before=\(pendingJourney?.id ?? "nil")")
                     pendingJourney = journey
                     showPendingContactSheet = true
                 }
@@ -1276,14 +1276,14 @@ struct InicioView: View {
     }
 
     private func _refreshTripStateBody() async {
-        guard !isLoadingData else { print("🔄 [refreshTripState] loadData en vuelo — skip"); return }
-        guard Session.hasSession else { print("🔄 [refreshTripState] sin sesión — skip"); return }
+        guard !isLoadingData else { dlog("🔄 [refreshTripState] loadData en vuelo — skip"); return }
+        guard Session.hasSession else { dlog("🔄 [refreshTripState] sin sesión — skip"); return }
         guard !Task.isCancelled else { return }
 
         // Mark refresh time to throttle scenePhase changes
         await MainActor.run { lastRefreshTripStateAt = Date() }
         guard let journeys = try? await JourneysStore.shared.load(trigger: "inicio:refreshTripState") else {
-            print("❌ [refreshTripState] fetchTravelerJourneys falló")
+            dlog("❌ [refreshTripState] fetchTravelerJourneys falló")
             return
         }
         dlog("🔄 [refreshTripState] \(journeys.count) journey(s): \(journeys.map { "\($0.destination?.name ?? "?"):\($0.status ?? "nil")" })")
@@ -1379,7 +1379,7 @@ struct InicioView: View {
             // 4. Refresh
             await loadData()
         } catch {
-            print("❌ [activateNextTrip] \(error)")
+            dlog("❌ [activateNextTrip] \(error)")
         }
     }
 
@@ -1539,7 +1539,7 @@ struct InicioView: View {
             // discard the stale response and retry immediately with the correct identity.
             guard Session.travelerId == snapshotId else {
                 let newId = Session.travelerId?.prefix(8) ?? "?"
-                print("⚠️ [loadData] travelerId cambió (nil → \(newId)) — descarto y reintento con identidad correcta")
+                dlog("⚠️ [loadData] travelerId cambió (nil → \(newId)) — descarto y reintento con identidad correcta")
                 await MainActor.run {
             terminarEsqueleto()
         }
@@ -1608,7 +1608,7 @@ struct InicioView: View {
             if cancelada {
                 dlog("🏠 [loadData] cancelada por una carga más nueva — no es un error")
             } else {
-                print("❌ [loadData] ERROR: \(error)")
+                dlog("❌ [loadData] ERROR: \(error)")
                 await MainActor.run { loadDataFailed = true }
             }
         }
@@ -2218,7 +2218,7 @@ struct PublishedTripCard: View {
         .padding(.horizontal, Spacing.edge)
         .fullScreenCover(isPresented: $showStory) { StoryViewerSheet(journeys: siblings, start: journey) }
 
-        .onAppear { print("🖼️ [StoryCard] aparece id=\(journey.id.prefix(8)) fotos=\(thumbs.count)") }
+        .onAppear { dlog("🖼️ [StoryCard] aparece id=\(journey.id.prefix(8)) fotos=\(thumbs.count)") }
     }
 
     // Height is derived from the actual container width via aspectRatio — zero
@@ -2285,7 +2285,7 @@ struct PublishedTripCard: View {
 
     @ViewBuilder
     private func carouselMedia(width w: CGFloat, height h: CGFloat) -> some View {
-        let _ = print("🎠 [carouselMedia] id=\(journey.id.prefix(8)) thumbs=\(thumbs.count) coverUrl=\(journey.destination?.coverUrl ?? "nil")")
+        let _ = dlog("🎠 [carouselMedia] id=\(journey.id.prefix(8)) thumbs=\(thumbs.count) coverUrl=\(journey.destination?.coverUrl ?? "nil")")
         if thumbs.isEmpty {
             // No memoir pages: show destination cover with scaledToFill.
             CachedImage(urlString: journey.destination?.coverUrl) { img in

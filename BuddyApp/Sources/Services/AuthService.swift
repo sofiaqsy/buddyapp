@@ -43,7 +43,7 @@ final class AuthService {
         let (data, response) = try await session.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let body   = String(data: data, encoding: .utf8) ?? "empty"
-        print("📱 sendOTP → status: \(status), body: \(body)")
+        dlog("📱 sendOTP → status: \(status), body: \(body)")
 
         guard (200...299).contains(status) else {
             throw AuthError.sendFailed(body)
@@ -62,14 +62,14 @@ final class AuthService {
         var payload: [String: Any] = ["phone": phone, "token": code]
         if let currentId = traveler.travelerId {
             payload["guest_traveler_id"] = currentId
-            print("🔐 verifyOTP → incluyendo guest_traveler_id=\(currentId.prefix(8)) (status=\(traveler.status ?? "nil"))")
+            dlog("🔐 verifyOTP → incluyendo guest_traveler_id=\(currentId.prefix(8)) (status=\(traveler.status ?? "nil"))")
         }
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let (data, response) = try await session.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let body   = String(data: data, encoding: .utf8) ?? "empty"
-        print("🔐 verifyOTP → status: \(status), body: \(body)")
+        dlog("🔐 verifyOTP → status: \(status), body: \(body)")
 
         guard (200...299).contains(status) else {
             throw AuthError.invalidCode
@@ -180,10 +180,10 @@ final class AuthService {
                 // Red caída ≠ sesión inválida: solo cerrar sesión si el servidor
                 // la rechazó explícitamente (sessionExpired limpia el estado).
                 if case TravelerError.sessionExpired = error {
-                    print("🔒 [validateSession] refresh social rechazado — sesión expirada")
+                    dlog("🔒 [validateSession] refresh social rechazado — sesión expirada")
                     return false
                 }
-                print("⚠️ [validateSession] refresh social falló por red — mantener sesión")
+                dlog("⚠️ [validateSession] refresh social falló por red — mantener sesión")
                 return true
             }
         }
@@ -248,7 +248,7 @@ final class AuthService {
                 let previousId = defaults.string(forKey: "buddy.userId")
                 if let id = json["user_id"] as? String,
                    let prev = previousId, !prev.isEmpty, prev != id {
-                    print("🚨 refresh devolvió otro usuario (\(prev) → \(id)) — forzando re-login")
+                    dlog("🚨 refresh devolvió otro usuario (\(prev) → \(id)) — forzando re-login")
                     await MainActor.run {
                         notifications.post(name: .sessionExpired, object: nil)
                     }
@@ -266,7 +266,7 @@ final class AuthService {
                 } else {
                     // Server returned no traveler identity — clear any stale traveler token
                     // so APIClient falls back to the Supabase token and doesn't loop.
-                    print("⚠️ refresh returned no traveler_id — clearing stale traveler token")
+                    dlog("⚠️ refresh returned no traveler_id — clearing stale traveler token")
                     store.remove(.travelerToken)
                     defaults.removeObject(forKey: "buddy.traveler.id")
                 }
@@ -275,7 +275,7 @@ final class AuthService {
             } else {
                 // Server rejected refresh token (truly invalid) → clear stale tokens
                 // so APIClient falls back to anonKey instead of looping with a dead token.
-                print("❌ refresh failed with status \(status) — clearing stale tokens")
+                dlog("❌ refresh failed with status \(status) — clearing stale tokens")
                 store.remove(.accessToken)
                 store.remove(.refreshToken)
                 await MainActor.run {
@@ -285,7 +285,7 @@ final class AuthService {
             }
         } catch {
             // Network error → keep existing session, retry later
-            print("⚠️ refresh network error, keeping session: \(error.localizedDescription)")
+            dlog("⚠️ refresh network error, keeping session: \(error.localizedDescription)")
             return true
         }
     }
@@ -323,7 +323,7 @@ final class AuthService {
         // Nunca loguear el cuerpo: trae traveler_token y secret de refresh.
         guard (200...299).contains(httpStatus) else {
             let errMsg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-            print("[social/\(credential.provider.rawValue)] → \(httpStatus) error=\(errMsg ?? "sin detalle")")
+            dlog("[social/\(credential.provider.rawValue)] → \(httpStatus) error=\(errMsg ?? "sin detalle")")
             throw AuthError.sendFailed(bodyStr)
         }
 
@@ -333,7 +333,7 @@ final class AuthService {
               let rawSt  = json["status"]         as? String else {
             throw AuthError.sendFailed("Respuesta inesperada del servidor")
         }
-        print("[social/\(credential.provider.rawValue)] → \(httpStatus) traveler_id=\(tid.prefix(8))… status=\(rawSt) secret=\(json["secret"] != nil ? "recibido" : "no")")
+        dlog("[social/\(credential.provider.rawValue)] → \(httpStatus) traveler_id=\(tid.prefix(8))… status=\(rawSt) secret=\(json["secret"] != nil ? "recibido" : "no")")
 
         return AuthResult(
             travelerId:    tid,
@@ -430,7 +430,7 @@ final class AuthService {
             }
         }
 
-        print("🚪 [AuthService.signOut] limpiando sesión OTP…")
+        dlog("🚪 [AuthService.signOut] limpiando sesión OTP…")
         defaults.removeObject(forKey: "apns_device_token")
         store.remove(.accessToken)
         defaults.removeObject(forKey: "buddy.userId")
@@ -438,9 +438,9 @@ final class AuthService {
         defaults.set(false, forKey: "buddy.isLoggedIn")
         defaults.removeObject(forKey: "buddy.onboardingDone")
         defaults.removeObject(forKey: "buddy.device.id")
-        print("🚪 [AuthService.signOut] limpiando sesión Traveler (UserDefaults + Keychain)…")
+        dlog("🚪 [AuthService.signOut] limpiando sesión Traveler (UserDefaults + Keychain)…")
         traveler.clearSession()
-        print("🚪 [AuthService.signOut] ✅ todo limpio — emitiendo userDidLogOut")
+        dlog("🚪 [AuthService.signOut] ✅ todo limpio — emitiendo userDidLogOut")
         notifications.post(name: .userDidLogOut, object: nil)
     }
 }

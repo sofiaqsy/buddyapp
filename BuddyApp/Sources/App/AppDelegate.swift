@@ -41,7 +41,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         // El token entero no vuelve a aparecer en el log: identifica al
         // dispositivo y sirve para mandarle notificaciones. Con saber que
         // llegó y sus últimos cuatro caracteres alcanza para diagnosticar.
-        print("[APNs] Device token registrado (…\(token.suffix(4)))")
+        dlog("[APNs] Device token registrado (…\(token.suffix(4)))")
         // Save locally and send to server
         UserDefaults.standard.set(token, forKey: "apns_device_token")
         Task { await PushService.shared.registerToken(token) }
@@ -49,7 +49,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
     func application(_ application: UIApplication,
                      didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        print("[APNs] Failed to register: \(error)")
+        dlog("[APNs] Failed to register: \(error)")
     }
 
     // MARK: – Foreground notification display

@@ -586,7 +586,7 @@ struct TripDetailView: View {
         dlog("🧭 [ComoLlegar] googleMaps → place=\(p.name) lat=\(p.latitude) lng=\(p.longitude)")
         dlog("🧭 [ComoLlegar] googleMaps URL: \(url.absoluteString)")
         UIApplication.shared.open(url) { ok in
-            print(ok ? "🧭 [ComoLlegar] googleMaps ✅ abierto" : "🧭 [ComoLlegar] googleMaps ❌ open falló")
+            dlog(ok ? "🧭 [ComoLlegar] googleMaps ✅ abierto" : "🧭 [ComoLlegar] googleMaps ❌ open falló")
         }
     }
 
@@ -601,7 +601,7 @@ struct TripDetailView: View {
         }
         dlog("🧭 [ComoLlegar] fichaGoogle → place=\(p.name) URL: \(url.absoluteString)")
         UIApplication.shared.open(url) { ok in
-            print(ok ? "🧭 [ComoLlegar] fichaGoogle ✅ abierto" : "🧭 [ComoLlegar] fichaGoogle ❌ open falló")
+            dlog(ok ? "🧭 [ComoLlegar] fichaGoogle ✅ abierto" : "🧭 [ComoLlegar] fichaGoogle ❌ open falló")
         }
     }
 
@@ -614,7 +614,7 @@ struct TripDetailView: View {
         dlog("🧭 [ComoLlegar] waze → place=\(p.name) lat=\(p.latitude) lng=\(p.longitude)")
         dlog("🧭 [ComoLlegar] waze URL: \(url.absoluteString)")
         UIApplication.shared.open(url) { ok in
-            print(ok ? "🧭 [ComoLlegar] waze ✅ abierto" : "🧭 [ComoLlegar] waze ❌ open falló")
+            dlog(ok ? "🧭 [ComoLlegar] waze ✅ abierto" : "🧭 [ComoLlegar] waze ❌ open falló")
         }
     }
 
@@ -628,7 +628,7 @@ struct TripDetailView: View {
         dlog("🧭 [ComoLlegar] appleMaps → place=\(p.name) lat=\(p.latitude) lng=\(p.longitude)")
         dlog("🧭 [ComoLlegar] appleMaps URL: \(url.absoluteString)")
         UIApplication.shared.open(url) { ok in
-            print(ok ? "🧭 [ComoLlegar] appleMaps ✅ abierto" : "🧭 [ComoLlegar] appleMaps ❌ open falló")
+            dlog(ok ? "🧭 [ComoLlegar] appleMaps ✅ abierto" : "🧭 [ComoLlegar] appleMaps ❌ open falló")
         }
     }
 
@@ -1713,9 +1713,12 @@ struct PlaceGuideDetailSheet: View {
             case .idle, .loading:
                 HStack(spacing: 8) { ProgressView(); Text("Cargando productos").font(BT.footnote).foregroundStyle(Color.inkMuted) }
                     .padding(.vertical, 16)
-            case .notLinked, .failed where products.isEmpty && editCtx != nil:
+            // El "where" en Swift solo aplica al último patrón: antes .notLinked
+            // entraba siempre al primer caso (auditoría, 29 Nov 2026).
+            case .notLinked where products.isEmpty && editCtx != nil,
+                 .failed where products.isEmpty && editCtx != nil:
                 productCardsRow
-            case .notLinked, .failed where products.isEmpty:
+            case .notLinked where products.isEmpty, .failed where products.isEmpty:
                 productsEmpty(productsState == .failed
                     ? "No pudimos cargar los productos. Intenta más tarde."
                     : "Este lugar aún no muestra sus productos en Buddy.")
@@ -2317,7 +2320,7 @@ struct PlaceGuideDetailSheet: View {
                     // lista, pero la ruta en Storage se recicla —page_N.jpg con
                     // upsert—, así que dejarla cacheada haría que una futura
                     // foto en ese mismo índice se pintara con esta.
-                    print("🗑️ [deletePhoto] borrada \(photo.url)")
+                    dlog("🗑️ [deletePhoto] borrada \(photo.url)")
                     if let url = URL(string: photo.url) { ImageCache.shared.remove(url) }
                     // El Home y el perfil muestran estas mismas fotos y no
                     // tienen forma de enterarse solos: sin este aviso la foto
@@ -2325,7 +2328,7 @@ struct PlaceGuideDetailSheet: View {
                     NotificationCenter.default.post(name: .placePhotosChanged, object: photo.journeyId)
                 }
             } catch {
-                print("❌ [deletePhoto] journey=\(photo.journeyId) page=\(photo.clientPageId ?? photo.pageIndex.map(String.init) ?? "?"): \(error)")
+                dlog("❌ [deletePhoto] journey=\(photo.journeyId) page=\(photo.clientPageId ?? photo.pageIndex.map(String.init) ?? "?"): \(error)")
             }
             await MainActor.run { isDeletingPhoto = false }
         }
@@ -2856,6 +2859,7 @@ struct BusinessChatTarget: Identifiable, Hashable {
 struct BusinessChatView: View {
     let target: BusinessChatTarget
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var conversationId: String? = nil
     @State private var messages: [BizMessage] = []
     @State private var side = "traveler"
@@ -2958,8 +2962,10 @@ struct BusinessChatView: View {
             }
         }
         .task { await open() }
-        .task(id: conversationId) {
-            // Mientras la pantalla está abierta se revisan respuestas nuevas.
+        .task(id: "\(conversationId ?? "")|\(scenePhase == .active)") {
+            // Mientras la pantalla está abierta Y la app al frente se revisan respuestas
+            // nuevas; en segundo plano se detiene (auditoría, 29 Nov 2026).
+            guard scenePhase == .active else { return }
             while !Task.isCancelled, conversationId != nil {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 await reload()

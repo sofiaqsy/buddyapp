@@ -373,7 +373,7 @@ final class ChatStore: ObservableObject {
             await MainActor.run { isLoading = false; hasLoadedOnce = true }
             // Cancelación de SwiftUI no es un fallo real
             if (error as? URLError)?.code != .cancelled && !(error is CancellationError) {
-                print("❌ ChatStore.load: \(error)")
+                dlog("❌ ChatStore.load: \(error)")
             }
         }
     }
@@ -484,6 +484,7 @@ final class ChatStore: ObservableObject {
 // MARK: – CONEXIONES VIEW
 
 struct ConexionesView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject var chatStore: ChatStore
     @EnvironmentObject var authState: AuthState
     @EnvironmentObject var router: AppRouter
@@ -551,7 +552,9 @@ struct ConexionesView: View {
         // "Solicitudes de ayuda" no tiene canal push propio (a diferencia de las
         // ofertas oficiales, que llegan por notificación) — se refresca sola
         // cada 20s mientras el tab está en pantalla. Se cancela solo al salir.
-        .task {
+        // Solo con la app al frente (auditoría, 29 Nov 2026).
+        .task(id: scenePhase == .active) {
+            guard scenePhase == .active else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
                 guard !Task.isCancelled, authState.isLoggedIn else { continue }

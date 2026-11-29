@@ -17,9 +17,9 @@ final class PushService {
                 path: "/notifications/token",
                 body: ["token": token, "platform": "ios", "environment": environment]
             )
-            print("[PushService] Token registered ✓")
+            dlog("[PushService] Token registered ✓")
         } catch {
-            print("[PushService] Failed to register token: \(error)")
+            dlog("[PushService] Failed to register token: \(error)")
         }
     }
 
@@ -28,9 +28,9 @@ final class PushService {
         do {
             _ = try await APIClient.shared.delete(path: "/notifications/token", body: ["token": token])
             UserDefaults.standard.removeObject(forKey: "apns_device_token")
-            print("[PushService] Token unregistered ✓")
+            dlog("[PushService] Token unregistered ✓")
         } catch {
-            print("[PushService] Failed to unregister token: \(error)")
+            dlog("[PushService] Failed to unregister token: \(error)")
         }
     }
 }

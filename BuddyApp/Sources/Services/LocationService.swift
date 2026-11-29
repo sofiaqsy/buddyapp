@@ -133,6 +133,6 @@ extension LocationService: CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        print("LocationService error: \(error.localizedDescription)")
+        dlog("LocationService error: \(error.localizedDescription)")
     }
 }

@@ -129,7 +129,7 @@ final class TravelerService {
             if isVerified, loadStatusFromKeychain() == nil {
                 saveTravelerIdToKeychain(tid)
                 saveStatusToKeychain("verified")
-                print("🔐 [TravelerService] estado verified copiado al Keychain")
+                dlog("🔐 [TravelerService] estado verified copiado al Keychain")
             }
             return try await refreshIfNeeded(travelerId: tid)
         }
@@ -137,7 +137,7 @@ final class TravelerService {
         // a iniciar sesión. Crear un guest aquí es lo que hacía "desaparecer"
         // viajes y perfil tras reinstalar.
         if needsReauth {
-            print("🔒 [TravelerService.ensureSession] cuenta verificada esperando login — no se crea guest")
+            dlog("🔒 [TravelerService.ensureSession] cuenta verificada esperando login — no se crea guest")
             throw TravelerError.sessionExpired
         }
         // UserDefaults was wiped but Keychain may still have the identity
@@ -154,11 +154,11 @@ final class TravelerService {
             } catch {
                 if restoredStatus == "verified" {
                     // Fallo de autenticación ≠ creación de cuenta.
-                    print("🔒 [TravelerService.ensureSession] restore de cuenta verificada falló (\(error)) — se pide login, no se crea guest")
+                    dlog("🔒 [TravelerService.ensureSession] restore de cuenta verificada falló (\(error)) — se pide login, no se crea guest")
                     expireSession()
                     throw TravelerError.sessionExpired
                 }
-                print("⚠️ [TravelerService.ensureSession] Keychain restore (guest) failed, creating new session: \(error)")
+                dlog("⚠️ [TravelerService.ensureSession] Keychain restore (guest) failed, creating new session: \(error)")
                 clearSession()
             }
         }
@@ -173,7 +173,7 @@ final class TravelerService {
         // Última barrera: ningún camino crea un guest encima de una cuenta
         // verificada que solo necesita volver a iniciar sesión.
         if needsReauth || loadStatusFromKeychain() == "verified" {
-            print("🔒 [TravelerService] createGuestSession bloqueado — hay una cuenta verificada guardada")
+            dlog("🔒 [TravelerService] createGuestSession bloqueado — hay una cuenta verificada guardada")
             throw TravelerError.sessionExpired
         }
         dlog("🧳 [TravelerService] POST /travelers/init → device_id=\(deviceId.prefix(8))…")
@@ -189,7 +189,7 @@ final class TravelerService {
         // 409 account_requires_auth: este device tiene una cuenta VERIFICADA viva.
         // /init no la autentica ni crea un guest encima; se pide login.
         if statusCode == 409 {
-            print("🔒 [TravelerService] /travelers/init → cuenta verificada en este device — se pide login, no se crea guest")
+            dlog("🔒 [TravelerService] /travelers/init → cuenta verificada en este device — se pide login, no se crea guest")
             needsReauth = true
             await MainActor.run {
                 NotificationCenter.default.post(name: .sessionExpired, object: nil)
@@ -202,7 +202,7 @@ final class TravelerService {
               let token = json["token"]       as? String
         else {
             let body = String(data: data, encoding: .utf8) ?? ""
-            print("❌ [TravelerService] /travelers/init FAILED status=\(statusCode) body=\(body)")
+            dlog("❌ [TravelerService] /travelers/init FAILED status=\(statusCode) body=\(body)")
             throw TravelerError.initFailed(body)
         }
 
@@ -214,8 +214,8 @@ final class TravelerService {
         if let secret = json["secret"] as? String { saveSecretToKeychain(secret) }
         saveTravelerIdToKeychain(tid)
 
-        print("✅ [TravelerService] guest created → \(tid) (persisted)")
-        print("✅ [TravelerService] Session.hasSession is now: \(travelerId != nil)")
+        dlog("✅ [TravelerService] guest created → \(tid) (persisted)")
+        dlog("✅ [TravelerService] Session.hasSession is now: \(travelerId != nil)")
         return token
     }
 
@@ -286,13 +286,13 @@ final class TravelerService {
         // Verified users (OTP/Apple) have no secret — they refresh via the
         // Supabase token path, which now returns a fresh traveler_token.
         let hasSecret = loadSecretFromKeychain() != nil
-        print("🔑 [TravelerService] forceRefresh → travelerId=\(travelerId.prefix(8)) hasSecret=\(hasSecret) path=\(hasSecret ? "guest/secret" : "verified/supabase")")
+        dlog("🔑 [TravelerService] forceRefresh → travelerId=\(travelerId.prefix(8)) hasSecret=\(hasSecret) path=\(hasSecret ? "guest/secret" : "verified/supabase")")
         guard let secret = loadSecretFromKeychain() else {
             let ok = await verifiedRefresh()
             guard ok, let t = token, !t.isEmpty else {
                 // Both refresh paths exhausted — wipe stored session so
                 // Session.hasSession becomes false and the retry loop stops.
-                print("🔒 [TravelerService] verified refresh failed — sesión expirada, se pide login")
+                dlog("🔒 [TravelerService] verified refresh failed — sesión expirada, se pide login")
                 expireSession()
                 throw TravelerError.sessionExpired
             }
@@ -318,7 +318,7 @@ final class TravelerService {
         else {
             if statusCode == 401 {
                 // Guest secret rejected — session permanently expired.
-                print("🔒 [TravelerService] refresh 401 — sesión expirada")
+                dlog("🔒 [TravelerService] refresh 401 — sesión expirada")
                 expireSession()
                 throw TravelerError.sessionExpired
             }
@@ -350,12 +350,12 @@ final class TravelerService {
             // el usuario verified renueva su JWT en silencio vía /travelers/refresh,
             // igual que un guest — la sesión persiste indefinidamente.
             saveSecretToKeychain(secret)
-            print("✅ [TravelerService] hydrated → \(travelerId) status=\(status) (refresh secret saved)")
+            dlog("✅ [TravelerService] hydrated → \(travelerId) status=\(status) (refresh secret saved)")
         } else {
             // Sin secret (backend antiguo o error al crear la sesión): borrar el del
             // guest anterior para que forceRefresh no lo use contra el nuevo traveler_id.
             deleteSecretFromKeychain()
-            print("✅ [TravelerService] hydrated → \(travelerId) status=\(status) (secret cleared)")
+            dlog("✅ [TravelerService] hydrated → \(travelerId) status=\(status) (secret cleared)")
         }
     }
 
@@ -364,7 +364,7 @@ final class TravelerService {
     func markVerified(fullName: String?, phone: String?) {
         defaults.set("verified", forKey: "buddy.traveler.status")
         saveStatusToKeychain("verified")
-        print("✅ [TravelerService] traveler upgraded to verified")
+        dlog("✅ [TravelerService] traveler upgraded to verified")
     }
 
     // MARK: – Clear (logout / reset)
@@ -392,9 +392,9 @@ final class TravelerService {
         do {
             let (_, resp) = try await session.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            print("🚪 [TravelerService.logoutRemote] → \(code)")
+            dlog("🚪 [TravelerService.logoutRemote] → \(code)")
         } catch {
-            print("🚪 [TravelerService.logoutRemote] ⚠️ \(error.localizedDescription)")
+            dlog("🚪 [TravelerService.logoutRemote] ⚠️ \(error.localizedDescription)")
         }
     }
 
@@ -409,7 +409,7 @@ final class TravelerService {
         deleteTravelerIdFromKeychain()
         deleteStatusFromKeychain()
         needsReauth = false
-        print("🧹 [TravelerService] session cleared — was traveler_id=\(hadId)… (UserDefaults + Keychain)")
+        dlog("🧹 [TravelerService] session cleared — was traveler_id=\(hadId)… (UserDefaults + Keychain)")
     }
 
     /// La cuenta verificada guardada necesita volver a iniciar sesión.
@@ -430,7 +430,7 @@ final class TravelerService {
         defaults.removeObject(forKey: "buddy.traveler.status")
         deleteSecretFromKeychain()   // rechazado por el servidor: ya no sirve
         needsReauth = true
-        print("🔒 [TravelerService] sesión verificada expirada — cuenta \(id)… conservada, se pide login")
+        dlog("🔒 [TravelerService] sesión verificada expirada — cuenta \(id)… conservada, se pide login")
     }
 
     // MARK: – Keychain helpers

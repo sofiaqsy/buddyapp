@@ -17,13 +17,13 @@ struct BuddyAppApp: App {
         // Conexión con buddy-core abierta desde ya: el primer viaje de red del
         // Home ya no paga los handshakes.
         APIClient.shared.precalentar()
-        print("🚀 [AppLaunch] ─────────────────────────────────────")
-        print("🚀 [AppLaunch] TravelerService.hasSession=\(TravelerService.shared.hasSession)")
-        print("🚀 [AppLaunch] travelerId=\(TravelerService.shared.travelerId?.prefix(8) ?? "NIL")")
-        print("🚀 [AppLaunch] travelerStatus=\(TravelerService.shared.status)")
-        print("🚀 [AppLaunch] AuthService.isLoggedIn=\(AuthService.shared.isLoggedIn)")
-        print("🚀 [AppLaunch] Session.hasSession=\(Session.hasSession)")
-        print("🚀 [AppLaunch] ─────────────────────────────────────")
+        dlog("🚀 [AppLaunch] ─────────────────────────────────────")
+        dlog("🚀 [AppLaunch] TravelerService.hasSession=\(TravelerService.shared.hasSession)")
+        dlog("🚀 [AppLaunch] travelerId=\(TravelerService.shared.travelerId?.prefix(8) ?? "NIL")")
+        dlog("🚀 [AppLaunch] travelerStatus=\(TravelerService.shared.status)")
+        dlog("🚀 [AppLaunch] AuthService.isLoggedIn=\(AuthService.shared.isLoggedIn)")
+        dlog("🚀 [AppLaunch] Session.hasSession=\(Session.hasSession)")
+        dlog("🚀 [AppLaunch] ─────────────────────────────────────")
     }
 
     @State private var joinInvite: JoinInvite? = nil
@@ -132,7 +132,7 @@ final class AuthState: ObservableObject {
             forName: .sessionExpired, object: nil, queue: .main
         ) { [weak self] _ in
             let reauth = TravelerService.shared.needsReauth
-            print(reauth ? "🔒 sessionExpired — cuenta verificada, se pide login" : "🔒 sessionExpired — modo guest")
+            dlog(reauth ? "🔒 sessionExpired — cuenta verificada, se pide login" : "🔒 sessionExpired — modo guest")
             self?.isLoggedIn = false
             if reauth { self?.sessionNeedsReauth = true }
         }
@@ -140,7 +140,7 @@ final class AuthState: ObservableObject {
         logoutCancellable = NotificationCenter.default.addObserver(
             forName: .userDidLogOut, object: nil, queue: .main
         ) { [weak self] _ in
-            print("👋 userDidLogOut")
+            dlog("👋 userDidLogOut")
             self?.isLoggedIn = false
             // Guest Traveler session persists across logout — datos conservados
         }
@@ -171,7 +171,7 @@ final class AuthState: ObservableObject {
         // returns traveler_id + traveler_token and we can hydrate TravelerService.
         // After this single call, travelerId is persisted and this branch is skipped.
         if valid && TravelerService.shared.travelerId == nil {
-            print("⚠️ [AuthState] session valid but Traveler not hydrated — forcing refresh")
+            dlog("⚠️ [AuthState] session valid but Traveler not hydrated — forcing refresh")
             _ = await AuthService.shared.tryRefresh()
         }
 

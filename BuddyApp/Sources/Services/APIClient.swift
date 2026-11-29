@@ -197,7 +197,7 @@ final class APIClient {
         }
 
         if http.statusCode == 401, !isRetry {
-            print("🔑 [APIClient] \(method) \(path) → 401 reqId=\(reqId.prefix(8)) — attempting refresh")
+            dlog("🔑 [APIClient] \(method) \(path) → 401 reqId=\(reqId.prefix(8)) — attempting refresh")
             let refreshed = await (refreshOverride != nil ? refreshOverride!() : sharedRefresh())
             if refreshed {
                 return try await request(path: path, method: method, body: body, isRetry: true, rawSink: rawSink)
@@ -208,7 +208,7 @@ final class APIClient {
 
         guard (200..<300).contains(http.statusCode) else {
             let errResp = try? JSONDecoder().decode(APIErrorResponse.self, from: data)
-            print("❌ [APIClient] \(method) \(path) → \(http.statusCode) reqId=\(reqId.prefix(8)) error=\(errResp?.error ?? "nil")")
+            dlog("❌ [APIClient] \(method) \(path) → \(http.statusCode) reqId=\(reqId.prefix(8)) error=\(errResp?.error ?? "nil")")
             if http.statusCode == 409, errResp?.error == "active_request_exists" {
                 throw APIError.activeRequestExists(requestId: errResp?.request_id)
             }
@@ -233,7 +233,7 @@ final class APIClient {
             return decoded
         } catch {
             let preview = String(data: data.prefix(500), encoding: .utf8) ?? "<non-UTF8>"
-            print("❌ [APIClient] decode \(T.self) failed [\(path)] reqId=\(reqId.prefix(8)): \(error)\nraw: \(preview)")
+            dlog("❌ [APIClient] decode \(T.self) failed [\(path)] reqId=\(reqId.prefix(8)): \(error)\nraw: \(preview)")
             throw error
         }
     }
@@ -286,7 +286,7 @@ final class APIClient {
         headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
         req.httpBody = try JSONSerialization.data(withJSONObject: params)
 
-        print("🔌 [APIClient] RPC \(functionName) — params: \(params)")
+        dlog("🔌 [APIClient] RPC \(functionName) — params: \(params)")
         let (data, response) = try await APIClient.session.data(for: req)
 
         guard let http = response as? HTTPURLResponse else {
@@ -295,7 +295,7 @@ final class APIClient {
 
         guard (200..<300).contains(http.statusCode) else {
             let msg = (try? JSONDecoder().decode(APIErrorResponse.self, from: data))?.error
-            print("❌ [APIClient] RPC \(functionName) → \(http.statusCode): \(msg ?? "Unknown error")")
+            dlog("❌ [APIClient] RPC \(functionName) → \(http.statusCode): \(msg ?? "Unknown error")")
             throw APIError.server(http.statusCode, msg ?? "Unknown error")
         }
 
@@ -401,7 +401,7 @@ final class APIClient {
     func fetchDestinationBuddies(id: String) async throws -> [APIPlaceBuddy] {
         let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         let res: APIDestinationBuddiesResponse = try await request(path: "/destinations/\(encodedId)/buddies")
-        print("👥 [APIClient] destinationBuddies id=\(id.prefix(8)) → \(res.buddies.count)")
+        dlog("👥 [APIClient] destinationBuddies id=\(id.prefix(8)) → \(res.buddies.count)")
         return res.buddies
     }
 
@@ -423,7 +423,7 @@ final class APIClient {
 
     func deleteSpot(id: String) async throws {
         let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        print("🗑️ [APIClient] deleteSpot id=\(id.prefix(8))")
+        dlog("🗑️ [APIClient] deleteSpot id=\(id.prefix(8))")
         try await requestVoid(path: "/places/\(encodedId)", method: "DELETE")
     }
 
@@ -433,7 +433,7 @@ final class APIClient {
         if let c = cursor?.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
             path += "&cursor=\(c)"
         }
-        print("📋 [APIClient] fetchGuideSpots id=\(id.prefix(8)) cursor=\(cursor?.prefix(8) ?? "nil")")
+        dlog("📋 [APIClient] fetchGuideSpots id=\(id.prefix(8)) cursor=\(cursor?.prefix(8) ?? "nil")")
         return try await request(path: path)
     }
 
@@ -496,7 +496,7 @@ final class APIClient {
     }
 
     func createSpot(destinationId: String, name: String, lat: Double, lng: Double, placeType: String? = nil) async throws -> APIPlaceGuideSpot {
-        print("➕ [APIClient] createSpot dest=\(destinationId.prefix(8)) name=\"\(name)\"")
+        dlog("➕ [APIClient] createSpot dest=\(destinationId.prefix(8)) name=\"\(name)\"")
         var body: [String: Any] = ["destinationId": destinationId, "name": name, "lat": lat, "lng": lng]
         if let t = placeType { body["placeType"] = t }
         return try await request(path: "/places", method: "POST", body: body)
@@ -504,7 +504,7 @@ final class APIClient {
 
     func updateSpot(id: String, name: String? = nil, lat: Double? = nil, lng: Double? = nil, placeType: String? = nil) async throws -> APIPlaceGuideSpot {
         let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        print("✏️ [APIClient] updateSpot id=\(id.prefix(8))")
+        dlog("✏️ [APIClient] updateSpot id=\(id.prefix(8))")
         var body: [String: Any] = [:]
         if let n = name     { body["name"] = n }
         if let la = lat     { body["lat"]  = la }
@@ -623,12 +623,12 @@ final class APIClient {
     /// desde esta versión debe borrarse por acá: el índice se mueve, el id no.
     func deleteJourneyPage(journeyId: String, clientPageId: String) async throws {
         try await requestVoid(path: "/journeys/\(journeyId)/pages/by-client/\(clientPageId)", method: "DELETE")
-        print("🗑️ [APIClient] deleteJourneyPage journey=\(journeyId.prefix(8)) client=\(clientPageId.prefix(8))")
+        dlog("🗑️ [APIClient] deleteJourneyPage journey=\(journeyId.prefix(8)) client=\(clientPageId.prefix(8))")
     }
 
     func deleteJourneyPage(journeyId: String, pageIndex: Int) async throws {
         try await requestVoid(path: "/journeys/\(journeyId)/pages/\(pageIndex)", method: "DELETE")
-        print("🗑️ [APIClient] deleteJourneyPage journey=\(journeyId.prefix(8)) page=\(pageIndex)")
+        dlog("🗑️ [APIClient] deleteJourneyPage journey=\(journeyId.prefix(8)) page=\(pageIndex)")
     }
 
     /// Categorías del catálogo, para clasificar un lugar al proponerlo.
@@ -913,7 +913,7 @@ final class APIClient {
 
         guard (200..<300).contains(http.statusCode) else {
             let preview = String(data: data.prefix(200), encoding: .utf8) ?? ""
-            print("❌ [APIClient] POST /users/me/avatar → \(http.statusCode): \(preview)")
+            dlog("❌ [APIClient] POST /users/me/avatar → \(http.statusCode): \(preview)")
             let msg = (try? JSONDecoder().decode(APIErrorResponse.self, from: data))?.error
             throw APIError.server(http.statusCode, msg ?? "Upload failed")
         }
@@ -924,7 +924,7 @@ final class APIClient {
             dlog("🖼️ [APIClient] ✅ avatar uploaded → \(resp.avatarUrl.suffix(50))")
             return resp.avatarUrl
         } catch {
-            print("❌ [APIClient] decode AvatarResponse: \(error)\nraw: \(String(data: data.prefix(300), encoding: .utf8) ?? "")")
+            dlog("❌ [APIClient] decode AvatarResponse: \(error)\nraw: \(String(data: data.prefix(300), encoding: .utf8) ?? "")")
             throw error
         }
     }
@@ -947,7 +947,7 @@ final class APIClient {
         guard let http = response as? HTTPURLResponse else { throw APIError.unknown }
         let ok = (200..<300).contains(http.statusCode)
         if !ok {
-            print("❌ [Storage] \(http.statusCode) \(bucket)/\(path) — \(String(data: body.prefix(200), encoding: .utf8) ?? "")")
+            dlog("❌ [Storage] \(http.statusCode) \(bucket)/\(path) — \(String(data: body.prefix(200), encoding: .utf8) ?? "")")
             throw APIError.server(http.statusCode, "Storage upload failed")
         }
         return "\(supabaseURL)/storage/v1/object/public/\(bucket)/\(path)"
@@ -1363,11 +1363,11 @@ final class APIClient {
         dlog("🖼️ [APIClient] /messages/\(matchId)/image → HTTP \(http.statusCode)")
         guard (200..<300).contains(http.statusCode) else {
             let raw = String(data: data.prefix(300), encoding: .utf8) ?? ""
-            print("❌ [APIClient] image upload failed: \(raw)")
+            dlog("❌ [APIClient] image upload failed: \(raw)")
             let msg = (try? JSONDecoder().decode(APIErrorResponse.self, from: data))?.error
             throw APIError.server(http.statusCode, msg ?? "Image upload failed")
         }
-        print("✅ [APIClient] image upload OK — raw: \(String(data: data.prefix(200), encoding: .utf8) ?? "")")
+        dlog("✅ [APIClient] image upload OK — raw: \(String(data: data.prefix(200), encoding: .utf8) ?? "")")
         return try JSONDecoder.buddy.decode(APIMessage.self, from: data)
     }
 
