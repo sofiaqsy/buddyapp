@@ -2068,7 +2068,8 @@ struct StoriesRowsView: View {
         let singles = groups.filter { $0.1.count == 1 }.flatMap(\.1)
         LazyVStack(alignment: .leading, spacing: Spacing.xl) {
             if travelers.count > 1 { travelersRow }
-            row(title: "Recientes", subtitle: "Lo último que compartieron", items: recent, all: stories)
+            // Ordenada por fecha: antes la fila mostraba todo en el orden del servidor (Keyla, 29 Nov 2026).
+            row(title: "Recientes", subtitle: "Lo último que compartieron", items: recent, all: recent)
             ForEach(big, id: \.0) { name, items in
                 row(title: name, subtitle: items.count == 1 ? "1 trip" : "\(items.count) trips", items: items, all: items,
                     showsPlace: false, map: mapRoute(items, name: name))
