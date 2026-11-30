@@ -219,6 +219,9 @@ struct GlassTabBar: View {
     var unreadChats: Int = 0
     /// Modo negocio (prototipo): el 4.º tab muestra el negocio activo.
     @ObservedObject private var accounts = AccountStore.shared
+    /// Un solo fondo que se desliza entre pestañas (Keyla, 29 Nov 2026), no cuatro que aparecen.
+    @Namespace private var indicator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func label(_ tab: AppTab) -> String {
         tab == .yo ? (accounts.active != nil ? "Negocio" : tab.label) : tab.label
@@ -271,6 +274,7 @@ struct GlassTabBar: View {
                     .background {
                         if active {
                             Capsule().fill(Color.sageTint)
+                                .matchedGeometryEffect(id: "tabIndicator", in: indicator)
                         }
                     }
                     .contentShape(Capsule())
@@ -283,7 +287,7 @@ struct GlassTabBar: View {
             }
         }
         .padding(6)
-        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: selection)
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.3, dampingFraction: 0.85), value: selection)
         .floatingTabBarSurface()
     }
 }
@@ -305,6 +309,9 @@ private extension View {
     func floatingTabBarSurface() -> some View { modifier(FloatingTabBarSurface()) }
 }
 
+// Sin animación propia al cambiar de pestaña (Keyla, 29 Nov 2026): el TabView de iOS ya
+// hace un fundido corto. Con un fundido extra encima se veía doble y el título saltaba
+// (validado cuadro por cuadro en el simulador).
 extension View {
     /// Alto que ocupa la barra flotante (cápsula 62 + margen 4 + aire 10).
     func floatingTabBarSpace() -> some View { safeAreaPadding(.bottom, 76) }

@@ -545,7 +545,7 @@ struct ConexionesView: View {
                     }
                 }
             }
-            .navigationBarHidden(true)
+            .toolbar(.hidden, for: .navigationBar) // como Inicio y Comunidad: con navigationBarHidden la barra salía un instante y el título saltaba 44 pt (29 Nov 2026)
             .background(Color.canvas)
         }
         .task { if authState.isLoggedIn { await chatStore.load() } }

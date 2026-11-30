@@ -2067,7 +2067,7 @@ struct StoriesRowsView: View {
         let big = groups.filter { $0.1.count > 1 }
         let singles = groups.filter { $0.1.count == 1 }.flatMap(\.1)
         LazyVStack(alignment: .leading, spacing: Spacing.xl) {
-            if travelers.count > 1 { travelersRow }
+            // Sin la fila "Viajeros" (Keyla, 29 Nov 2026): no hacía falta. travelersRow queda sin usar.
             // Ordenada por fecha: antes la fila mostraba todo en el orden del servidor (Keyla, 29 Nov 2026).
             row(title: "Recientes", subtitle: "Lo último que compartieron", items: recent, all: recent)
             ForEach(big, id: \.0) { name, items in
@@ -2328,9 +2328,6 @@ struct CommunityView: View {
                                 .font(.system(.largeTitle).weight(.bold))
                                 .foregroundStyle(Color.brand)
                                 .accessibilityAddTraits(.isHeader)
-                            Text("Trips de viajeros cerca de ti")
-                                .font(BT.footnote)
-                                .foregroundStyle(Color.inkMuted)
                         }
                         .padding(.horizontal, Spacing.edge)
                         .padding(.top, Spacing.md)

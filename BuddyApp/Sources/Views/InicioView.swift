@@ -4354,7 +4354,10 @@ struct HomePlaceCard: View {
     private var corner: CGFloat { 10 }
 
     private var distanceText: String? {
-        guard let m = card.distanceMeters else { return nil }
+        // Solo con la ubicación real del usuario (Keyla, 29 Nov 2026): sin ubicación
+        // no hay chip; nunca se muestra la distancia medida desde el centro.
+        guard let u = LocationService.current?.userLocation, let la = card.lat, let lo = card.lng else { return nil }
+        let m = Int(u.distance(from: CLLocation(latitude: la, longitude: lo)))
         if m < 1000 { return "A \(m) m" }
         let km = Double(m) / 1000
         return "A " + km.formatted(.number.precision(.fractionLength(1))) + " km"

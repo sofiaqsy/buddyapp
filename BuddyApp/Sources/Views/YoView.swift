@@ -369,6 +369,11 @@ struct YoView: View {
                 }
             }
         }
+        // Tocar Yo/Negocio otra vez vuelve a su pantalla principal (Keyla, 29 Nov 2026), como Inicio y Comunidad.
+        .onReceive(NotificationCenter.default.publisher(for: .tabReselected)) { note in
+            guard note.object as? Int == AppTab.yo.rawValue, !navPath.isEmpty else { return }
+            navPath = NavigationPath()
+        }
         .fullScreenCover(item: $editingShareJourney) { journey in
             // publishesOnSave: no hay un paso posterior de "publicar el trip";
             // guardar es lo que deja la recomendación visible.
