@@ -10,7 +10,7 @@ final class SwipeBackUITests: XCTestCase {
         return app.openPlace() ? XCUIApplication.testPlace : ""
     }
     private func backOnInicio(_ app: XCUIApplication) -> Bool {
-        app.buttons["Productos"].firstMatch.waitForNonExistence(timeout: 5) && app.inicioSearchButton.exists
+        app.businessPageMarker.waitForNonExistence(timeout: 5) && app.inicioSearchButton.exists
     }
 
     func test_swipeFromLeftEdge_onMap_goesBack() {
@@ -21,18 +21,8 @@ final class SwipeBackUITests: XCTestCase {
         XCTAssertTrue(backOnInicio(app), "Deslizar desde el borde no volvió")
     }
 
-    func test_swipeRight_onInfoPanel_goesBack() {
-        let app = XCUIApplication()
-        let name = openPlace(app)
-        XCTAssertFalse(name.isEmpty, "No se abrió la ficha del lugar")
-        // Sobre la cabecera del panel (nombre): ahí cuenta el gesto (29 Nov 2026).
-        // Desde el rediseño la cabecera está arriba: se busca el nombre en pantalla.
-        // Inicio sigue cargado detrás con el mismo nombre: se toma el que está en pantalla.
-        let header = app.staticTexts.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
-            .first { app.frame.contains($0.frame) && $0.frame.midY < app.frame.height / 2 }
-        let dy = header.map { $0.frame.midY / app.frame.height } ?? 0.2
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: dy))
-        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: dy)))
-        XCTAssertTrue(backOnInicio(app), "Deslizar en el panel de información no volvió")
-    }
+    // Retirada el 2 Dic 2026 (Keyla: "Yes, retire it"): test_swipeRight_onInfoPanel_goesBack
+    // deslizaba sobre el panel de información encima del mapa de la ficha. La página del
+    // negocio del rediseño (BusinessPageView) ya no tiene ese panel; volver desde el borde
+    // lo comprueba la prueba de arriba.
 }

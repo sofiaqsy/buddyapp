@@ -103,20 +103,23 @@ final class SmoothnessUITests: XCTestCase {
             guard let result = app.searchResult(place) else { return XCTFail("Buscar no encontró \(place)") }
             timed("abrir lugar \(i)") {
                 result.tap()
-                XCTAssertTrue(app.buttons["Productos"].firstMatch.waitForExistence(timeout: 15))
+                XCTAssertTrue(app.businessPageMarker.waitForExistence(timeout: 15))
             }
             app.terminate()
         }
     }
 
-    /// 6. Cambiar de pestaña en la ficha del lugar (Productos → Información → Fotos).
-    func test_6_placeTabs() {
+    /// 6. Recorrer la página del negocio hasta "Ubicación" (antes: cambiar de pestaña
+    /// en la ficha; el rediseño del 2 Dic 2026 la volvió una sola página).
+    func test_6_businessPageScroll() {
         launchReady()
-        XCTAssertTrue(app.openPlace(named: place), "No se abrió la ficha del lugar")
-        measure(metrics: [XCTClockMetric()], options: options()) {
-            app.buttons["Información"].firstMatch.tap()
-            app.buttons["Fotos"].firstMatch.tap()
-            app.buttons["Productos"].firstMatch.tap()
+        XCTAssertTrue(app.openPlace(named: place), "No se abrió la página del negocio")
+        let ubicacion = app.staticTexts["Ubicación"].firstMatch
+        measure(metrics: [XCTClockMetric()], options: options(manual: true)) {
+            for _ in 0..<6 where !ubicacion.isHittable { app.swipeUp() }
+            XCTAssertTrue(ubicacion.isHittable, "No se llegó a Ubicación")
+            stopMeasuring()
+            for _ in 0..<6 { app.swipeDown() }
         }
     }
 

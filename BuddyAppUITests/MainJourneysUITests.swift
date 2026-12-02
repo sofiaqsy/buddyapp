@@ -9,6 +9,8 @@ import XCTest
 /// - Las etiquetas llevan la distancia ("· 692 m") solo si la app tiene ubicación:
 ///   las pruebas no dependen de ella y funcionan con o sin ubicación.
 /// - Para abrir un lugar se usa siempre el mismo camino: Buscar → Tienda Rosal.
+/// - Desde el 2 Dic 2026 la ficha del negocio es UNA página (BusinessPageView) sin
+///   pestañas Productos / Información / Fotos: se reconoce por "Productos y servicios".
 extension XCUIApplication {
     /// El lugar fijo de las pruebas: tiene productos, portada y varias fotos.
     static let testPlace = "Tienda Rosal"
@@ -42,12 +44,15 @@ extension XCUIApplication {
         firstHittable(buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(name), ")), timeout: timeout)
     }
 
-    /// Abre la ficha de un lugar por Buscar. true si se ve la pestaña Productos.
+    /// Señal de que la página del negocio está abierta (rediseño 2 Dic 2026).
+    var businessPageMarker: XCUIElement { staticTexts["Productos y servicios"].firstMatch }
+
+    /// Abre la página de un negocio por Buscar. true si se abrió.
     func openPlace(named name: String = XCUIApplication.testPlace) -> Bool {
         openSearch().typeText(name)
         guard let result = searchResult(name) else { return false }
         result.tap()
-        return buttons["Productos"].firstMatch.waitForExistence(timeout: 15)
+        return businessPageMarker.waitForExistence(timeout: 15)
     }
 }
 
@@ -86,16 +91,16 @@ final class MainJourneysUITests: XCTestCase {
         XCTAssertNotNil(app.searchResult("Tienda Rosal"), "Buscar no encontró Tienda Rosal")
     }
 
-    /// 2. Al abrir un lugar, la pestaña Productos está elegida.
-    func test_2_openPlace_productosSelectedByDefault() {
+    /// 2. Al abrir un negocio se ve su página con sus productos (antes: la pestaña
+    /// Productos elegida; el rediseño del 2 Dic 2026 quitó las pestañas).
+    func test_2_openPlace_showsBusinessPageWithProducts() {
         search("tienda rosal")
         guard let result = app.searchResult("Tienda Rosal") else { return XCTFail("Buscar no encontró Tienda Rosal") }
         result.tap()
-        let productos = app.buttons["Productos"].firstMatch
-        XCTAssertTrue(productos.waitForExistence(timeout: 15), "No se abrió la ficha del lugar")
-        XCTAssertTrue(productos.isSelected, "Productos debe venir elegida")
-        XCTAssertFalse(app.buttons["Información"].firstMatch.isSelected)
-        noPartnerNames("La ficha del lugar")
+        XCTAssertTrue(app.businessPageMarker.waitForExistence(timeout: 15), "No se abrió la página del negocio")
+        XCTAssertNotNil(app.firstHittable(app.staticTexts.matching(NSPredicate(format: "label == 'Tienda Rosal'")), timeout: 5),
+                        "La página no muestra el nombre del negocio")
+        noPartnerNames("La página del negocio")
     }
 
     /// 3. Yo: sin "Perfil de Buddy" ni contadores, y sin nombres de socios.
