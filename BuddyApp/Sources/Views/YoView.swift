@@ -4018,7 +4018,6 @@ struct BusinessHomeView: View {
             for pr in p.presentations ?? [] {
                 var fields: [String: Any] = ["packSize": pr.packSize ?? 1, "unit": pr.unit ?? "unidad",
                                              "price": pr.price ?? 0, "visible": pr.visible ?? true]
-                if let s = pr.stock { fields["stock"] = s }
                 let k = keys.pres[pr.id] ?? UUID().uuidString
                 keys.pres[pr.id] = k
                 duplicateKeys[p.id] = keys
@@ -4181,7 +4180,7 @@ struct BusinessHomeView: View {
                         NavigationLink(value: FincasProductRoute(farmId: business.id, product: p, focusPresentationId: pr.id)) {
                             ProductPresentationRow(photoUrl: pr.photos?.first?.url ?? pr.photoUrl ?? photo,
                                                    label: pr.label.isEmpty ? "Presentación" : pr.label,
-                                                   price: pr.price, soldOut: pr.stock == 0, hidden: pr.visible == false)
+                                                   price: pr.price, hidden: pr.visible == false)
                         }
                         .buttonStyle(.pressable)
                         .overlay(alignment: .top) { Rectangle().fill(Color.lineaSuave).frame(height: 1) }
@@ -4752,7 +4751,6 @@ struct FincasProductEditView: View {
                         } label: {
                             ProductPresentationRow(photoUrl: d.photos.first ?? route.product?.coverUrl,
                                                    label: presLabel(d), price: parseNumber(d.price),
-                                                   soldOut: d.stock.trimmingCharacters(in: .whitespaces) == "0",
                                                    hidden: !d.visible)
                         }
                         .buttonStyle(.pressable)
@@ -4879,38 +4877,12 @@ struct FincasProductEditView: View {
             .buttonStyle(.plain)
             .disabled(uploadingPres != nil)
         }
-        // «Hay stock»: apagado = stock 0 (se muestra «Agotado»). Encendido = las unidades
-        // que escriba, o sin número si no las cuenta.
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(isService ? "Hay cupos" : "Hay stock").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
-                    Text("Si lo apagas, se muestra como «Agotado».").font(.system(size: 12)).foregroundStyle(Color.inkMuted)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Toggle(isService ? "Hay cupos" : "Hay stock", isOn: Binding(
-                    get: { d.stock.trimmingCharacters(in: .whitespaces) != "0" },
-                    set: { on in p.wrappedValue.stock = on ? "" : "0" }))
-                    .labelsHidden().tint(Color.success)
-            }
-            if d.stock.trimmingCharacters(in: .whitespaces) != "0" {
-                HStack(spacing: 10) {
-                    Text(isService ? "Cupos (opcional)" : "Unidades (opcional)").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.inkMuted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    TextField("—", text: p.stock).keyboardType(.numberPad)
-                        .focused($editFocus, equals: .stock)
-                        .font(.system(size: 15, weight: .bold)).multilineTextAlignment(.center)
-                        .frame(width: 56)
-                        .productField(focused: editFocus == .stock)
-                }
-            }
-        }
+        // Sin stock en la app: la dueña pidió no manejarlo (Keyla, 2 Dic 2026).
         VStack(alignment: .leading, spacing: 8) {
             Rectangle().fill(Color.lineaSuave).frame(height: 1)
             Text("Así lo verán los viajeros").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.inkMuted).padding(.top, 6)
             HStack {
                 Text(presLabel(d)).font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
-                if d.stock.trimmingCharacters(in: .whitespaces) == "0" { SoldOutChip() }
                 Spacer()
                 if let v = parseNumber(d.price) {
                     Text("S/ " + String(format: "%.2f", v)).font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.verde900)
@@ -5210,14 +5182,7 @@ struct FincasProductEditView: View {
         guard let size = OfferUnits.isService(d.unit) ? 1 : parseNumber(d.size), size > 0 else { errorText = "El tamaño debe ser mayor que 0."; return nil }
         guard let price = parseNumber(d.price), price >= 0 else { errorText = "Escribe el precio en soles, por ejemplo 25.90."; return nil }
         var out: [String: Any] = ["packSize": size, "unit": d.unit, "price": (price * 100).rounded() / 100, "visible": d.visible]
-        let stockText = d.stock.trimmingCharacters(in: .whitespaces)
-        if !stockText.isEmpty {
-            guard let st = Int(stockText), st >= 0 else { errorText = "El stock es un número entero."; return nil }
-            out["stock"] = st
-        } else if original.first(where: { $0.id == d.id })?.stock == "0" {
-            // Volvió a encender «Hay stock» sin escribir unidades: sin número (2 Dic 2026).
-            out["stock"] = NSNull()
-        }
+        // No se manda stock: el que tenga el servidor queda igual (Keyla, 2 Dic 2026).
         return out
     }
 
@@ -5809,7 +5774,12 @@ struct BusinessProfileEditor: View {
     }
 
     /// Una fila abierta en su propia pantalla, con los mismos campos de siempre.
+    @ViewBuilder
     private func sectionBody(_ section: BusinessPanelSection) -> some View {
+        if section == .descripcion { editBusinessBody } else { sectionBodyRows(section) }
+    }
+
+    private func sectionBodyRows(_ section: BusinessPanelSection) -> some View {
         loaders(
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -6466,6 +6436,159 @@ struct BusinessProfileEditor: View {
         .background(Color.surface)
         .clipShape(RoundedRectangle(cornerRadius: Radius.lg))
         .cardShadow()
+    }
+
+    // MARK: Editar negocio (tablero «Negocio · Editar», 2 Dic 2026)
+    // Se abre desde «Editar» en el encabezado y desde «Descripción y categoría».
+    // Sin «Nombre del negocio» ni «Visible en Inicio»: el servidor aún no los guarda.
+    @Environment(\.dismiss) private var dismissScreen
+    @State private var showCoverCapture = false
+    @State private var bizSaving = false
+
+    private var mainCoverCtx: BusinessEditContext? {
+        guard let main = locations.first(where: \.isMain) ?? locations.first(where: { $0.spotId != nil }),
+              let spot = main.spotId else { return nil }
+        return BusinessEditContext(businessId: businessId, locationId: main.id, spotId: spot)
+    }
+
+    private var editBusinessBody: some View {
+        loaders(
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    HStack(spacing: 14) {
+                        CircleBackButton { dismissScreen() }
+                        VStack(alignment: .leading, spacing: 2) {
+                            ProductEyebrow(text: biz?.name ?? "")
+                            Text("Editar negocio").font(.system(size: 26, weight: .heavy)).tracking(-0.6)
+                                .foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
+                        }
+                    }
+                    coverPicker
+                    if isLinked {
+                        VStack(alignment: .leading, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Categoría").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+                                Text("Así te encuentran en los filtros de Inicio.").font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                            }
+                            if catalog.isEmpty {
+                                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
+                            } else {
+                                // Una sola categoría principal (Keyla, 26 Nov 2026).
+                                FlowLayout(spacing: 8) {
+                                    ForEach(catalog, id: \.id) { c in
+                                        ProductChoiceChip(title: c.name, selected: mainCategory == c.id, height: 36) {
+                                            mainCategory = c.id; extraCategories = []
+                                        }
+                                    }
+                                }
+                            }
+                            if let categoryError { Text(categoryError).font(BT.caption1).foregroundStyle(Color.errorRed) }
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Descripción").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+                        TextField("", text: $aboutText, axis: .vertical)
+                            .lineLimit(4...)
+                            .focused($aboutFocused)
+                            .font(.system(size: 15)).foregroundStyle(Color.verde900)
+                            .padding(.horizontal, 16).padding(.vertical, 14)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(aboutFocused ? Color.verde900 : Color(hex: "DAD8CF"), lineWidth: aboutFocused ? 2 : 1))
+                            .onChange(of: aboutText) { _, t in if t.count > maxAbout { aboutText = String(t.prefix(maxAbout)) } }
+                        HStack {
+                            Text("Cuenta qué ofreces y qué hace especial tu lugar.")
+                            Spacer(minLength: 8)
+                            Text("\(aboutText.count) / \(maxAbout)")
+                                .foregroundStyle(aboutText.count >= maxAbout ? Color.errorRed : Color.inkMuted)
+                        }
+                        .font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                    }
+                    if let errorText { Text(errorText).font(BT.footnote).foregroundStyle(Color.errorRed) }
+                    if let e = ownerPhotos.errorText { Text(e).font(BT.footnote).foregroundStyle(Color.errorRed) }
+                }
+                .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ProductBottomBar(title: "Guardar cambios", enabled: generalChanged, busy: bizSaving) {
+                Task { await saveBusinessEdit() }
+            }
+        }
+        .background(Color.lienzo.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear { AppRouter.shared.hideTabBar += 1 }
+        .onDisappear { AppRouter.shared.hideTabBar = max(0, AppRouter.shared.hideTabBar - 1) }
+        .photoCapture(isPresented: $showCoverCapture) { datas in
+            guard let ctx = mainCoverCtx, let d = datas.first else { return }
+            // Sube la foto y la deja de portada (la misma lógica de las fotos del dueño).
+            Task {
+                let before = Set(ownerPhotos.photos(ctx.spotId).map(\.id))
+                await ownerPhotos.add(ctx, images: [d])
+                if let new = ownerPhotos.photos(ctx.spotId).last, !before.contains(new.id) {
+                    await ownerPhotos.makeCover(ctx, new)
+                }
+            }
+        }
+        )
+    }
+
+    private var coverPicker: some View {
+        let ctx = mainCoverCtx
+        let url = ctx.flatMap { ownerPhotos.cover($0.spotId) }
+        let busy = ctx.map { ownerPhotos.uploading.contains($0.spotId) } ?? false
+        return VStack(spacing: 10) {
+            ZStack(alignment: .bottomTrailing) {
+                CachedImage(urlString: url) { img in img.resizable().scaledToFill() } placeholder: {
+                    BuddyIcon(name: .fincas, size: 40).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.paleSage)
+                }
+                .frame(width: 112, height: 112)
+                .clipShape(Circle())
+                .overlay { if busy { ProgressView().tint(.white).frame(width: 112, height: 112).background(Color.black.opacity(0.3), in: Circle()) } }
+                .padding(4)
+                .overlay(Circle().stroke(Color(hex: "E8894E"), lineWidth: 3))
+                Image(systemName: "camera.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white)
+                    .frame(width: 36, height: 36)
+                    .background(Color.verde900, in: Circle())
+                    .overlay(Circle().stroke(Color.lienzo, lineWidth: 3))
+                    .accessibilityHidden(true)
+            }
+            .task { if let ctx { await ownerPhotos.load(ctx.spotId) } }
+            Button { showCoverCapture = true } label: {
+                Text("Cambiar foto").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900)
+                    .padding(.horizontal, 14).frame(height: 34)
+                    .background(Color.white, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(ctx == nil || busy)
+            if ctx == nil {
+                Text("Primero agrega tu ubicación para poner una foto.").font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Guarda lo que cambió: descripción (local y servidor) y categoría.
+    private func saveBusinessEdit() async {
+        let about = aboutText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let aboutChanged = about != (biz?.about ?? "")
+        aboutFocused = false
+        bizSaving = true
+        defer { bizSaving = false }
+        errorText = nil
+        if aboutChanged {
+            update { $0.about = about.isEmpty ? nil : about }
+            if isLinked {
+                let contact = (biz?.contact ?? "").trimmingCharacters(in: .whitespaces)
+                await pushProfile(about: about.isEmpty ? nil : about, contact: contact.isEmpty ? nil : contact)
+            }
+            aboutText = about
+        }
+        await saveCategories()
+        guard errorText == nil, categoryError == nil else { return }
+        Haptic.success()
+        dismissScreen()
     }
 
     private let maxAbout = 300
