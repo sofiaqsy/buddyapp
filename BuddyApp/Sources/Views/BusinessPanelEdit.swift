@@ -1545,8 +1545,11 @@ struct ProductDetailView: View {
                 } else {
                     TabView(selection: $photoIndex) {
                         ForEach(Array(list.enumerated()), id: \.offset) { i, u in
-                            CachedImage(urlString: u) { img in img.resizable().scaledToFill() } placeholder: { Color.paleSage }
-                                .frame(maxWidth: .infinity).frame(height: 380).clipped()
+                            // Foto entera, con sus proporciones reales, sobre el gris del tablero (Keyla, 2 Dic 2026).
+                            CachedImage(urlString: u) { img in img.resizable().scaledToFit() } placeholder: { Color.paleSage }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .padding(.top, 54)
+                                .background(Color(red: 0xED/255, green: 0xED/255, blue: 0xEA/255))
                                 .contentShape(Rectangle())
                                 .onTapGesture { viewer = PhotoSet(photos: list, start: i) }
                                 .tag(i)
@@ -1555,7 +1558,8 @@ struct ProductDetailView: View {
                     .tabViewStyle(.page(indexDisplayMode: .never))
                 }
             }
-            .frame(height: 380)
+            .frame(height: 430)
+            .background(Color(red: 0xED/255, green: 0xED/255, blue: 0xEA/255))
             .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28))
             .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 140 } action: { photoGone = $0 }
             .overlay(alignment: .top) {
@@ -1627,8 +1631,8 @@ struct ProductDetailView: View {
             Task { _ = await saved.toggle(SavedProduct(product: product, pres: selected, spotId: card.id, businessName: card.name)) }
         } label: {
             DetailCircle {
-                if on { Image(systemName: "bookmark.fill").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.verde900) }
-                else { BuddyIcon(name: .guardar, size: 20, duotone: false) }
+                // Mismo icono de guardar que el resto de la app (marcador), lleno cuando está guardado.
+                Image(systemName: on ? "bookmark.fill" : "bookmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.verde900)
             }
         }
         .buttonStyle(.plain)
