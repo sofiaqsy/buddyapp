@@ -682,6 +682,8 @@ struct InicioView: View {
                 .navigationDestination(for: APIPlaceCard.self) { place in
                     PlaceDestination(card: place)
                 }
+                // Detalle de producto o servicio (tableros «Inicio · Detalle…», 2 Dic 2026).
+                .navigationDestination(for: ProductDetailRoute.self) { r in ProductDetailView(route: r) }
                 .navigationDestination(for: DestinationMapRoute.self) { route in
                     PlaceGuideMapSheet(destinationId: route.destinationId, name: route.name)
                 }
@@ -999,6 +1001,7 @@ struct InicioView: View {
             onOpenBuddyChat: openAssignedBuddyChat,
             onOpenPlace: { navPath.append($0) },
             onOpenCategory: { navPath.append(HomeCategoryRoute(name: $0)) },
+            onOpenProduct: { navPath.append(ProductDetailRoute(card: $0.card, product: $0.product, presId: $0.pres?.id)) },
             heroImageUrl: heroImageUrl,
             heroSlogan: heroDestination?.slogan
         )
@@ -3786,6 +3789,14 @@ struct HomeRowsView: View {
     let onOpenBuddyChat: () -> Void
     let onOpenPlace: (APIPlaceCard) -> Void
     let onOpenCategory: (String) -> Void
+    /// Tocar un producto o servicio abre su detalle directo, no la ficha del negocio
+    /// (Keyla, 2 Dic 2026). Sin esto, se abre el lugar como antes.
+    var onOpenProduct: ((LocalProductTile) -> Void)? = nil
+    private func openTile(_ t: LocalProductTile) {
+        if let onOpenProduct { onOpenProduct(t); return }
+        ProductFocus.set(spotId: t.card.id, productId: t.product.id, presentationId: t.pres?.id)
+        onOpenPlace(t.card)
+    }
     /// Foto de portada del destino (la de Villa Rica que ya está en la base).
     var heroImageUrl: String? = nil
     /// Eslogan del destino (destination.slogan). Sin eslogan no hay frase.
@@ -3996,8 +4007,7 @@ struct HomeRowsView: View {
                        products: localProducts + localServices,
                        onOpenCategory: { openListado($0) }, onOpenPlace: onOpenPlace,
                        onOpenProduct: { t in
-                           ProductFocus.set(spotId: t.card.id, productId: t.product.id, presentationId: t.pres?.id)
-                           onOpenPlace(t.card)
+                           openTile(t)
                        })
         }
         .background {
@@ -4365,11 +4375,10 @@ struct HomeRowsView: View {
                     VStack(spacing: 10) {
                         ForEach(localServices.filter { serviceFilter == nil || $0.card.category == serviceFilter }.prefix(4)) { t in
                             Button {
-                                ProductFocus.set(spotId: t.card.id, productId: t.product.id, presentationId: t.pres?.id)
-                                onOpenPlace(t.card)
+                                openTile(t)
                             } label: { ServiceRow(tile: t) }
                             .buttonStyle(.pressable)
-                            .overlay(alignment: .topLeading) { SaveProductButton(product: SavedProduct(tile: t)) }
+                            // Sin Guardar en la tarjeta: se guarda desde el detalle (Keyla, 2 Dic 2026).
                         }
                     }
                     .padding(.horizontal, Spacing.edge)
@@ -4417,13 +4426,11 @@ struct HomeRowsView: View {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(localProducts) { t in
                             Button {
-                                ProductFocus.set(spotId: t.card.id, productId: t.product.id, presentationId: t.pres?.id)
-                                onOpenPlace(t.card)
+                                openTile(t)
                             } label: { SourceProductCard(tile: t) }
                             .buttonStyle(.pressable)
                             .accessibilityHint("Abre \(t.card.name)")
-                            // Guardar desde Inicio (Yo · Guardados, 1 Dic 2026).
-                            .overlay(alignment: .topTrailing) { SaveProductButton(product: SavedProduct(tile: t)) }
+                            // Sin Guardar en la tarjeta: se guarda desde el detalle (Keyla, 2 Dic 2026).
                         }
                     }
                     .padding(.horizontal, Spacing.edge)
@@ -4454,8 +4461,7 @@ struct HomeRowsView: View {
                 LazyHStack(alignment: .top, spacing: 10) {
                     ForEach(localProducts) { t in
                         Button {
-                            ProductFocus.set(spotId: t.card.id, productId: t.product.id, presentationId: t.pres?.id)
-                            onOpenPlace(t.card)
+                            openTile(t)
                         } label: {
                             ProductCardFace(product: t.product, pres: t.pres, side: 114)
                         }
@@ -4478,8 +4484,7 @@ struct HomeRowsView: View {
                 LazyHStack(alignment: .top, spacing: 10) {
                     ForEach(localServices) { t in
                         Button {
-                            ProductFocus.set(spotId: t.card.id, productId: t.product.id, presentationId: t.pres?.id)
-                            onOpenPlace(t.card)
+                            openTile(t)
                         } label: {
                             ProductCardFace(product: t.product, pres: t.pres, side: 114)
                         }

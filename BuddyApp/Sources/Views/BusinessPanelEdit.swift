@@ -1420,3 +1420,621 @@ struct NewServiceView: View {
         }
     }
 }
+
+// MARK: - Detalle de producto y de servicio (tableros «Inicio · Detalle de un producto» y
+// «Inicio · Detalle de un servicio», 2 Dic 2026). Se abre desde las filas de Inicio,
+// la búsqueda y «Más de <negocio>»: siempre la misma pantalla.
+
+struct ProductDetailRoute: Hashable {
+    let card: APIPlaceCard
+    let product: FincasProduct
+    let presId: String?
+}
+
+/// Botón redondo blanco de 44 (Guardar, Compartir) sobre la foto.
+private struct DetailCircle<Label: View>: View {
+    @ViewBuilder let label: () -> Label
+    var body: some View {
+        label().frame(width: 44, height: 44)
+            .background(Color.white, in: Circle())
+            .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
+    }
+}
+
+struct ProductDetailView: View {
+    let route: ProductDetailRoute
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var saved = SavedProductsStore.shared
+    @State private var presId: String?
+    @State private var qty = 1
+    @State private var photoIndex = 0
+    @State private var viewer: PhotoSet?
+    @State private var others: [FincasProduct] = []
+    @State private var chatTarget: BusinessChatTarget?
+    @State private var reserve: ServiceReserveRoute?
+    struct PhotoSet: Identifiable { let id = UUID(); let photos: [String]; let start: Int }
+
+    private var product: FincasProduct { route.product }
+    private var card: APIPlaceCard { route.card }
+    private var shown: [FincasProduct.Presentation] { (product.presentations ?? []).filter { $0.visible != false } }
+    private var selected: FincasProduct.Presentation? { shown.first { $0.id == presId } ?? shown.first }
+    /// Servicio: cobra «por persona», «por noche»… o el negocio es de servicios.
+    private var isService: Bool {
+        (!shown.isEmpty && shown.allSatisfy { OfferUnits.isService($0.unit ?? "") })
+            || HomeRowsView.isServiceCategory(card.category)
+    }
+
+    /// Foto del producto y las de cada presentación, sin repetir; la elegida primero.
+    private var photos: [String] {
+        var out: [String] = []
+        var all: [String?] = []
+        if let s = selected { all.append(s.photos?.first?.url ?? s.photoUrl) }
+        all.append(product.coverUrl)
+        for pr in shown { all += (pr.photos ?? []).map { Optional($0.url) }; all.append(pr.photoUrl) }
+        for u in all { if let u, !u.isEmpty, !out.contains(u) { out.append(u) } }
+        return out
+    }
+
+    private var total: Double? { selected?.price.map { $0 * Double(qty) } }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                gallery
+                VStack(alignment: .leading, spacing: 24) {
+                    titleBlock
+                    if !isService && shown.count > 1 { presentationPicker }
+                    if let d = product.description?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Descripción").font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.verde900)
+                            Text(d).font(.system(size: 15)).foregroundStyle(Color.verde900).lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    // Sin «¿Cómo lo consigues?», duración, horarios ni punto de encuentro: no hay datos aún
+                    // (docs/apartalo-requisitos-productos.md y docs/plan-reservas-servicios.md).
+                    sellerRow
+                    if isService {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "info.circle").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.verde900)
+                            Text("Pides la reserva y el negocio la confirma por chat. Pagas directamente al negocio.")
+                                .font(.system(size: 13)).foregroundStyle(Color.verde900).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.paleSage, in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    if !others.isEmpty { moreRow }
+                }
+                .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 24)
+            }
+        }
+        .ignoresSafeArea(edges: .top)
+        .background(Color.lienzo.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear {
+            AppRouter.shared.hideTabBar += 1
+            if presId == nil { presId = route.presId ?? shown.first?.id }
+        }
+        .onDisappear { AppRouter.shared.hideTabBar = max(0, AppRouter.shared.hideTabBar - 1) }
+        .task { await loadOthers() }
+        .onChange(of: presId) { _, _ in photoIndex = 0 }
+        .fullScreenCover(item: $viewer) { v in PlacePhotoViewer(photos: v.photos, inicial: v.start) }
+        .navigationDestination(item: $chatTarget) { t in BusinessChatView(target: t, pushed: true) }
+        .navigationDestination(item: $reserve) { r in ServiceReserveView(route: r) }
+    }
+
+    // MARK: Fotos
+
+    private var gallery: some View {
+        let list = photos
+        return VStack(spacing: 10) {
+            ZStack {
+                if list.isEmpty {
+                    BuddyIcon(name: isService ? .eventos : .productos, size: 48)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.paleSage)
+                } else {
+                    TabView(selection: $photoIndex) {
+                        ForEach(Array(list.enumerated()), id: \.offset) { i, u in
+                            CachedImage(urlString: u) { img in img.resizable().scaledToFill() } placeholder: { Color.paleSage }
+                                .frame(maxWidth: .infinity).frame(height: 380).clipped()
+                                .contentShape(Rectangle())
+                                .onTapGesture { viewer = PhotoSet(photos: list, start: i) }
+                                .tag(i)
+                        }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                }
+            }
+            .frame(height: 380)
+            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28))
+            .overlay(alignment: .top) {
+                HStack {
+                    CircleBackButton { dismiss() }
+                    Spacer()
+                    HStack(spacing: 10) {
+                        if Session.isVerified { saveButton }
+                        ShareLink(item: "\(product.name) de \(readableBusinessName(card.name)) en Villa Rica") {
+                            DetailCircle { BuddyIcon(name: .compartir, size: 20, duotone: false) }
+                        }
+                        .accessibilityLabel("Compartir")
+                    }
+                }
+                .padding(.horizontal, 16).padding(.top, 58)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if isService, !list.isEmpty {
+                    Button { viewer = PhotoSet(photos: list, start: photoIndex) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 12, weight: .bold))
+                            Text("Ampliar").font(.system(size: 13, weight: .bold))
+                        }
+                        .foregroundStyle(Color.verde900)
+                        .padding(.horizontal, 12).frame(height: 34)
+                        .background(Color.white, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(14)
+                } else if list.count > 1 {
+                    Text("\(photoIndex + 1) / \(list.count)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background(Color.black.opacity(0.45), in: Capsule())
+                        .padding(14)
+                }
+            }
+            if !isService && list.count > 1 {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(list.prefix(5).enumerated()), id: \.offset) { i, u in
+                            Button { withAnimation { photoIndex = i } } label: {
+                                CachedImage(urlString: u) { img in img.resizable().scaledToFill() } placeholder: { Color.paleSage }
+                                    .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 12))
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(photoIndex == i ? Color.verde900 : .clear, lineWidth: 2))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Foto \(i + 1)")
+                        }
+                        if list.count > 5 {
+                            Button { viewer = PhotoSet(photos: list, start: 5) } label: {
+                                Text("+\(list.count - 5)").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
+                                    .frame(width: 56, height: 56).background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Ver las \(list.count) fotos")
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+    }
+
+    private var saveButton: some View {
+        let on = saved.isSaved(product.id)
+        return Button {
+            Haptic.select()
+            Task { _ = await saved.toggle(SavedProduct(product: product, pres: selected, spotId: card.id, businessName: card.name)) }
+        } label: {
+            DetailCircle {
+                if on { Image(systemName: "bookmark.fill").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.verde900) }
+                else { BuddyIcon(name: .guardar, size: 20, duotone: false) }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(on ? "Quitar de guardados" : "Guardar")
+        .task { if !saved.loaded { await saved.load() } }
+    }
+
+    // MARK: Título y precio
+
+    private var titleBlock: some View {
+        let eyebrow = (isService ? ["Servicio", card.category, card.name] : [card.category, card.name])
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 6) {
+            ProductEyebrow(text: eyebrow)
+            Text(product.name).font(.system(size: 26, weight: .heavy)).tracking(-0.6).foregroundStyle(Color.verde900)
+                .fixedSize(horizontal: false, vertical: true)
+            if let s = selected {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let p = s.price {
+                        Text(PlaceGuideDetailSheet.soles(p)).font(.system(size: 26, weight: .heavy)).foregroundStyle(Color.verde900)
+                    }
+                    if !s.label.isEmpty { Text(s.label).font(.system(size: 15)).foregroundStyle(Color.inkMuted) }
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+
+    /// «Elige una presentación»: cantidad y precio, como los cargó el negocio (sin stock).
+    private var presentationPicker: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Elige una presentación").font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.verde900)
+                Text("Cantidad y precio, tal como los cargó el negocio.").font(.system(size: 13)).foregroundStyle(Color.inkMuted)
+            }
+            ForEach(shown) { pr in
+                let on = pr.id == selected?.id
+                Button { Haptic.select(); presId = pr.id } label: {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            Circle().stroke(on ? Color.verde900 : Color(hex: "B9B7AE"), lineWidth: 2).frame(width: 22, height: 22)
+                            if on { Circle().fill(Color.verde900).frame(width: 12, height: 12) }
+                        }
+                        Text(pr.label.isEmpty ? "Presentación" : pr.label).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let p = pr.price {
+                            Text("S/ " + String(format: "%.2f", p)).font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.verde900)
+                        }
+                    }
+                    .padding(.horizontal, 16).frame(height: 56)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(on ? Color.verde900 : Color.clear, lineWidth: 2))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+    }
+
+    // MARK: Negocio y más productos
+
+    private var sellerRow: some View {
+        NavigationLink(value: card) {
+            HStack(spacing: 12) {
+                CachedImage(urlString: card.coverUrl) { img in img.resizable().scaledToFill() } placeholder: {
+                    BuddyIcon(name: .fincas, size: 24).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.paleSage)
+                }
+                .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 16))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isService ? "Lo ofrece" : "Lo vende").font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                    Text(readableBusinessName(card.name)).font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.verde900).lineLimit(1)
+                    if let c = card.category, !c.isEmpty {
+                        Text(c).font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.inkMuted)
+            }
+            .padding(12)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+        }
+        .buttonStyle(.pressable)
+    }
+
+    private var moreRow: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Más de \(readableBusinessName(card.name))").font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.verde900)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(others) { p in
+                        NavigationLink(value: ProductDetailRoute(card: card, product: p, presId: nil)) {
+                            ProductCardFace(product: p, pres: (p.presentations ?? []).first { $0.visible != false }, side: 128)
+                        }
+                        .buttonStyle(.pressable)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+            .scrollIndicators(.hidden)
+            .padding(.horizontal, -20)
+        }
+    }
+
+    private func loadOthers() async {
+        guard others.isEmpty, let page = try? await APIClient.shared.fetchSpotProducts(spotId: card.id.lowercased()) else { return }
+        others = page.items.filter { $0.id != product.id }
+    }
+
+    // MARK: Barra de abajo
+
+    private var bottomBar: some View {
+        VStack(spacing: 8) {
+            if isService {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let p = selected?.price {
+                            Text(PlaceGuideDetailSheet.soles(p)).font(.system(size: 20, weight: .heavy)).foregroundStyle(Color.verde900)
+                        }
+                        if let u = selected?.label, !u.isEmpty {
+                            Text(u).font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                        }
+                    }
+                    Button {
+                        if let s = selected { reserve = ServiceReserveRoute(card: card, product: product, pres: s) }
+                    } label: {
+                        Text("Pedir reserva").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).frame(height: 52)
+                            .background(Color.verde900, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(selected == nil)
+                }
+            } else {
+                HStack(spacing: 12) {
+                    HStack(spacing: 0) {
+                        Button { if qty > 1 { qty -= 1 } } label: {
+                            Image(systemName: "minus").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 52)
+                        }
+                        .accessibilityLabel("Menos")
+                        Text("\(qty)").font(.system(size: 16, weight: .heavy)).frame(minWidth: 22)
+                        Button { if qty < 99 { qty += 1 } } label: {
+                            Image(systemName: "plus").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 52)
+                        }
+                        .accessibilityLabel("Más")
+                    }
+                    .foregroundStyle(Color.verde900)
+                    .background(Color.lienzo, in: Capsule())
+                    Button { openChat() } label: {
+                        Text("Pedir por chat" + (total.map { " · S/ " + String(format: "%.2f", $0) } ?? ""))
+                            .font(.system(size: 15, weight: .bold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity).frame(height: 52)
+                            .background(Color.verde900, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Text([selected?.label, "Coordinas el pago y la entrega por chat."].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 12)).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
+            }
+        }
+        .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .background(
+            UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24)
+                .fill(Color.white)
+                .shadow(color: .black.opacity(0.06), radius: 8, y: -4)
+                .ignoresSafeArea(edges: .bottom)
+        )
+    }
+
+    /// El mismo chat de «Preguntar», con la tarjeta del producto y un texto listo para enviar.
+    private func openChat() {
+        let s = selected
+        let price = s?.price.map { String(format: "S/ %.2f", $0) }
+        let label = s?.label ?? ""
+        var msg = "Hola, quiero \(qty) de \(product.name)"
+        if !label.isEmpty { msg += " (\(label))" }
+        if let t = total { msg += ". Total S/ " + String(format: "%.2f", t) }
+        msg += "."
+        let cover = s.flatMap { $0.photos?.first?.url ?? $0.photoUrl } ?? product.coverUrl
+        chatTarget = BusinessChatTarget(
+            spotId: card.id.lowercased(), title: card.name,
+            card: BizCard(kind: "product", title: product.name, subtitle: label.isEmpty ? nil : label,
+                          price: price, imageUrl: cover, productId: product.id),
+            photoUrl: card.coverUrl, category: card.category, draft: msg)
+    }
+}
+
+// MARK: - Pedir reserva (tablero «Inicio · Pedir reserva de un servicio», 2 Dic 2026)
+// Pantalla completa (sin hojas, regla de Keyla). Hasta tener reservas, envía UN mensaje
+// al chat del negocio con la solicitud (docs/plan-reservas-servicios.md).
+
+struct ServiceReserveRoute: Hashable {
+    let card: APIPlaceCard
+    let product: FincasProduct
+    let pres: FincasProduct.Presentation
+}
+
+struct ServiceReserveView: View {
+    let route: ServiceReserveRoute
+    @Environment(\.dismiss) private var dismiss
+    @State private var day = 1
+    @State private var time = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var people = 1
+    @State private var chatTarget: BusinessChatTarget?
+
+    private var perPerson: Bool { route.pres.unit == "por persona" }
+    private var unitPrice: Double { route.pres.price ?? 0 }
+    private var total: Double { unitPrice * Double(perPerson ? people : 1) }
+    private var days: [Date] {
+        let today = Calendar.current.startOfDay(for: Date())
+        return (0..<14).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: today) }
+    }
+    private func fmt(_ d: Date, _ f: String) -> String {
+        let df = DateFormatter(); df.locale = Locale(identifier: "es_PE"); df.dateFormat = f
+        return df.string(from: d)
+    }
+    private func dayName(_ d: Date) -> String {
+        let s = fmt(d, "EEE").replacingOccurrences(of: ".", with: "")
+        return s.prefix(1).uppercased() + s.dropFirst()
+    }
+    private var timeText: String { fmt(time, "H:mm") }
+    private var dayText: String { "\(dayName(days[day])) \(fmt(days[day], "d"))" }
+    private var summary: String {
+        var parts = [dayText, timeText]
+        if perPerson { parts.append(people == 1 ? "1 persona" : "\(people) personas") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                HStack(spacing: 14) {
+                    CircleBackButton { dismiss() }
+                    VStack(alignment: .leading, spacing: 2) {
+                        ProductEyebrow(text: [route.card.name, route.card.category].compactMap { $0 }.joined(separator: " · "))
+                        Text("Pedir reserva").font(.system(size: 26, weight: .heavy)).tracking(-0.6).foregroundStyle(Color.verde900)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                }
+                Text(route.product.name).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.inkMuted)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Fecha").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(days.enumerated()), id: \.offset) { i, d in
+                                let on = i == day
+                                Button { Haptic.select(); day = i } label: {
+                                    VStack(spacing: 2) {
+                                        Text(dayName(d)).font(.system(size: 12, weight: .semibold))
+                                        Text(fmt(d, "d")).font(.system(size: 18, weight: .heavy))
+                                    }
+                                    .foregroundStyle(on ? Color.white : Color.verde900)
+                                    .frame(width: 56, height: 64)
+                                    .background(on ? Color.verde900 : Color.white, in: RoundedRectangle(cornerRadius: 16))
+                                    .overlay { if !on { RoundedRectangle(cornerRadius: 16).stroke(Color(hex: "DAD8CF"), lineWidth: 1) } }
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(fmt(d, "EEEE d 'de' MMMM"))
+                                .accessibilityAddTraits(on ? .isSelected : [])
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    .scrollIndicators(.hidden)
+                    .padding(.horizontal, -20)
+                }
+                // Hora libre: aún no hay horarios por servicio.
+                HStack {
+                    Text("Hora").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+                    Spacer()
+                    DatePicker("Hora", selection: $time, displayedComponents: .hourAndMinute)
+                        .labelsHidden().tint(Color.verde900)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+                if perPerson {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Personas").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+                            Text("\(PlaceGuideDetailSheet.soles(unitPrice)) por persona").font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 0) {
+                            Button { if people > 1 { people -= 1 } } label: {
+                                Image(systemName: "minus").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 44)
+                            }
+                            .accessibilityLabel("Menos personas")
+                            Text("\(people)").font(.system(size: 16, weight: .heavy)).frame(minWidth: 24)
+                            Button { if people < 50 { people += 1 } } label: {
+                                Image(systemName: "plus").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 44)
+                            }
+                            .accessibilityLabel("Más personas")
+                        }
+                        .foregroundStyle(Color.verde900)
+                        .background(Color.lienzo, in: Capsule())
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+                }
+            }
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
+        }
+        .background(Color.lienzo.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 8) {
+                HStack {
+                    Text(summary).font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
+                    Spacer()
+                    Text("S/ " + String(format: "%.2f", total)).font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.verde900)
+                }
+                Text("Aún no pagas nada. \(readableBusinessName(route.card.name)) confirma por chat y le pagas directamente.")
+                    .font(.system(size: 12)).foregroundStyle(Color.inkMuted).frame(maxWidth: .infinity, alignment: .leading)
+                ProductBottomBarButton(title: "Enviar solicitud") { send() }
+            }
+            .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 8)
+            .background(
+                UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24)
+                    .fill(Color.white).shadow(color: .black.opacity(0.06), radius: 8, y: -4)
+                    .ignoresSafeArea(edges: .bottom)
+            )
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear { AppRouter.shared.hideTabBar += 1 }
+        .onDisappear { AppRouter.shared.hideTabBar = max(0, AppRouter.shared.hideTabBar - 1) }
+        .navigationDestination(item: $chatTarget) { t in BusinessChatView(target: t, pushed: true) }
+    }
+
+    /// Abre el chat del negocio con el servicio y envía un solo mensaje con la solicitud.
+    private func send() {
+        var msg = "Hola, quiero reservar \(route.product.name) para el \(dayText.lowercased()) a las \(timeText)"
+        if perPerson { msg += ", " + (people == 1 ? "1 persona" : "\(people) personas") }
+        msg += ". Total S/ " + String(format: "%.2f", total) + "."
+        let cover = route.pres.photos?.first?.url ?? route.pres.photoUrl ?? route.product.coverUrl
+        chatTarget = BusinessChatTarget(
+            spotId: route.card.id.lowercased(), title: route.card.name,
+            card: BizCard(kind: "product", title: route.product.name, subtitle: route.pres.label,
+                          price: route.pres.price.map { String(format: "S/ %.2f", $0) }, imageUrl: cover,
+                          productId: route.product.id),
+            photoUrl: route.card.coverUrl, category: route.card.category, draft: msg, autoSend: true)
+    }
+}
+
+/// Solo el botón grande verde de la barra de abajo.
+struct ProductBottomBarButton: View {
+    let title: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity).frame(height: 52)
+                .background(Color.verde900, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Nombre del negocio para leer en una frase: «MASHIN» → «Mashin» (Keyla, 2 Dic 2026).
+/// Solo cambia nombres escritos todo en mayúsculas; los demás quedan igual.
+func readableBusinessName(_ name: String) -> String {
+    let letters = name.filter(\.isLetter)
+    guard letters.count > 3, letters == letters.uppercased() else { return name }
+    return name.capitalized(with: Locale(identifier: "es_PE"))
+}
+
+/// Un producto de Yo · Guardados: busca el producto y su negocio y abre el mismo detalle de Inicio.
+struct SavedProductDetailLoader: View {
+    let saved: SavedProduct
+    @Environment(\.dismiss) private var dismiss
+    @State private var route: ProductDetailRoute?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let route { ProductDetailView(route: route) }
+            else {
+                VStack(spacing: 14) {
+                    HStack { CircleBackButton { dismiss() }; Spacer() }
+                    Spacer()
+                    if failed {
+                        Text("Este producto ya no está disponible.").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
+                    } else {
+                        ProgressView().tint(Color.verde900)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 20).padding(.top, 8)
+                .background(Color.lienzo.ignoresSafeArea())
+                .toolbar(.hidden, for: .navigationBar)
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        guard route == nil, let spot = saved.spotId?.lowercased() else { failed = true; return }
+        var found: FincasProduct?
+        var offset = 0
+        for _ in 0..<5 {
+            guard let page = try? await APIClient.shared.fetchSpotProducts(spotId: spot, offset: offset) else { break }
+            found = page.items.first { $0.id == saved.productId }
+            if found != nil || page.hasMore != true || page.items.isEmpty { break }
+            offset += page.items.count
+        }
+        guard let product = found else { failed = true; return }
+        let card = SpotsStore.shared.spots.first { $0.id.lowercased() == spot }
+            ?? SavedStore.shared.places.first { $0.id.lowercased() == spot }
+            ?? Self.minimalCard(id: spot, name: saved.businessName ?? "Negocio")
+        guard let card else { failed = true; return }
+        route = ProductDetailRoute(card: card, product: product, presId: nil)
+    }
+
+    /// Tarjeta mínima del negocio cuando no está en memoria (solo id y nombre).
+    static func minimalCard(id: String, name: String) -> APIPlaceCard? {
+        let json: [String: Any] = ["id": id, "name": name, "photoCount": 0, "isNew": false, "buddyCount": 0, "buddies": []]
+        guard let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
+        return try? JSONDecoder().decode(APIPlaceCard.self, from: data)
+    }
+}

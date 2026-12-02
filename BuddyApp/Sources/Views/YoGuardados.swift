@@ -48,6 +48,8 @@ struct YoGuardadosSection: View {
     @ObservedObject private var products = SavedProductsStore.shared
     @State private var filter = "todo"
     @State private var ask: BusinessChatTarget? = nil
+    /// Producto guardado abierto en su detalle (el mismo de Inicio, 2 Dic 2026).
+    @State private var openSaved: SavedProduct? = nil
 
     private var showPlaces: Bool { filter != "productos" }
     private var showProducts: Bool { filter != "lugares" }
@@ -64,6 +66,7 @@ struct YoGuardadosSection: View {
         }
         .task { if !store.loaded { await store.load() } }
         .fullScreenCover(item: $ask) { t in BusinessChatView(target: t) }
+        .navigationDestination(item: $openSaved) { p in SavedProductDetailLoader(saved: p) }
     }
 
     private var content: some View {
@@ -92,7 +95,8 @@ struct YoGuardadosSection: View {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
                         ForEach(products.items) { p in
                             ProductTile(product: p, onAsk: { ask = chatTarget(p) },
-                                        onRemove: { Task { await products.toggle(p) } })
+                                        onRemove: { Task { await products.toggle(p) } },
+                                        onOpen: { if p.spotId != nil { openSaved = p } })
                         }
                     }
                 }

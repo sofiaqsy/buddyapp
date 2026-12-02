@@ -250,6 +250,8 @@ struct ProductTile: View {
     let product: SavedProduct
     let onAsk: () -> Void
     var onRemove: (() -> Void)? = nil
+    /// Tocar la tarjeta abre el detalle del producto (el mismo de Inicio, 2 Dic 2026).
+    var onOpen: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -294,6 +296,8 @@ struct ProductTile: View {
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+        .contentShape(RoundedRectangle(cornerRadius: 18))
+        .onTapGesture { onOpen?() }
     }
 }
 

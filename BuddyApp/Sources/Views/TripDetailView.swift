@@ -3160,6 +3160,10 @@ struct BusinessChatTarget: Identifiable, Hashable {
     /// Cabecera del chat (tablero «Conexiones · Chat», 1 Dic 2026).
     var photoUrl: String? = nil
     var category: String? = nil
+    /// Texto para el cuadro de escribir (detalle de producto o pedir reserva, 2 Dic 2026).
+    var draft: String? = nil
+    /// true = el texto se envía solo al abrir (pedir reserva, hasta tener reservas).
+    var autoSend = false
 }
 
 struct BusinessChatView: View {
@@ -3173,6 +3177,7 @@ struct BusinessChatView: View {
     @State private var messages: [BizMessage] = []
     @State private var side = "traveler"
     @State private var pendingCard: BizCard? = nil
+    @State private var draftUsed = false
     @State private var text = ""
     @State private var sending = false
     @State private var errorText: String? = nil
@@ -3607,6 +3612,11 @@ struct BusinessChatView: View {
             await reload()
             // Si ya se mandó una tarjeta igual, no se repite.
             if let c = pendingCard, messages.contains(where: { $0.card == c }) { pendingCard = nil }
+            if let d = target.draft, !draftUsed {
+                draftUsed = true
+                text = d
+                if target.autoSend { await send() }
+            }
             focused = true
         } catch {
             errorText = message(for: error)

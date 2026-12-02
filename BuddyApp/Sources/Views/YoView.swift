@@ -860,8 +860,6 @@ struct YoView: View {
                     }
                     .frame(width: 96, height: 96).clipShape(Circle())
                     .overlay { if isUploadingAvatar { Circle().fill(.black.opacity(0.4)); ProgressView().tint(.white) } }
-                    .padding(4)
-                    .overlay(Circle().strokeBorder(Color(red: 0xE8/255, green: 0x89/255, blue: 0x4E/255), lineWidth: 3))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Cambiar foto de perfil")
@@ -3643,8 +3641,6 @@ struct BusinessHomeView: View {
                         }
                     }
                     .frame(width: 96, height: 96).clipShape(Circle())
-                    .padding(4)
-                    .overlay(Circle().strokeBorder(Color(red: 0xE8/255, green: 0x89/255, blue: 0x4E/255), lineWidth: 3))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(live.name).font(.system(size: 24, weight: .heavy)).tracking(-0.5)
@@ -6546,8 +6542,6 @@ struct BusinessProfileEditor: View {
                 .frame(width: 112, height: 112)
                 .clipShape(Circle())
                 .overlay { if busy { ProgressView().tint(.white).frame(width: 112, height: 112).background(Color.black.opacity(0.3), in: Circle()) } }
-                .padding(4)
-                .overlay(Circle().stroke(Color(hex: "E8894E"), lineWidth: 3))
                 Image(systemName: "camera.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white)
                     .frame(width: 36, height: 36)
                     .background(Color.verde900, in: Circle())
