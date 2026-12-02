@@ -55,9 +55,13 @@ struct TravelerProfileView: View {
             // Jalar hacia abajo actualiza sin pantalla de carga.
             .refreshable { await load(silent: true) }
             .navigationBarTitleDisplayMode(.inline)
-            .fullScreenCover(item: $selectedStory) { j in
-                StoryViewerSheet(journeys: trips, start: j, systemDismiss: PhotoZoom.systemAvailable, onShowing: { zoomId = $0 })
-                    .photoZoomDestination(id: zoomId ?? j.id, in: photoZoom)
+            // Sin el «Back» del sistema en inglés: solo la flecha (y el gesto de volver sigue).
+            .toolbarRole(.editor)
+            // Estándar de publicaciones (Keyla, 1 Dic 2026): todo trip abre Publicación.
+            .navigationDestination(item: Binding(
+                get: { selectedStory.map { TripPostRoute(journey: $0) } },
+                set: { if $0 == nil { selectedStory = nil } })) { r in
+                TripCommentsView(journey: r.journey, post: true)
             }
             .navigationDestination(item: $openPlace) { PlaceGuideMapSheet(place: $0) }
             // Una sola vez: volver de un lugar o una foto no recarga el perfil ni

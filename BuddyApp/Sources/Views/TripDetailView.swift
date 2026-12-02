@@ -2598,6 +2598,7 @@ struct PlaceGuideDetailSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Button { openPhoto(t.photo.url) } label: { photoTile(t.photo.url, width: half, height: 170) }
                             .buttonStyle(.plain).id(t.photo.url)
+                            .accessibilityLabel("Foto de \(t.name ?? "un viajero")")
                             .contextMenu {
                                 if t.photo.isMine, t.photo.isDeletable {
                                     Button(role: .destructive) { photoPendingDeletion = t.photo } label: {

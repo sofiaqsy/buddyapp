@@ -55,7 +55,7 @@ struct BuddyIcon: View {
     }
 
     private func layer(_ kind: String) -> some View {
-        Image("bi.\(name.rawValue).\(kind)")
+        Image(decorative: "bi.\(name.rawValue).\(kind)")
             .renderingMode(.template)
             .resizable()
             .interpolation(.high)

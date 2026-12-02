@@ -370,7 +370,9 @@ struct YoView: View {
         }
         // Del mapa: el lugar y la recomendación se crean al publicar (Keyla, 26 Nov 2026).
         .fullScreenCover(item: $editingDraft) { d in RecomendarFotosView(draft: d) }
-        .fullScreenCover(isPresented: $showRecomendarForm) { RecomendarLugarView() }
+        .fullScreenCover(isPresented: $showRecomendarForm) {
+            RecomendarLugarView(firstName: user?.fullName?.split(separator: " ").first.map(String.init))
+        }
         // El lugar ya se creó (CompartirLugarSheet ya cerró su propio spinner
         // al llamar onCreated), pero el editor todavía no se presenta: eso
         // pasa recién en el onDismiss de arriba, después de que la animación
@@ -2174,6 +2176,10 @@ struct ProfileTripsGrid: View {
                         .id(journey.id)
                         .contentShape(Rectangle())
                         .onTapGesture { Haptic.light(); onTap(journey) }
+                        // VoiceOver: cada trip es un botón con nombre (prueba de accesibilidad, 1 Dic 2026).
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel("Trip en \(journey.destination?.name ?? journey.place?.name ?? "un lugar")")
                         .contextMenu {
                             if let onDelete {
                                 Button(role: .destructive) { onDelete(journey) } label: {

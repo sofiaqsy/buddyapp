@@ -266,8 +266,11 @@ struct CommunityCityView: View {
         .ignoresSafeArea(edges: .top)
         .background(Color.hueso.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .fullScreenCover(item: $presented) { p in
-            StoryViewerSheet(journeys: p.list, start: p.start, systemDismiss: PhotoZoom.systemAvailable)
+        // Estándar de publicaciones (Keyla, 1 Dic 2026): todo trip abre Publicación.
+        .navigationDestination(item: Binding(
+            get: { presented.map { TripPostRoute(journey: $0.start) } },
+            set: { if $0 == nil { presented = nil } })) { r in
+            TripCommentsView(journey: r.journey, post: true)
         }
     }
 }
