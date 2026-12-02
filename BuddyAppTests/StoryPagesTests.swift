@@ -31,3 +31,26 @@ final class StoryPagesTests: XCTestCase {
         XCTAssertEqual(r.firstIndex { $0.j == 2 }, 5)
     }
 }
+
+/// Publicación sin repetir el destino (Keyla, 2 Dic 2026: "Villa Rica" salía 3 veces).
+final class PublicationTextTests: XCTestCase {
+    func test_caption_titleEqualsDestination_isDropped() {
+        XCTAssertEqual(PublicationText.caption(title: "Villa Rica", description: "Holi", place: "Villa Rica"), "Holi")
+    }
+    func test_caption_titleEqualsDestination_ignoresCaseAndAccents() {
+        XCTAssertEqual(PublicationText.caption(title: " villa rica ", description: nil, place: "Villa Rica"), "")
+        XCTAssertEqual(PublicationText.caption(title: "Peru", description: "Viaje", place: "Perú"), "Viaje")
+    }
+    func test_caption_otherTitle_isKept() {
+        XCTAssertEqual(PublicationText.caption(title: "Expo café Perú", description: nil, place: "Lima"), "Expo café Perú")
+        XCTAssertEqual(PublicationText.caption(title: "Mercado de Villa Rica", description: "Rico", place: "Villa Rica"), "Mercado de Villa Rica. Rico")
+    }
+    func test_placeChip_sameAsDestination_isHidden() {
+        XCTAssertNil(PublicationText.placeChip(spot: "Villa Rica", place: "Villa Rica"))
+        XCTAssertNil(PublicationText.placeChip(spot: nil, place: "Villa Rica"))
+        XCTAssertNil(PublicationText.placeChip(spot: "  ", place: "Villa Rica"))
+    }
+    func test_placeChip_moreSpecificPlace_isShown() {
+        XCTAssertEqual(PublicationText.placeChip(spot: "Mercado de Villa Rica", place: "Villa Rica"), "Mercado de Villa Rica")
+    }
+}

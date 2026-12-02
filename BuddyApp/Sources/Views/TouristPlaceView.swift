@@ -7,14 +7,15 @@ import MapKit
 // siguen con su panel). Las secciones sin datos no se muestran.
 
 /// Destino único para abrir un lugar desde cualquier lista: turístico → ficha
-/// completa; negocio → mapa con su panel. Así todas las entradas abren lo mismo.
+/// completa; negocio → ficha del negocio a pantalla completa (BusinessPageView). Así todas las entradas abren lo mismo.
 struct PlaceDestination: View {
     let card: APIPlaceCard
     var body: some View {
         if HomeRowsView.touristCategories.contains(HomeRowsView.categoryName(card)) {
             TouristPlaceView(card: card)
         } else {
-            PlaceGuideMapSheet(place: card)
+            // Ficha del negocio a pantalla completa, sin mapa (Keyla, 2 Dic 2026).
+            BusinessPageView(card: card)
         }
     }
 }
@@ -30,6 +31,7 @@ struct TouristPlaceView: View {
     @State private var nearby: [APIPlaceCard] = []
     @State private var heroIndex = 0
     @State private var viewerIndex: Int? = nil
+    @State private var community: PlaceCommunityRoute? = nil
 
     private var spotId: String { card.id.lowercased() }
     private var heroPhotos: [String] {
@@ -49,6 +51,12 @@ struct TouristPlaceView: View {
                     if let v = visit, v.hasFacts { factsGrid(v) }
                     if let about, !about.isEmpty { aboutSection(about) }
                     howToGet
+                    if card.lat != nil, card.lng != nil {
+                        VStack(alignment: .leading, spacing: 12) {
+                            sectionTitle("Ubicación")
+                            PlaceLocationCardView(card: card)
+                        }
+                    }
                     if let v = visit, !v.bring.isEmpty || v.safetyNote != nil { bringSection(v) }
                     if !nearby.isEmpty { nearbySection }
                     communitySection
@@ -64,6 +72,7 @@ struct TouristPlaceView: View {
         .background(Color.white.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .task(id: card.id) { await load() }
+        .navigationDestination(item: $community) { r in PlaceCommunityView(route: r) }
         .fullScreenCover(item: Binding(get: { viewerIndex.map { PhotoIndex(i: $0) } },
                                        set: { viewerIndex = $0?.i })) { p in
             SimplePhotoViewer(urls: heroPhotos, start: p.i)
@@ -321,31 +330,20 @@ struct TouristPlaceView: View {
     // MARK: Comunidad
     private var communitySection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("Fotos de viajeros", eyebrow: "COMUNIDAD")
-            if !travelerPhotos.isEmpty {
-                let side = (UIScreen.main.bounds.width - Spacing.edge * 2 - 16) / 3
-                HStack(spacing: 8) {
-                    ForEach(Array(travelerPhotos.prefix(3).enumerated()), id: \.offset) { i, url in
-                        Button { viewerIndex = heroPhotos.firstIndex(of: url) ?? 0 } label: {
-                            Color.arena.frame(width: side, height: side)
-                                .overlay(CachedImage(urlString: url) { img in img.resizable().scaledToFill() } placeholder: { Color.arena })
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
-                                .overlay {
-                                    if i == 2 && travelerPhotos.count > 3 {
-                                        RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.45))
-                                        Text("+\(travelerPhotos.count - 3)").font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
-                                    }
-                                }
-                        }
-                        .buttonStyle(.plain)
-                    }
+            let posts = (gallery?.visits ?? []).filter { $0.coverPhoto != nil }.count
+            HStack(alignment: .lastTextBaseline) {
+                sectionTitle("Fotos de viajeros", eyebrow: "COMUNIDAD")
+                Spacer()
+                if posts > CommunityPhotoRow.tilesShown(canUpload: Session.isVerified) {
+                    Button {
+                        community = PlaceCommunityRoute(spotId: spotId, placeName: card.name, canUpload: Session.isVerified)
+                    } label: { SeeAllPill(title: "Ver \(posts)") }
+                    .buttonStyle(.pressable)
                 }
             }
-            if Session.isVerified {
-                TravelerPhotoUploadCard(spotId: spotId, placeName: card.name) {
-                    gallery = try? await APIClient.shared.fetchSpotGallery(spotId: spotId)
-                }
-            }
+            CommunityPhotoRow(visits: gallery?.visits ?? [], spotId: spotId, canUpload: Session.isVerified,
+                              onOpen: { community = PlaceCommunityRoute(spotId: spotId, placeName: card.name, canUpload: Session.isVerified) },
+                              onUploaded: { gallery = try? await APIClient.shared.fetchSpotGallery(spotId: spotId) })
         }
     }
 

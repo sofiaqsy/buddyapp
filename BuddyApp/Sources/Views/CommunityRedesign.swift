@@ -87,9 +87,10 @@ struct CommunitySectionHeader<Trailing: View>: View {
 
 /// «Ver todos» en píldora, como el diseño.
 struct SeeAllPill: View {
+    var title: String = "Ver todos"
     var body: some View {
         HStack(spacing: 4) {
-            Text("Ver todos")
+            Text(title)
             Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
         }
         .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.verde900)

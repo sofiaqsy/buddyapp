@@ -42,6 +42,9 @@ struct PlaceGuideDetailSheet: View {
     @State private var contentTopY: CGFloat = 0
     @State private var dragStartedAtTop: Bool? = nil
     var onPanelDragEnd: ((CGFloat) -> Void)? = nil
+    /// Solo la pestaña Productos, sin nombre ni pestañas: «Ver N» de la ficha del negocio
+    /// (BusinessPageView, 2 Dic 2026).
+    var productsOnly: Bool = false
     /// Alto mínimo del detalle en el mapa: igual en todas las pestañas.
     static let minHeight: CGFloat = 258
     /// El dueño viendo SU lugar desde Mi negocio: mismo panel, con lo editable.
@@ -169,6 +172,7 @@ struct PlaceGuideDetailSheet: View {
         // aquí puede darse el lujo de respirar como en una hoja aparte.
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
+            if !productsOnly {
             header
 
             // A media altura (desde el mapa) no van las pestañas: una vista previa de
@@ -186,6 +190,7 @@ struct PlaceGuideDetailSheet: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 14)
                 .padding(.bottom, 4)
+            }
             }
             }
             .contentShape(Rectangle())
@@ -321,7 +326,7 @@ struct PlaceGuideDetailSheet: View {
             // Al volver del detalle de un producto la vista reaparece: se queda en su pestaña.
             if tabPlaceId != place.id {
                 tabPlaceId = place.id
-                userPickedTab = false; tab = (startOnPhotos || isRecommending) ? .fotos : .info
+                userPickedTab = false; tab = productsOnly ? .productos : (startOnPhotos || isRecommending) ? .fotos : .info
             }
             await loadProducts()
         }
@@ -333,7 +338,8 @@ struct PlaceGuideDetailSheet: View {
         }
         .navigationDestination(item: $chatTarget) { t in BusinessChatView(target: t, pushed: true) }
         .navigationDestination(item: $travelerPost) { r in
-            TripCommentsView(journey: r.journey, post: true, startAtComments: r.comments)
+            TripCommentsView(journey: r.journey, photoUrl: r.photoUrl, post: true, startAtComments: r.comments,
+                             authorName: r.authorName, authorAvatar: r.authorAvatar)
         }
         .confirmationDialog("¿Quitar este producto?", isPresented: Binding(get: { productToRemove != nil }, set: { if !$0 { productToRemove = nil } }),
                             titleVisibility: .visible) {
@@ -971,12 +977,12 @@ struct PlaceGuideDetailSheet: View {
             productsState = page.linked == false ? .notLinked : .loaded
             // Con productos, la ficha abre en Productos; sin ellos, en Información.
             // Sin productos abre en Fotos (Keyla, 24 Nov 2026).
-            if products.isEmpty && !userPickedTab && tab == .productos { tab = .info }
+            if products.isEmpty && !userPickedTab && tab == .productos && !productsOnly { tab = .info }
             openFocusedProductViewer()
         } catch {
             dlog("🛍️ [PlaceProducts] \(error)")
             products = []
-            if !userPickedTab && tab == .productos { tab = .info }
+            if !userPickedTab && tab == .productos && !productsOnly { tab = .info }
             // Integración apagada (404) o sin dueño: se muestra como "aún no muestra productos".
             productsState = .notLinked
         }
@@ -1349,7 +1355,9 @@ struct PlaceGuideDetailSheet: View {
     private func openTravelerTrip(_ photo: GalleryPhoto) {
         Task {
             if let j = try? await APIClient.shared.fetchJourney(id: photo.journeyId) {
-                travelerPost = TripPostRoute(journey: j)
+                let v = gallery?.visits.first { $0.journeyId == photo.journeyId }
+                travelerPost = TripPostRoute(journey: j, photoUrl: photo.url,
+                                             authorName: v?.traveler?.fullName, authorAvatar: v?.traveler?.avatarUrl)
             } else {
                 openPhoto(photo.url)
             }

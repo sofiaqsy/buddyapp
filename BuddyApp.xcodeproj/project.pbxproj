@@ -119,6 +119,7 @@
 		F47B6C814587AC55947EA053 /* TripListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14058650597585CE747ECECB /* TripListView.swift */; };
 		F54376053392F60BF0B63C80 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EBE58765B06ED1FEDEEE0E5F /* Foundation.framework */; };
 		F63B1229581DC121E84CE61A /* YoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B836978B401B0B9D6162E18 /* YoView.swift */; };
+		B12A7E5000000000000000B1 /* BusinessPageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B12A7E5000000000000000F1 /* BusinessPageView.swift */; };
 		6DA5594423B5B23C33845A32 /* PlaceGuideDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5927B2953BCE1E68B704614E /* PlaceGuideDetailSheet.swift */; };
 		832FDE50B6B731B56C44D07F /* BuddyChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6227573BE3BCD2516F50DB2 /* BuddyChatView.swift */; };
 		3DE861152E359AB8968D9FCF /* CategoryPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5F8C56788F0BB8DC8438B77 /* CategoryPickerView.swift */; };
@@ -207,6 +208,7 @@
 		670E157765E203EABD5FBA3A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		69F0CCDC4EEAF3A573290C55 /* product_search.json */ = {isa = PBXFileReference; includeInIndex = 1; path = product_search.json; sourceTree = "<group>"; };
 		6B836978B401B0B9D6162E18 /* YoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YoView.swift; sourceTree = "<group>"; };
+		B12A7E5000000000000000F1 /* BusinessPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BusinessPageView.swift; sourceTree = "<group>"; };
 		5927B2953BCE1E68B704614E /* PlaceGuideDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceGuideDetailSheet.swift; sourceTree = "<group>"; };
 		E6227573BE3BCD2516F50DB2 /* BuddyChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuddyChatView.swift; sourceTree = "<group>"; };
 		F5F8C56788F0BB8DC8438B77 /* CategoryPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryPickerView.swift; sourceTree = "<group>"; };
@@ -493,6 +495,7 @@
 				FA7237947F0CFF86BB760D14 /* TripsView.swift */,
 				83823938C67419BDA52F8756 /* TravelerProfileView.swift */,
 				6B836978B401B0B9D6162E18 /* YoView.swift */,
+				B12A7E5000000000000000F1 /* BusinessPageView.swift */,
 				5927B2953BCE1E68B704614E /* PlaceGuideDetailSheet.swift */,
 				E6227573BE3BCD2516F50DB2 /* BuddyChatView.swift */,
 				F5F8C56788F0BB8DC8438B77 /* CategoryPickerView.swift */,
@@ -845,6 +848,7 @@
 				00CCA323D451ECDE2CD57A79 /* JourneysStore.swift in Sources */,
 				3AA8F48E7B04C1A652AC1F4C /* TravelerProfileView.swift in Sources */,
 				F63B1229581DC121E84CE61A /* YoView.swift in Sources */,
+				B12A7E5000000000000000B1 /* BusinessPageView.swift in Sources */,
 				6DA5594423B5B23C33845A32 /* PlaceGuideDetailSheet.swift in Sources */,
 				832FDE50B6B731B56C44D07F /* BuddyChatView.swift in Sources */,
 				3DE861152E359AB8968D9FCF /* CategoryPickerView.swift in Sources */,

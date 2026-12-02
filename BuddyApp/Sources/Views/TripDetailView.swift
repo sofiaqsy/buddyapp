@@ -31,6 +31,10 @@ struct TripDetailView: View {
 
     @State private var camera: MapCameraPosition
     @State private var selectedPlace: Place? = nil
+    /// Negocio tocado en el mapa o en la lista: abre su ficha a pantalla completa (Keyla, 2 Dic 2026).
+    @State private var businessPage: APIPlaceCard? = nil
+    /// El dueño editando su negocio (Mi negocio) sigue con el panel de siempre.
+    @Environment(\.businessEdit) private var businessEditCtx
     /// Lugar para el que se muestra el diálogo "Cómo llegar" (Google Maps / Waze / Apple Maps)
     @State private var navigationTarget: Place? = nil
     @State private var showChat = false
@@ -297,6 +301,7 @@ struct TripDetailView: View {
             ZStack(alignment: .bottom) {
                 mapView
                     .ignoresSafeArea()
+                    .navigationDestination(item: $businessPage) { BusinessPageView(card: $0) }
 
                 backAndShareBar
                     .padding(.top, geo.safeAreaInsets.top + 8)
@@ -408,6 +413,7 @@ struct TripDetailView: View {
             onTapPin: { id in
                 guard let place = pinOrder.first(where: { $0.place.id.uuidString == id })?.place else { return }
                 Haptic.select()
+                if openBusinessPage(place) { return }
                 withAnimation(.easeInOut(duration: 0.2)) {
                     selectedPlace = selectedPlace?.id == place.id ? nil : place
                 }
@@ -880,9 +886,22 @@ struct TripDetailView: View {
             })
     }
 
+    /// Un negocio (no un lugar turístico) abre BusinessPageView en vez del panel.
+    private func openBusinessPage(_ place: Place) -> Bool {
+        guard businessEditCtx == nil,
+              !HomeRowsView.touristCategories.contains(place.categoryName ?? ""),
+              let card = APIPlaceCard.minimal(id: place.id.uuidString, name: place.name, category: place.categoryName,
+                                              coverUrl: place.coverUrl, lat: place.latitude, lng: place.longitude,
+                                              destinationId: resolvedDestinationId ?? destinationId)
+        else { return false }
+        businessPage = card
+        return true
+    }
+
     private func selectPlace(_ place: Place) {
         guard !listJustDragged else { return }
         Haptic.select()
+        if openBusinessPage(place) { return }
         withAnimation(Self.panelSpring) { listExpanded = false }
         withAnimation(.easeInOut(duration: 0.2)) { selectedPlace = place }
         withAnimation(.easeInOut(duration: 0.5)) {
@@ -1634,7 +1653,7 @@ struct BusinessChatView: View {
                                 ProgressView().tint(Color.brand).frame(maxWidth: .infinity).padding(.top, 40)
                             } else if messages.isEmpty {
                                 Text(side == "traveler"
-                                     ? "Escribe tu pregunta. El negocio te responderá aquí."
+                                     ? "Escribe tu mensaje. El negocio te responderá aquí."
                                      : "Aún no hay mensajes.")
                                     .font(BT.footnote).foregroundStyle(Color.inkMuted)
                                     .multilineTextAlignment(.center).frame(maxWidth: .infinity)
@@ -1659,6 +1678,8 @@ struct BusinessChatView: View {
                 }
                 if side == "traveler", !blocked, text.isEmpty, !quickQuestions.isEmpty { quickRow }
                 composer
+                    // En el teléfono el teclado tapaba el campo al abrir el chat desde «Pedir por chat» (Keyla, 2 Dic 2026).
+                    .liftAboveKeyboard()
             }
             .background(ConexionesStyle.fondo.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
@@ -1929,7 +1950,7 @@ struct BusinessChatView: View {
             .contentShape(RoundedRectangle(cornerRadius: 10))
             .photoZoomSource(id: c.imageUrl ?? "", in: cardZoom)
             VStack(alignment: .leading, spacing: 2) {
-                Text(c.kind == "product" ? "Pregunta sobre este producto" : "Consulta sobre este lugar")
+                Text(c.kind == "product" ? (target.draft == nil ? "Pregunta sobre este producto" : (target.autoSend ? "Tu solicitud" : "Tu pedido")) : "Consulta sobre este lugar")
                     .font(BT.caption1).foregroundStyle(Color.inkMuted)
                 Text(c.title).font(BT.footnoteBold).foregroundStyle(Color.ink).lineLimit(2)
                 if let line = [c.subtitle, c.price].compactMap({ $0 }).joined(separator: " · ").nilIfEmpty {
@@ -1981,7 +2002,7 @@ struct BusinessChatView: View {
             if let noticeText { Text(noticeText).font(BT.caption1).foregroundStyle(Color.brand) }
             if let errorText { Text(errorText).font(BT.caption1).foregroundStyle(Color.errorRed) }
             HStack(spacing: 8) {
-                TextField(side == "traveler" ? "Escribe tu pregunta…" : "Escribe tu respuesta…", text: $text, axis: .vertical)
+                TextField(side == "traveler" ? "Escribe tu mensaje…" : "Escribe tu respuesta…", text: $text, axis: .vertical)
                     .lineLimit(1...4)
                     .focused($focused)
                     .buddyFont(15)

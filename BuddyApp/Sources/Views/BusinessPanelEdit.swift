@@ -40,11 +40,21 @@ struct BusinessPlaceRoute: Hashable {
 /// destino el mapa no trae su panel.
 struct BusinessPlaceScreen: View {
     let route: BusinessPlaceRoute
+    /// true = el panel de edición de siempre (el lápiz de la ficha); false = la ficha
+    /// del negocio a pantalla completa, como la ven los viajeros (Keyla, 2 Dic 2026).
+    var editsInPanel: Bool = false
     @State private var destinationId: String?
     @State private var resolved = false
 
     var body: some View {
-        if route.noPlace {
+        if !editsInPanel, let card = APIPlaceCard.minimal(id: route.spotId, name: route.name, category: nil,
+                                                          coverUrl: OwnerPhotoStore.shared.cover(route.spotId.lowercased()),
+                                                          lat: route.noPlace ? nil : route.lat, lng: route.noPlace ? nil : route.lng,
+                                                          destinationId: route.destinationId) {
+            BusinessPageView(card: card, ownerRoute: route)
+                .environment(\.businessEdit, BusinessEditContext(businessId: route.businessId,
+                                                                 locationId: route.locationId, spotId: route.spotId))
+        } else if route.noPlace {
             // Sin local: el mismo panel sin mapa, en modo edición.
             NoPlacePanelScreen(spotId: route.spotId, name: route.name, lat: route.lat, lng: route.lng)
                 .environment(\.businessEdit, BusinessEditContext(businessId: route.businessId,
@@ -1049,7 +1059,7 @@ private struct LiftAboveKeyboard: ViewModifier {
 }
 
 extension View {
-    fileprivate func liftAboveKeyboard() -> some View { modifier(LiftAboveKeyboard()) }
+    func liftAboveKeyboard() -> some View { modifier(LiftAboveKeyboard()) }
 }
 
 /// Campo blanco con borde suave, como en los tableros (alto 50, esquinas 16).
@@ -1432,6 +1442,14 @@ struct ProductDetailView: View {
     @State private var others: [FincasProduct] = []
     @State private var chatTarget: BusinessChatTarget?
     @State private var reserve: ServiceReserveRoute?
+    /// El negocio de este producto es de la persona que mira: no puede pedirse a sí misma
+    /// (el servidor responde «Este es tu negocio»).
+    private var ownBusinessId: String? {
+        let spot = card.id.lowercased()
+        return AccountStore.shared.businesses.first { b in
+            (b.locations ?? []).contains { $0.spotId?.lowercased() == spot }
+        }?.id
+    }
     /// La foto ya subió bajo la hora: se pinta el fondo detrás de la barra de estado.
     @State private var photoGone = false
     struct PhotoSet: Identifiable { let id = UUID(); let photos: [String]; let start: Int }
@@ -1738,7 +1756,13 @@ struct ProductDetailView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 8) {
-            if isService {
+            // Inicio nunca muestra «Editar producto» (Keyla, 2 Dic 2026): se edita desde Negocio.
+            // Si el producto es de tu negocio no se puede pedir a ti misma: solo el aviso.
+            if ownBusinessId != nil {
+                Text("Es tu negocio: así lo ven los viajeros. Para editarlo, ve a Negocio.")
+                    .buddyFont(13).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+            } else if isService {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 0) {
                         if let p = selected?.price {
@@ -1818,8 +1842,10 @@ struct ProductDetailView: View {
         let cover = s.flatMap { $0.photos?.first?.url ?? $0.photoUrl } ?? product.coverUrl
         chatTarget = BusinessChatTarget(
             spotId: card.id.lowercased(), title: card.name,
-            card: BizCard(kind: "product", title: product.name, subtitle: label.isEmpty ? nil : label,
-                          price: price, imageUrl: cover, productId: product.id),
+            // La tarjeta muestra el pedido: «2 × 250 g» y el total (Keyla, 2 Dic 2026).
+            card: BizCard(kind: "product", title: product.name,
+                          subtitle: qty > 1 ? "\(qty) × \(label.isEmpty ? "unidad" : label)" : (label.isEmpty ? nil : label),
+                          price: total.map(BuddyFormat.price) ?? price, imageUrl: cover, productId: product.id),
             photoUrl: card.coverUrl, category: card.category, draft: msg)
     }
 }

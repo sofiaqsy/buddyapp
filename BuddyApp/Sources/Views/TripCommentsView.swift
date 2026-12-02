@@ -18,6 +18,10 @@ struct TripCommentsView: View {
     var post = false
     var startAtComments = false
     var onClose: (() -> Void)? = nil
+    /// Autor que ya se conoce (galería del lugar): GET /journeys/:id no trae `users`
+    /// ni portadas, y sin esto se veía «Viajero» y la foto cargando sin fin (2 Dic 2026).
+    var authorName: String? = nil
+    var authorAvatar: String? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var items: [APIClient.TripComment] = []
@@ -33,7 +37,8 @@ struct TripCommentsView: View {
     /// Arrastre para cerrar: hacia abajo (foto, cabecera, asa) o hacia la derecha (volver).
     @State private var drag: CGSize = .zero
 
-    private var author: String { (journey.users?.fullName ?? "Viajero").capitalized }
+    private var author: String { (journey.users?.fullName ?? authorName ?? "Viajero").capitalized }
+    private var avatarURL: String? { journey.users?.avatarUrl ?? authorAvatar }
     private var place: String { journey.destination?.name ?? journey.place?.name ?? "" }
 
     /// Comentarios con sus respuestas debajo.
@@ -125,7 +130,7 @@ struct TripCommentsView: View {
             }
             .accessibilityLabel("Volver a Comunidad")
             Circle().fill(Color.paleSage).frame(width: 40, height: 40)
-                .overlay(CachedImage(urlString: journey.users?.avatarUrl) { img in
+                .overlay(CachedImage(urlString: avatarURL) { img in
                     img.resizable().scaledToFill().frame(width: 40, height: 40).clipShape(Circle())
                 } placeholder: { Text(String(author.prefix(1))).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.brand) })
             VStack(alignment: .leading, spacing: 1) {
@@ -153,11 +158,7 @@ struct TripCommentsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
                 CachedImage(urlString: cover) { img in img.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                Label("Ampliar", systemImage: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
-                    .padding(.horizontal, 10).frame(height: 30)
-                    .background(.black.opacity(0.55), in: Capsule())
-                    .padding(12)
+                // Sin «Ampliar» (Keyla, 2 Dic 2026): tocar la foto ya la abre en grande.
             }
             .frame(height: 470).clipped()
         }
@@ -197,20 +198,18 @@ struct TripCommentsView: View {
     }
 
     @ViewBuilder private var postCaption: some View {
-        let title = journey.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let desc = journey.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let text = [title, desc].filter { !$0.isEmpty }.joined(separator: ". ")
-        let spot = journey.spot?.name ?? journey.place?.name
+        // Sin repetir el destino que ya dice la cabecera (Keyla, 2 Dic 2026; regla 13).
+        let text = PublicationText.caption(title: journey.title, description: journey.description, place: place)
+        let chip = PublicationText.placeChip(spot: journey.spot?.name ?? journey.place?.name, place: place)
         VStack(alignment: .leading, spacing: 10) {
             if !text.isEmpty {
                 (Text(author + " ").font(.system(size: 15, weight: .bold)) + Text(text).font(.system(size: 15)))
                     .foregroundColor(Color.verde900).fixedSize(horizontal: false, vertical: true)
             }
-            let chip = [spot, place].compactMap { $0 }.filter { !$0.isEmpty }
-            if !chip.isEmpty {
+            if let chip {
                 HStack(spacing: 8) {
                     LocationPin(size: 15)
-                    Text(Array(NSOrderedSet(array: chip)).compactMap { $0 as? String }.joined(separator: " · "))
+                    Text(chip)
                         .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
                 }
                 .padding(.leading, 10).padding(.trailing, 12).frame(height: 36)
@@ -333,7 +332,7 @@ struct TripCommentsView: View {
     private var header: some View {
         HStack(spacing: 10) {
             Circle().fill(Color.paleSage).frame(width: 40, height: 40)
-                .overlay(CachedImage(urlString: journey.users?.avatarUrl) { img in
+                .overlay(CachedImage(urlString: avatarURL) { img in
                     img.resizable().scaledToFill().frame(width: 40, height: 40).clipShape(Circle())
                 } placeholder: { Text(String(author.prefix(1))).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.brand) })
             VStack(alignment: .leading, spacing: 1) {
@@ -388,12 +387,11 @@ struct TripCommentsView: View {
     }
 
     @ViewBuilder private var caption: some View {
-        let title = journey.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let desc = journey.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !title.isEmpty || !desc.isEmpty || !(journey.spotNames ?? []).isEmpty {
+        let text = PublicationText.caption(title: journey.title, description: journey.description, place: place)
+        if !text.isEmpty || !(journey.spotNames ?? []).isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 (Text(author + " ").font(.system(size: 14, weight: .semibold))
-                 + Text([title, desc].filter { !$0.isEmpty }.joined(separator: ". ")).font(.system(size: 14)))
+                 + Text(text).font(.system(size: 14)))
                     .foregroundColor(Color.verde900)
                 if let tags = journey.spotNames, !tags.isEmpty {
                     TagFlow(spacing: 8) {
@@ -544,5 +542,31 @@ struct TripCommentsView: View {
 struct TripPostRoute: Hashable, Identifiable {
     let journey: APIJourney
     var comments = false
+    /// Foto y autor ya conocidos (galería del lugar), por si el trip llega sin ellos.
+    var photoUrl: String? = nil
+    var authorName: String? = nil
+    var authorAvatar: String? = nil
     var id: String { journey.id + (comments ? "#c" : "") }
+}
+
+/// Textos de una publicación sin repetir el destino (Keyla, 2 Dic 2026; regla 13:
+/// el destino ya está en la cabecera, "Villa Rica · Hoy"). Fuera de la vista para
+/// poder probarlo (PublicationTextTests).
+enum PublicationText {
+    static func same(_ a: String, _ b: String) -> Bool {
+        a.compare(b, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+    }
+
+    /// Pie: título y descripción; el título se omite cuando es el mismo destino de la cabecera.
+    static func caption(title: String?, description: String?, place: String) -> String {
+        let t = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let d = description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return [same(t, place) ? "" : t, d].filter { !$0.isEmpty }.joined(separator: ". ")
+    }
+
+    /// Etiqueta de lugar: solo un lugar más preciso que el destino de la cabecera; nil si no lo hay.
+    static func placeChip(spot: String?, place: String) -> String? {
+        guard let s = spot?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty, !same(s, place) else { return nil }
+        return s
+    }
 }

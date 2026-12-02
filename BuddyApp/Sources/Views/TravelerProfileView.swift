@@ -63,7 +63,7 @@ struct TravelerProfileView: View {
                 set: { if $0 == nil { selectedStory = nil } })) { r in
                 TripCommentsView(journey: r.journey, post: true)
             }
-            .navigationDestination(item: $openPlace) { PlaceGuideMapSheet(place: $0) }
+            .navigationDestination(item: $openPlace) { PlaceDestination(card: $0) }
             // Una sola vez: volver de un lugar o una foto no recarga el perfil ni
             // mueve lo que se estaba viendo (Keyla, 21 Nov 2026).
             .task {
