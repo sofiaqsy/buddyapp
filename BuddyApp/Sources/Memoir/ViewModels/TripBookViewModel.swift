@@ -179,7 +179,8 @@ final class TripBookViewModel: ObservableObject {
         // El libro nunca se queda sin páginas: el init garantiza al menos una.
         guard pages.count > 1,
               let idx = pages.firstIndex(where: { $0.id == addedId }),
-              pages[idx].itemSnapshots.isEmpty else { return }
+              pages[idx].itemSnapshots.isEmpty,
+              pages[idx].backgroundImageFile.map({ $0.hasPrefix("bg_strip_") }) ?? true else { return }
         dlog("📓 [exitEdit] descartando página vacía id=\(addedId)")
         pages.remove(at: idx)
         vmCache.removeValue(forKey: addedId)

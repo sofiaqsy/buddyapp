@@ -410,7 +410,7 @@ struct TripCanvasEditorView: View {
                 }
                 .overlay {
                     // Lienzo vacío: invitación directa, tap abre la galería
-                    if vm.items.isEmpty && !vm.isProcessing {
+                    if vm.items.isEmpty && !vm.hasPhotoBackground && !vm.isProcessing {
                         // Cámara al instante, con la galería en la misma pantalla (Keyla, 26 Nov 2026).
                         Button { addMode = .newPages; showCamera = true } label: {
                             VStack(spacing: 12) {
@@ -747,6 +747,7 @@ struct TripCanvasEditorView: View {
         .onChange(of: bookVM.pages.count) { _, _ in refreshThumbs() }
         .onChange(of: bookVM.currentPageIndex) { _, _ in refreshThumbs() }
         .onChange(of: vm.items.count) { _, _ in refreshThumbs() }
+        .onChange(of: vm.backgroundImage) { _, _ in refreshThumbs() }
     }
 
     /// La foto sobre la que actúan las herramientas: la elegida o la primera.
