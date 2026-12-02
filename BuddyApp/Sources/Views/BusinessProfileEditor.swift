@@ -73,6 +73,8 @@ struct BusinessProfileEditor: View {
     @State private var savedDetails: VisitorDetails? = nil
     @State private var detailsSaving = false
     @State private var detailsError: String? = nil
+    /// «Guardado.» tras guardar en la pantalla Para el visitante / Etiquetas.
+    @State private var detailsSavedNote = false
 
     struct VisitorDetails: Equatable {
         var payments: Set<String>; var tags: [String]; var name: String; var note: String
@@ -562,7 +564,10 @@ struct BusinessProfileEditor: View {
     /// Una fila abierta en su propia pantalla, con los mismos campos de siempre.
     @ViewBuilder
     private func sectionBody(_ section: BusinessPanelSection) -> some View {
-        if section == .descripcion { editBusinessBody } else { sectionBodyRows(section) }
+        if section == .descripcion { editBusinessBody }
+        // Sin barra de pestañas encima de «Guardar cambios» (como Horario).
+        else if section == .visitante || section == .etiquetas { sectionBodyRows(section).hidesBuddyTabBar() }
+        else { sectionBodyRows(section) }
     }
 
     private func sectionBodyRows(_ section: BusinessPanelSection) -> some View {
@@ -593,9 +598,34 @@ struct BusinessProfileEditor: View {
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 140)
         }
+        .safeAreaInset(edge: .bottom) {
+            if section == .visitante || section == .etiquetas { detailsSaveBar }
+        }
         .background(Color.lienzo.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         )
+    }
+
+    /// Barra fija «Guardar cambios» de Para el visitante y Etiquetas, como Horario:
+    /// activa solo si algo cambió; «Guardando…» y luego «Guardado.» (Keyla, 2 Dic 2026).
+    private var detailsSaveBar: some View {
+        let changed = savedDetails != nil && savedDetails != currentDetails
+        return VStack(spacing: 8) {
+            if detailsSavedNote && !changed {
+                Text("Guardado.").buddyFont(12).foregroundStyle(Color.inkMuted)
+            }
+            Button { Task { await saveDetails() } } label: {
+                Text(detailsSaving ? "Guardando…" : "Guardar cambios").buddyFont(16, .bold).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 52)
+                    .background(changed && !detailsSaving ? Color.verde900 : Color.verde900.opacity(0.35), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(!changed || detailsSaving)
+        }
+        .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 12)
+        .background(Color.white.shadow(.drop(color: .black.opacity(0.06), radius: 8, y: -4)),
+                    in: UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
+        .onChange(of: currentDetails) { _, _ in if savedDetails != currentDetails { detailsSavedNote = false } }
     }
 
     /// Varias ubicaciones: una fila por cada una, abre su horario.
@@ -835,10 +865,12 @@ struct BusinessProfileEditor: View {
                         Haptic.select()
                         if on { payments.remove(m) } else { payments.insert(m) }
                     } label: {
+                        // Elegida: verde lleno; sin elegir: blanca con borde (como los demás chips).
                         Text(PaymentMethod.label(m)).font(BT.footnoteBold)
-                            .foregroundStyle(on ? Color.inkInverse : Color.brand)
+                            .foregroundStyle(on ? Color.white : Color.verde900)
                             .padding(.horizontal, 14).frame(height: 36)
-                            .background(on ? Color.brand : Color.sageTint, in: Capsule())
+                            .background(on ? Color.verde900 : Color.white, in: Capsule())
+                            .overlay(Capsule().stroke(on ? Color.clear : Color(hex: "DAD8CF"), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
@@ -903,7 +935,7 @@ struct BusinessProfileEditor: View {
         }
         }
         if let detailsError { Text(detailsError).font(BT.footnote).foregroundStyle(Color.errorRed) }
-        if let saved = savedDetails, saved != currentDetails {
+        if section == nil, let saved = savedDetails, saved != currentDetails {
             HStack(spacing: 8) {
                 Button { applyDetails(saved) } label: {
                     Text("Cancelar").font(BT.footnoteBold).foregroundStyle(Color.brand)
@@ -945,6 +977,7 @@ struct BusinessProfileEditor: View {
                 farmId: businessId, paymentMethods: PaymentMethod.all.filter(d.payments.contains), tags: d.tags,
                 attendantName: d.name.isEmpty ? nil : d.name, attendantNote: d.note.isEmpty ? nil : d.note)
             savedDetails = d; applyDetails(d)
+            detailsSavedNote = true
             Haptic.success()
             refreshInicioAfterOwnerChange("perfil")
         } catch {
