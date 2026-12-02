@@ -109,11 +109,19 @@ private struct GoogleBuddyMap: UIViewRepresentable {
     func updateUIView(_ view: GMSMapView, context: Context) {
         let c = context.coordinator
         c.map = map
-        view.isMyLocationEnabled = map.showsUserLocation
-        view.settings.setAllGesturesEnabled(map.interactive)
-        view.isUserInteractionEnabled = map.interactive
-        view.settings.rotateGestures = false
-        view.settings.tiltGestures = false
+        // Solo si cambia y con permiso: sin permiso, ponerlo en cada
+        // actualización hacía que Google pidiera la ubicación otra vez, eso
+        // volvía a actualizar la vista y la app quedaba trabada al 100 % de CPU
+        // (Agregar ubicación sin GPS, 2 Dic 2026).
+        let status = CLLocationManager().authorizationStatus
+        let wantsMe = map.showsUserLocation && (status == .authorizedWhenInUse || status == .authorizedAlways)
+        if view.isMyLocationEnabled != wantsMe { view.isMyLocationEnabled = wantsMe }
+        if view.isUserInteractionEnabled != map.interactive {
+            view.settings.setAllGesturesEnabled(map.interactive)
+            view.isUserInteractionEnabled = map.interactive
+            view.settings.rotateGestures = false
+            view.settings.tiltGestures = false
+        }
         c.applyStyle()
         c.syncMarkers()
         c.applyCameraIfNeeded()

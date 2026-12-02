@@ -551,232 +551,289 @@ struct NewProductFlow: View {
     @FocusState private var focus: Field?
     enum Field { case name, size, price }
 
+    @State private var galleryItem: PhotosPickerItem?
+
+    // Rediseño con los tableros «Nuevo producto · 1. Foto» y «2. Nombre y precio» (2 Dic 2026):
+    // arriba cerrar + barra de pasos; abajo una barra blanca fija con el botón.
     var body: some View {
         VStack(spacing: 0) {
             header
             ScrollView {
-                VStack(alignment: .leading, spacing: Spacing.md) {
+                VStack(alignment: .leading, spacing: step == .photo ? 18 : 20) {
                     switch step {
-                    case .photo: EmptyView()
-                    // La vista previa arriba: siempre completa y visible mientras se escribe (Keyla, 26 Nov 2026).
-                    case .details:
-                        Text(title).font(.system(.title2).weight(.bold)).foregroundStyle(Color.brand)
-                            .accessibilityAddTraits(.isHeader)
-                        if existing == nil { nameStep }
-                        presentationStep
+                    case .photo: photoStep
+                    case .details: detailsStep
                     }
                     if let errorText { Text(errorText).font(BT.footnote).foregroundStyle(Color.errorRed) }
                 }
-                .padding(.horizontal, Spacing.edge)
-                .padding(.top, Spacing.md)
-                // Espacio para que la vista previa no quede bajo los botones (Keyla, 26 Nov 2026).
-                .padding(.bottom, 140)
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.interactively)
-            // Regla 30: volver y seguir, abajo, donde está el pulgar (sobre la barra de pestañas).
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-              VStack(spacing: 20) {
-                // La foto abajo, al alcance del pulgar (Keyla, 26 Nov 2026).
-                // La tarjeta en el mismo lugar en los dos pasos (Keyla, 26 Nov 2026); se oculta mientras se escribe.
-                if step == .photo || focus == nil { previewCard }
-                HStack(spacing: 12) {
-                    // En el paso 1 el mismo botón cierra el flujo sin guardar (Keyla, 23 Nov 2026).
-                    CircleBackButton { goBack() }
-                    footer
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ProductBottomBar(hint: bottomHint,
+                             title: step == .photo ? "Siguiente" : (existing == nil ? (isService ? "Publicar servicio" : "Publicar producto") : "Agregar presentación"),
+                             enabled: canGoOn, busy: busy) {
+                focus = nil
+                switch step {
+                case .photo: step = .details
+                case .details: Task { await create() }
                 }
-              }
-                .padding(.horizontal, Spacing.edge)
-                .padding(.top, 8)
-                .padding(.bottom, 96)
-                .background(Color.canvas)
             }
         }
-        .background(Color.canvas)
-        .navigationTitle(existing == nil ? (isService ? "Nuevo servicio" : "Nuevo producto") : "Nueva presentación")
-        .navigationBarTitleDisplayMode(.inline)
+        .background(Color.lienzo)
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear { AppRouter.shared.hideTabBar += 1 }
+        .onDisappear { AppRouter.shared.hideTabBar = max(0, AppRouter.shared.hideTabBar - 1) }
         .task {
             isService = await OfferUnits.businessIsService(farmId)
             // Un servicio empieza en "por persona" (si aún no se tocó la medida).
             if isService, unit == "g", size == "250" { unit = "por persona"; size = "1" }
         }
-        // Un solo botón de volver (abajo, junto al principal) y el deslizar a la derecha.
-        .navigationBarBackButtonHidden(true)
         .animation(.easeInOut(duration: 0.2), value: step)
         .photoCapture(isPresented: $showCapture) { datas in
             if let d = datas.first, let img = UIImage(data: d) { photo = img }
         }
-    }
-
-    // MARK: Encabezado (igual que Agrega tu negocio)
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                ForEach(1...2, id: \.self) { i in
-                    Capsule().fill(i <= step.rawValue ? Color.brand : Color.hairline).frame(height: 4)
-                }
-            }
-            .accessibilityHidden(true)
-            Text("Paso \(step.rawValue) de 2").font(BT.caption1).foregroundStyle(Color.inkMuted)
-            // Paso 2: el título va encima de los campos, debajo de la vista previa (Keyla, 26 Nov 2026).
-            if step == .photo {
-                Text(title).font(.system(.title2).weight(.bold)).foregroundStyle(Color.brand)
-                    .accessibilityAddTraits(.isHeader)
+        .onChange(of: galleryItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { photo = img }
+                galleryItem = nil
             }
         }
-        .padding(.horizontal, Spacing.edge)
+    }
+
+    private var bottomHint: String? {
+        switch step {
+        case .photo: return photo == nil ? "Agrega al menos una foto para continuar" : nil
+        case .details: return existing == nil ? "La descripción la puedes agregar después." : nil
+        }
+    }
+
+    // MARK: Encabezado: cerrar, barra de 2 pasos y «1/2»
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            CircleBackButton { goBack() }
+            HStack(spacing: 6) {
+                ForEach(1...2, id: \.self) { i in
+                    Capsule().fill(i <= step.rawValue ? Color.verde900 : Color(hex: "D8D6CD")).frame(height: 6)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Paso \(step.rawValue) de 2")
+            Text("\(step.rawValue)/2").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.inkMuted)
+        }
+        .padding(.horizontal, 20)
         .padding(.top, 8)
-        .padding(.bottom, 4)
+    }
+
+    private var noun: String { existing != nil ? "presentación" : (isService ? "servicio" : "producto") }
+
+    // MARK: Paso 1: la foto
+
+    @ViewBuilder
+    private var photoStep: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ProductEyebrow(text: "Nuevo \(noun) · Foto")
+            Text(existing == nil ? "¿Qué vas a vender?" : "Foto de la presentación")
+                .font(.system(size: 28, weight: .heavy)).tracking(-0.7).foregroundStyle(Color.verde900)
+                .accessibilityAddTraits(.isHeader)
+            Text("Empieza con una foto. Es lo primero que ven los viajeros.")
+                .font(.system(size: 14)).foregroundStyle(Color.inkMuted)
+        }
+        ZStack {
+            if let photo {
+                Image(uiImage: photo).resizable().scaledToFill()
+                    .frame(maxWidth: .infinity).frame(height: 300).clipped()
+            } else {
+                Color(hex: "E9EDE6")
+            }
+            VStack(spacing: 16) {
+                if photo == nil {
+                    BuddyIcon(name: .fotos, size: 28)
+                        .frame(width: 64, height: 64).background(Color.white, in: Circle())
+                    // Una sola foto: el servidor guarda una por producto (Keyla, 2 Dic 2026).
+                    Text("Agrega una foto").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
+                }
+                Spacer(minLength: 0).frame(maxHeight: photo == nil ? 0 : .infinity)
+                HStack(spacing: 10) {
+                    Button { showCapture = true } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "camera").font(.system(size: 16, weight: .semibold))
+                            Text(photo == nil ? "Tomar foto" : "Otra foto").font(.system(size: 14, weight: .bold))
+                        }
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 18).frame(height: 46)
+                        .background(Color.verde900, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    PhotosPicker(selection: $galleryItem, matching: .images) {
+                        HStack(spacing: 8) {
+                            BuddyIcon(name: .fotos, size: 18)
+                            Text("Galería").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
+                        }
+                        .padding(.horizontal, 18).frame(height: 46)
+                        .background(Color.white, in: Capsule())
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .frame(height: 300)
+        .clipShape(RoundedRectangle(cornerRadius: 28))
+        .overlay {
+            if photo == nil {
+                RoundedRectangle(cornerRadius: 28).strokeBorder(Color(hex: "B9B7AE"), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+            }
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Para una buena foto").font(.system(size: 13, weight: .heavy)).foregroundStyle(Color.verde900)
+            ForEach(["Con luz natural, cerca de una ventana", "El producto completo y con su etiqueta",
+                     "Fondo simple: una mesa, madera o tela"], id: \.self) { t in
+                HStack(spacing: 8) {
+                    BuddyIcon(name: .listo, size: 16, color: .success)
+                    Text(t).font(.system(size: 13)).foregroundStyle(Color.verde900)
+                }
+            }
+        }
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    // MARK: Paso 2: nombre y primera presentación
+
+    @ViewBuilder
+    private var detailsStep: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ProductEyebrow(text: "Nuevo \(noun) · Datos")
+            Text(title).font(.system(size: 28, weight: .heavy)).tracking(-0.7).foregroundStyle(Color.verde900)
+                .accessibilityAddTraits(.isHeader)
+        }
+        // La foto elegida; tocarla vuelve al paso 1 para cambiarla.
+        HStack(spacing: 12) {
+            if let photo {
+                Image(uiImage: photo).resizable().scaledToFill()
+                    .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 14))
+                    .accessibilityLabel("Foto elegida")
+            }
+            Button { focus = nil; step = .photo } label: {
+                Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.verde900)
+                    .frame(width: 56, height: 56)
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color(hex: "B9B7AE"), style: StrokeStyle(lineWidth: 2, dash: [5, 4])))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cambiar foto")
+        }
+        if existing == nil {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Nombre").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+                TextField(isService ? "Ej. Paseo en bote" : "Ej. Café tostado blend", text: $name)
+                    .focused($focus, equals: .name)
+                    .font(.system(size: 15)).foregroundStyle(Color.verde900)
+                    .productField(focused: focus == .name)
+            }
+        }
+        // Sin «Categoría» ni «Tipo»: el servidor aún no los guarda (Keyla, 2 Dic 2026).
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(existing == nil ? "Primera presentación" : "Presentación").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+                Text(isService ? "Cómo cobras y cuánto cuesta. Luego puedes agregar otras opciones."
+                               : "El tamaño y precio que más vendes. Luego puedes agregar otros (ej. 500 g, 1 kg).")
+                    .font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+            }
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(OfferUnits.isService(unit) ? "Cobro" : "Cantidad").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.inkMuted)
+                    HStack(spacing: 0) {
+                        if !OfferUnits.isService(unit) {
+                            TextField("250", text: $size).keyboardType(.decimalPad)
+                                .focused($focus, equals: .size)
+                                .font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900)
+                                .padding(.horizontal, 14)
+                        }
+                        Menu {
+                            OfferUnitMenuItems(isService: isService) { u in
+                                unit = u
+                                if OfferUnits.isService(u) { size = "1" }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(unit).font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
+                                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.verde900)
+                            }
+                            .padding(.horizontal, 12).frame(maxHeight: .infinity)
+                            .frame(maxWidth: OfferUnits.isService(unit) ? .infinity : nil)
+                            .background(Color.lienzo)
+                        }
+                        .accessibilityLabel("Unidad: \(unit)")
+                    }
+                    .frame(height: 50)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(focus == .size ? Color.verde900 : Color(hex: "DAD8CF"), lineWidth: focus == .size ? 2 : 1))
+                }
+                .frame(maxWidth: .infinity)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Precio").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.inkMuted)
+                    HStack(spacing: 6) {
+                        Text("S/").font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.inkMuted)
+                        TextField("12.00", text: $price).keyboardType(.decimalPad)
+                            .focused($focus, equals: .price)
+                            .font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.verde900)
+                    }
+                    .padding(.horizontal, 14).frame(height: 50)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(focus == .price ? Color.verde900 : Color(hex: "DAD8CF"), lineWidth: focus == .price ? 2 : 1))
+                    .onTapGesture { focus = .price }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(16)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+        previewCard
     }
 
     private var title: String {
         switch step {
-        case .photo: return existing == nil ? "Foto del producto" : "Foto de la presentación"
+        case .photo: return existing == nil ? "¿Qué vas a vender?" : "Foto de la presentación"
         case .details: return existing == nil ? "Nombre y precio" : "Tamaño y precio"
         }
     }
 
-    // MARK: Paso 1: la foto (la misma tarjeta del producto, apagada con un "+")
-
-    private var photoStep: some View {
-        Button { showCapture = true } label: {
-            ZStack {
-                if let photo {
-                    Image(uiImage: photo).resizable().scaledToFill()
-                } else {
-                    Color.paleSage
-                    Image(systemName: "plus")
-                        .font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.white)
-                        .frame(width: 52, height: 52).background(Color.brand, in: Circle())
+    // Antes de publicar se ve como lo verá el viajero en la ficha (tablero «2. Nombre y precio»).
+    private var previewCard: some View {
+        let shownName = existing?.name ?? (name.trimmingCharacters(in: .whitespaces).isEmpty
+            ? (isService ? "Nombre del servicio" : "Nombre del producto") : name.trimmingCharacters(in: .whitespaces))
+        let label = OfferUnits.isService(unit) ? unit : (size.isEmpty ? "" : "\(size) \(unit)")
+        return VStack(alignment: .leading, spacing: 10) {
+            ProductEyebrow(text: "Así lo verán en tu ficha")
+            HStack(spacing: 12) {
+                Group {
+                    if let photo { Image(uiImage: photo).resizable().scaledToFill() } else { Color.paleSage }
                 }
-            }
-            .frame(width: 114, height: 114)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(photo == nil ? "Elegir foto" : "Cambiar foto")
-    }
-
-    // MARK: Paso 2: nombre (y descripción opcional)
-
-    private var nameStep: some View {
-        VStack(alignment: .leading, spacing: Spacing.md) {
-            TextField(isService ? "Ej. Paseo en bote" : "Ej. Café tostado", text: $name)
-                .focused($focus, equals: .name)
-                .font(BT.callout)
-                .padding(.horizontal, 16).frame(height: 50)
-                .background(Color.surface, in: Capsule())
-                .cardShadow()
-            // Sin descripción al crear (Keyla, 26 Nov 2026); se puede agregar luego al editar.
-        }
-    }
-
-    // MARK: Paso 3: la presentación (tamaño, unidad, precio)
-
-    @ViewBuilder
-    private var presentationStep: some View {
-        // Etiquetas claras arriba de cada campo (Keyla, 26 Nov 2026): "Tamaño" solo no se entendía.
-        // Los ejemplos van detrás de un "?" (Keyla, 26 Nov 2026).
-        HStack(spacing: 6) {
-            Text(isService ? "¿Cómo cobras y cuánto cuesta?" : "¿Cuánto trae y cuánto cuesta?").font(BT.footnoteBold).foregroundStyle(Color.ink)
-            Button { showExamples = true } label: {
-                Image(systemName: "questionmark.circle").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.brand)
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Ver ejemplos")
-            .popover(isPresented: $showExamples, arrowEdge: .top) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Ejemplos").font(BT.footnoteBold).foregroundStyle(Color.ink)
-                    ForEach(isService
-                            ? ["Habitación doble: S/ 170 por noche", "Tour al mirador: S/ 30 por persona", "Taxi al centro: S/ 15 por viaje"]
-                            : ["Café: 250 g a S/ 20", "Llavero: 1 unidad a S/ 10", "Miel: 500 ml a S/ 25"], id: \.self) {
-                        Text($0).font(BT.footnote).foregroundStyle(Color.ink)
+                .frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 16))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(shownName).font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.verde900).lineLimit(2)
+                    if !label.isEmpty { Text(label).font(.system(size: 13)).foregroundStyle(Color.inkMuted) }
+                    if let v = number(price) {
+                        Text("S/ " + String(format: "%.2f", v)).font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.verde900)
                     }
                 }
-                .padding(16)
-                .presentationCompactAdaptation(.popover)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Pedir").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.white)
+                    .padding(.horizontal, 12).frame(height: 34)
+                    .background(Color.verde900, in: Capsule())
+                    .accessibilityHidden(true)
             }
+            .padding(12)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+            .shadow(color: .black.opacity(0.05), radius: 5, y: 2)
         }
-        .padding(.top, 4)
-        HStack(alignment: .bottom, spacing: 8) {
-            // Servicio ("por noche"): sin cantidad, siempre 1.
-            if !OfferUnits.isService(unit) {
-            fieldLabel("Cantidad") {
-            TextField("250", text: $size).keyboardType(.decimalPad)
-                .focused($focus, equals: .size)
-                .font(BT.callout).padding(.horizontal, 12).frame(height: 44)
-                .background(Color.surface, in: Capsule())
-            }
-            }
-            fieldLabel(isService ? "Cobro" : "Medida") {
-            Menu {
-                OfferUnitMenuItems(isService: isService) { u in
-                    unit = u
-                    if OfferUnits.isService(u) { size = "1" }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(unit).foregroundStyle(Color.ink)
-                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.brand)
-                }
-                .font(BT.callout).padding(.horizontal, 12).frame(height: 44)
-                .background(Color.surface, in: Capsule())
-            }
-            }
-            fieldLabel("Precio") {
-            // La moneda dentro del campo (Keyla, 26 Nov 2026).
-            HStack(spacing: 4) {
-                Text("S/").font(BT.callout).foregroundStyle(Color.inkMuted)
-                TextField("20.00", text: $price).keyboardType(.decimalPad)
-                    .focused($focus, equals: .price)
-                    .font(BT.callout)
-            }
-            .padding(.horizontal, 12).frame(height: 44)
-            .background(Color.surface, in: Capsule())
-            .onTapGesture { focus = .price }
-            }
-        }
-    }
-
-    private func fieldLabel<C: View>(_ t: String, @ViewBuilder _ c: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(t).font(BT.caption1).foregroundStyle(Color.inkMuted).padding(.leading, 12)
-            c()
-        }
-    }
-
-    // Regla 31: antes de crear se ve como lo verá el visitante; tocar una parte vuelve a su paso.
-    private var previewCard: some View {
-        VStack(alignment: .center, spacing: 8) {
-            Text("ASÍ LO VERÁN")
-                .font(BT.eyebrow).tracking(2).foregroundStyle(Color.inkMuted)
-                // Paso 1: solo la foto, en el mismo lugar (Keyla, 26 Nov 2026).
-                .opacity(step == .photo ? 0 : 1)
-            // La misma tarjeta de producto de Inicio (Keyla, 26 Nov 2026). Tocar la foto vuelve al paso 1.
-            Button {
-                focus = nil
-                if step == .photo { showCapture = true } else { step = .photo }
-            } label: {
-                ProductCardLayout(
-                    image: {
-                        if let photo { Image(uiImage: photo).resizable().scaledToFill() }
-                        else {
-                            Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(Color.white)
-                                .frame(width: 44, height: 44).background(Color.brand, in: Circle())
-                        }
-                    },
-                    name: existing?.name ?? (name.trimmingCharacters(in: .whitespaces).isEmpty ? (isService ? "Nombre del servicio" : "Nombre del producto") : name.trimmingCharacters(in: .whitespaces)),
-                    price: number(price).map { PlaceGuideDetailSheet.soles($0) },
-                    label: OfferUnits.isService(unit) ? unit : (size.isEmpty ? nil : "\(size) \(unit)"),
-                    side: 148, // 30 % más grande que en Inicio (Keyla, 26 Nov 2026)
-                    textHidden: step == .photo)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(photo == nil ? "Elegir foto" : "Cambiar foto")
-        }
-        .frame(maxWidth: .infinity)
     }
 
     // MARK: Botón de abajo
@@ -921,5 +978,126 @@ struct OfferUnitMenuItems: View {
         ForEach(groups, id: \.0) { g in
             Section(g.0) { ForEach(g.1, id: \.self) { u in Button(u) { pick(u) } } }
         }
+    }
+}
+
+// MARK: - Piezas de las pantallas de productos (tableros «Productos», 2 Dic 2026)
+
+/// Fila de una presentación: foto, etiqueta, «Agotado», precio y chevron
+/// (tablero «Productos · 1. Lista de productos», 2 Dic 2026).
+struct ProductPresentationRow: View {
+    let photoUrl: String?
+    let label: String
+    let price: Double?
+    var soldOut = false
+    var hidden = false
+    var body: some View {
+        HStack(spacing: 12) {
+            CachedImage(urlString: photoUrl) { img in img.resizable().scaledToFill() } placeholder: {
+                BuddyIcon(name: .productos, size: 20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.paleSage)
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .opacity(soldOut || hidden ? 0.5 : 1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
+                if hidden { Text("Oculta").font(.system(size: 13)).foregroundStyle(Color.inkMuted) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if soldOut { SoldOutChip() }
+            if let price {
+                Text("S/ " + String(format: "%.2f", price)).font(.system(size: 15, weight: .heavy))
+                    .foregroundStyle(Color.verde900).opacity(soldOut || hidden ? 0.5 : 1)
+                    .lineLimit(1).fixedSize()
+            }
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.inkMuted)
+        }
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+}
+
+struct SoldOutChip: View {
+    var body: some View {
+        Text("Agotado").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.terracota600)
+            .padding(.horizontal, 8).frame(height: 22)
+            .background(Color.terracota50, in: Capsule())
+    }
+}
+
+/// Texto pequeño en mayúsculas, color terracota (encabezados de los tableros).
+struct ProductEyebrow: View {
+    let text: String
+    var body: some View {
+        Text(text.uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Color.terracota600)
+    }
+}
+
+/// Barra blanca fija abajo con el botón principal (Siguiente, Publicar producto, Guardar cambios).
+struct ProductBottomBar: View {
+    var hint: String? = nil
+    let title: String
+    var enabled = true
+    var busy = false
+    let action: () -> Void
+    var body: some View {
+        VStack(spacing: 8) {
+            if let hint {
+                Text(hint).font(.system(size: 12)).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
+            }
+            Button(action: action) {
+                HStack(spacing: 8) {
+                    if busy { ProgressView().tint(.white) }
+                    Text(title).font(.system(size: 16, weight: .bold))
+                }
+                .frame(maxWidth: .infinity).frame(height: 52)
+                .background(enabled ? Color.verde900 : Color(hex: "E2E0D8"), in: Capsule())
+                .foregroundStyle(enabled ? Color.white : Color(hex: "8A8F8B"))
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled || busy)
+        }
+        .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .background(
+            UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24)
+                .fill(Color.white)
+                .shadow(color: .black.opacity(0.06), radius: 8, y: -4)
+                .ignoresSafeArea(edges: .bottom)
+        )
+    }
+}
+
+/// Campo blanco con borde suave, como en los tableros (alto 50, esquinas 16).
+struct ProductFieldBox: ViewModifier {
+    var focused = false
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 16).frame(height: 50)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(focused ? Color.verde900 : Color(hex: "DAD8CF"), lineWidth: focused ? 2 : 1))
+    }
+}
+extension View {
+    func productField(focused: Bool = false) -> some View { modifier(ProductFieldBox(focused: focused)) }
+}
+
+/// Chip para elegir una opción (unidad): verde lleno si está elegido.
+struct ProductChoiceChip: View {
+    let title: String
+    let selected: Bool
+    var height: CGFloat = 40
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 13, weight: selected ? .bold : .semibold))
+                .foregroundStyle(selected ? Color.white : Color.verde900)
+                .padding(.horizontal, 16).frame(height: height)
+                .background(selected ? Color.verde900 : Color.white, in: Capsule())
+                .overlay { if !selected { Capsule().stroke(Color(hex: "DAD8CF"), lineWidth: 1) } }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
