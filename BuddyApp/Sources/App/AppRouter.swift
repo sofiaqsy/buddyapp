@@ -9,6 +9,11 @@ final class AppRouter: ObservableObject {
     static let shared = AppRouter()
 
     @Published var selectedTab: AppTab = .inicio
+    /// Pantallas abiertas encima de cada pestaña. Con una abierta no se desliza entre
+    /// pestañas: el gesto es para volver atrás o para el mapa (Keyla, 29 Nov 2026).
+    @Published var tabDepth: [AppTab: Int] = [:]
+    /// Pantallas que esconden la barra de pestañas (p. ej. Comunidad · Publicación).
+    @Published var hideTabBar = 0
 
     /// "Mis trips" vive en Yo (19 Nov 2026): abre Yo y empuja Mis trips.
     @Published var pendingMyTrips = false

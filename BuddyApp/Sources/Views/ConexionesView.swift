@@ -508,13 +508,15 @@ struct ConexionesView: View {
             VStack(alignment: .leading, spacing: 0) {
                 // Header — misma voz que el tab Trips
                 // Mismo encabezado que Trips e Inicio (Villa Rica, 19 Nov 2026).
+                // Tablero «Conexiones · Lista» (Keyla, 1 Dic 2026).
                 VStack(alignment: .leading, spacing: 2) {
+                    Text("CONEXIONES").font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Color.terracota600)
                     Text("Tus conexiones")
-                        .font(.system(.largeTitle).weight(.bold))
-                        .foregroundStyle(Color.brand)
+                        .font(.system(size: 32, weight: .heavy)).tracking(-0.8)
+                        .foregroundStyle(Color.verde900)
                         .accessibilityAddTraits(.isHeader)
                     Text(accounts.active == nil ? "Tus conversaciones con los negocios" : "Las preguntas de los visitantes a tu negocio")
-                        .font(BT.footnote)
+                        .font(.system(size: 15))
                         .foregroundStyle(Color.inkMuted)
                 }
                 .padding(.horizontal, Spacing.edge)
@@ -546,7 +548,7 @@ struct ConexionesView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar) // como Inicio y Comunidad: con navigationBarHidden la barra salía un instante y el título saltaba 44 pt (29 Nov 2026)
-            .background(Color.canvas)
+            .background(ConexionesStyle.fondo.ignoresSafeArea())
         }
         .task { if authState.isLoggedIn { await chatStore.load() } }
         // "Solicitudes de ayuda" no tiene canal push propio (a diferencia de las
@@ -1537,19 +1539,30 @@ struct BusinessInboxView: View {
                       text: errorText ?? "Cuando un visitante pregunte por \(business.name) o uno de tus productos, aparecerá aquí.")
             } else {
                 ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(items) { c in
-                            Button {
-                                open = BusinessChatTarget(conversationId: c.id, title: name(c))
-                            } label: { row(c) }
-                            .buttonStyle(.plain)
-                            Divider().overlay(Color.hairline).padding(.leading, 72)
+                    VStack(alignment: .leading, spacing: 16) {
+                        searchField
+                        filterChips
+                        let list = filtered
+                        if list.isEmpty {
+                            Text(query.isEmpty ? "No hay conversaciones con este filtro." : "No encontramos «\(query)».")
+                                .font(.system(size: 15)).foregroundStyle(Color.inkMuted).padding(.top, 8)
+                        } else {
+                            VStack(spacing: 0) {
+                                ForEach(Array(list.enumerated()), id: \.element.id) { i, c in
+                                    Button {
+                                        open = BusinessChatTarget(spotId: c.spotId, conversationId: c.id, title: name(c), photoUrl: c.photoUrl, category: c.category)
+                                    } label: { row(c) }
+                                    .buttonStyle(.plain)
+                                    if i < list.count - 1 { Rectangle().fill(ConexionesStyle.linea).frame(height: 1) }
+                                }
+                            }
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 22))
                         }
+                        if business == nil { tip }
                     }
-                    .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.lg))
-                    .cardShadow()
-                    .padding(.horizontal, Spacing.edge).padding(.top, Spacing.md).padding(.bottom, 140)
+                    .padding(.horizontal, Spacing.edge).padding(.top, 16).padding(.bottom, 140)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .refreshable { await load() }
             }
         }
@@ -1557,25 +1570,118 @@ struct BusinessInboxView: View {
         .fullScreenCover(item: $open, onDismiss: { Task { await load() } }) { t in BusinessChatView(target: t) }
     }
 
-    private func row(_ c: BizConversation) -> some View {
-        HStack(spacing: 12) {
-            Text(String(name(c).prefix(1)))
-                .font(.system(size: 18, weight: .bold)).foregroundStyle(Color.brand)
-                .frame(width: 44, height: 44).background(Color.paleSage, in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name(c)).font(BT.headline).foregroundStyle(Color.ink)
-                Text((c.lastSender == (business == nil ? "traveler" : "business") ? "Tú: " : "") + (c.lastMessage ?? ""))
-                    .font(BT.footnote).foregroundStyle(Color.inkMuted).lineLimit(2)
+    // MARK: Lista (tablero «Conexiones · Lista»)
+    @State private var query = ""
+    @State private var filter = "todas"
+
+    private func unreadCount(_ c: BizConversation) -> Int {
+        if let u = c.unread { return u }
+        return BizPending.pending([c], asBusiness: business != nil)
+    }
+    private func isService(_ c: BizConversation) -> Bool { HomeRowsView.isServiceCategory(c.category ?? "") }
+
+    private var filtered: [BizConversation] {
+        let q = query.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).trimmingCharacters(in: .whitespaces)
+        return items.filter { c in
+            switch filter {
+            case "sinleer": if unreadCount(c) == 0 { return false }
+            case "negocios": if isService(c) { return false }
+            case "servicios": if !isService(c) { return false }
+            default: break
             }
-            Spacer(minLength: 4)
-            // Espera tu respuesta: el mismo círculo rojo de la pestaña (Keyla, 25 Nov 2026).
-            if BizPending.pending([c], asBusiness: business != nil) > 0 {
-                UnreadBadge(count: 1)
-            }
-            Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.brand)
+            guard !q.isEmpty else { return true }
+            let hay = [name(c), c.lastMessage ?? "", c.about ?? "", c.category ?? ""].joined(separator: " ")
+                .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            return q.split(separator: " ").allSatisfy { hay.contains($0) }
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.inkMuted)
+            TextField(business == nil ? "Buscar un negocio o mensaje" : "Buscar un visitante o mensaje", text: $query)
+                .font(.system(size: 15)).foregroundStyle(Color.verde900)
+                .submitLabel(.search).autocorrectionDisabled()
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.inkMuted) }
+                    .accessibilityLabel("Borrar búsqueda")
+            }
+        }
+        .padding(.horizontal, 16).frame(height: 48)
+        .background(Color.white, in: Capsule())
+    }
+
+    private var filterChips: some View {
+        let unreadTotal = items.reduce(0) { $0 + (unreadCount($1) > 0 ? 1 : 0) }
+        let opts: [(String, String)] = business == nil
+            ? [("todas", "Todas"), ("sinleer", "Sin leer"), ("negocios", "Negocios"), ("servicios", "Servicios")]
+            : [("todas", "Todas"), ("sinleer", "Sin leer")]
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(opts, id: \.0) { key, label in
+                    FilterPill(title: label, selected: filter == key,
+                               badge: key == "sinleer" ? unreadTotal : nil) { filter = key }
+                }
+            }
+        }
+    }
+
+    private func row(_ c: BizConversation) -> some View {
+        let unread = unreadCount(c)
+        let mine = c.lastSender == (business == nil ? "traveler" : "business")
+        let read = mine && ConexionesStyle.isRead(lastAt: c.lastAt, readAt: c.otherReadAt)
+        let sub = [c.category, c.about.map { "Sobre: \($0)" }].compactMap { $0 }.joined(separator: " · ")
+        return HStack(alignment: .top, spacing: 12) {
+            ZStack {
+                Circle().fill(Color.white)
+                if let url = c.photoUrl, business == nil {
+                    CachedImage(urlString: url) { img in img.resizable().scaledToFill() } placeholder: { Color.paleSage }
+                        .clipShape(Circle())
+                } else {
+                    Text(String(name(c).prefix(1))).font(.system(size: 20, weight: .bold)).foregroundStyle(Color.verde900)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.paleSage, in: Circle())
+                }
+            }
+            .frame(width: 52, height: 52)
+            .overlay(Circle().strokeBorder(unread > 0 ? Color.terracotta : .clear, lineWidth: 3))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(name(c)).font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(ConexionesStyle.when(c.lastAt)).font(.system(size: 12, weight: unread > 0 ? .bold : .regular))
+                        .foregroundStyle(unread > 0 ? Color.terracota600 : Color.inkMuted)
+                }
+                if !sub.isEmpty {
+                    Text(sub).font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
+                }
+                HStack(spacing: 4) {
+                    if read { ConexionesStyle.readCheck(size: 15) }
+                    Text((mine ? "Tú: " : "") + (c.lastMessage ?? ""))
+                        .font(.system(size: 14, weight: unread > 0 ? .semibold : .regular))
+                        .foregroundStyle(unread > 0 ? Color.verde900 : Color.inkMuted).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if unread > 0 { ConexionesStyle.badge(unread, size: 20) }
+                }
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(unread > 0 ? "\(unread) sin leer" : "")
+    }
+
+    /// Cómo empezar una conversación nueva (borde punteado, como el diseño).
+    private var tip: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "text.bubble").font(.system(size: 19, weight: .medium)).foregroundStyle(Color.verde900)
+            (Text("Para empezar una conversación, toca ") + Text("Escribir").bold().foregroundColor(Color.verde900)
+             + Text(" o ") + Text("Preguntar").bold().foregroundColor(Color.verde900)
+             + Text(" en la ficha de cualquier negocio."))
+                .font(.system(size: 13)).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])).foregroundStyle(Color(red: 0xCF/255, green: 0xCD/255, blue: 0xC4/255)))
     }
 
     private func empty(icon: String, title: String, text: String) -> some View {
@@ -1646,5 +1752,53 @@ final class BizPending: ObservableObject {
         if let biz, !biz.isLinkedAccount { count = 0; return }
         guard let items = try? await APIClient.shared.businessConversations(farmId: biz?.id) else { return }
         update(items, asBusiness: biz != nil)
+    }
+}
+
+/// Piezas compartidas de Conexiones · Lista y Chat (tableros del 1 Dic 2026).
+enum ConexionesStyle {
+    static let fondo = Color.lienzo
+    static let linea = Color.lineaSuave
+    static let leido = Color.success
+
+    static func badge(_ n: Int, size: CGFloat) -> some View {
+        Text("\(n)").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+            .padding(.horizontal, 5).frame(minWidth: size, minHeight: size)
+            .background(Color.terracotta, in: Capsule())
+    }
+
+    /// Doble check verde: el otro lado ya lo leyó.
+    static func readCheck(size: CGFloat) -> some View {
+        ZStack(alignment: .leading) {
+            Image(systemName: "checkmark").offset(x: 0)
+            Image(systemName: "checkmark").offset(x: size * 0.4)
+        }
+        .font(.system(size: size * 0.7, weight: .bold)).foregroundStyle(leido)
+        .frame(width: size * 1.1, alignment: .leading)
+        .accessibilityLabel("Leído")
+    }
+
+    static func parse(_ s: String?) -> Date? {
+        guard let s else { return nil }
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f.date(from: s) { return d }
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: s)
+    }
+
+    static func isRead(lastAt: String?, readAt: String?) -> Bool {
+        guard let r = parse(readAt), let l = parse(lastAt) else { return false }
+        return r >= l
+    }
+
+    /// Hoy: la hora; ayer: «Ayer»; esta semana: el día; antes: la fecha.
+    static func when(_ s: String?) -> String {
+        guard let d = parse(s) else { return "" }
+        let cal = Calendar.current
+        let f = DateFormatter(); f.locale = Locale(identifier: "es_PE")
+        if cal.isDateInToday(d) { f.dateFormat = "HH:mm"; return f.string(from: d) }
+        if cal.isDateInYesterday(d) { return "Ayer" }
+        if let days = cal.dateComponents([.day], from: d, to: Date()).day, days < 7 { f.dateFormat = "EEEE"; return f.string(from: d).capitalized }
+        f.dateFormat = "d MMM"; return f.string(from: d)
     }
 }

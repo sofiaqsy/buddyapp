@@ -96,6 +96,11 @@ struct TravelerProfileView: View {
                             .font(BT.caption1)
                             .foregroundStyle(Color.inkMuted)
                     }
+                    // Seguir (Comunidad · «Personas que sigo», Keyla 1 Dic 2026).
+                    // No en el propio perfil ni para invitados.
+                    if Session.isVerified, travelerId.lowercased() != Session.travelerId?.lowercased() {
+                        FollowButton(travelerId: travelerId).padding(.top, 6)
+                    }
                 }
                 Spacer(minLength: 0)
             }

@@ -43,6 +43,8 @@
 	<string>2</string>
 	<key>GIDClientID</key>
 	<string>975826303754-eraadkk8jh9u68q366l3bhc7d1dleriq.apps.googleusercontent.com</string>
+	<key>GMSApiKey</key>
+	<string>$(GMS_API_KEY)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>

@@ -56,6 +56,12 @@ struct YoView: View {
     @State private var showBecomeBuddyConfirm = false
     @State private var isBecomingBuddy = false
     @State private var showNameSheet = false
+    /// Yo · Tu perfil (tablero del 1 Dic 2026): Mis fotos | Guardados.
+    @State private var profileTab = "fotos"
+    @ObservedObject private var saved = SavedStore.shared
+    @ObservedObject private var savedProducts = SavedProductsStore.shared
+    @State private var savedStory: APIJourney? = nil
+    @ObservedObject private var follows = FollowStore.shared
     @State private var suggestedNameForProfile = ""
     @State private var profileSocialLoading = false
     @State private var profileSocialError: String? = nil
@@ -104,19 +110,19 @@ struct YoView: View {
                                     // Como Instagram: el título abre "Tus cuentas".
                                     if accounts.businesses.isEmpty {
                                         Text("Tu perfil")
-                                            .font(.system(.largeTitle).weight(.bold))
-                                            .foregroundStyle(Color.brand)
+                                            .font(.system(size: 32, weight: .heavy)).tracking(-0.8)
+                                            .foregroundStyle(Color.verde900)
                                             .accessibilityAddTraits(.isHeader)
                                     } else {
                                         NavigationLink(value: AccountsRoute()) {
                                             HStack(spacing: 6) {
                                                 Text("Tu perfil")
-                                                    .font(.system(.largeTitle).weight(.bold))
-                                                    .foregroundStyle(Color.brand)
+                                                    .font(.system(size: 32, weight: .heavy)).tracking(-0.8)
+                                                    .foregroundStyle(Color.verde900)
                                                     .accessibilityAddTraits(.isHeader)
                                                 Image(systemName: "chevron.down")
-                                                    .font(.system(size: 16, weight: .bold))
-                                                    .foregroundStyle(Color.brand)
+                                                    .font(.system(size: 18, weight: .bold))
+                                                    .foregroundStyle(Color.verde900)
                                             }
                                         }
                                         .buttonStyle(.plain)
@@ -124,66 +130,25 @@ struct YoView: View {
                                     }
                                 }
                                 Spacer()
-                                Menu {
-                                    // Keyla, 20 Nov 2026: crear/vincular vive en "⋯";
-                                    // "Cambiar de cuenta" solo si hay otra cuenta.
-                                    // Con cuentas de negocio, "Cambiar de cuenta" va primero
-                                    // y "Crear o vincular" segundo (Keyla, 20 Nov 2026).
-                                    if !accounts.businesses.isEmpty {
-                                        Button {
-                                            navPath.append(AccountsRoute())
-                                        } label: {
-                                            Label("Cambiar de cuenta", systemImage: "arrow.left.arrow.right")
-                                        }
-                                    }
-                                    Button {
-                                        navPath.append(LinkBusinessRoute())
-                                    } label: {
-                                        Label("Crear o vincular negocio", systemImage: "storefront")
-                                    }
-                                    Button {
-                                        Haptic.light()
-                                        requestLogout()
-                                    } label: {
-                                        Label("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right")
-                                    }
-                                    Button(role: .destructive) {
-                                        Haptic.medium()
-                                        showDeleteConfirm = true
-                                    } label: {
-                                        Label("Eliminar mi cuenta", systemImage: "trash")
-                                    }
-                                } label: {
-                                    Image(systemName: "ellipsis")
-                                        .font(.system(size: 16, weight: .regular))
-                                        .foregroundStyle(Color.inkMuted)
-                                        .frame(width: 36, height: 36)
-                                        .contentShape(Rectangle())
+                                // Ajustes en su propia pantalla (tablero «Yo · Ajustes», 1 Dic 2026):
+                                // lo que antes estaba en «⋯».
+                                NavigationLink(value: YoSettingsRoute()) {
+                                    Image(systemName: "gearshape")
+                                        .font(.system(size: 19, weight: .medium))
+                                        .foregroundStyle(Color.verde900)
+                                        .frame(width: 44, height: 44)
+                                        .background(Color.white, in: Circle())
                                 }
-                                .accessibilityLabel("Opciones de cuenta")
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Ajustes")
                             }
                             .padding(.horizontal, Spacing.edge)
                             .padding(.top, Spacing.md)
 
-                            // 1 — Identidad
-                            profileHeader
-                                .padding(.horizontal, Spacing.edge)
-                                .padding(.top, Spacing.lg)
-
-                            // 2 — Bio
-                            bioSection
+                            // Tarjeta del perfil: foto, nombre, estado, contadores y acciones.
+                            profileCard
                                 .padding(.horizontal, Spacing.edge)
                                 .padding(.top, Spacing.md)
-
-                            // "Mis trips" ahora es la primera celda de Trips publicados
-                            // ("Nuevo trip"), como "Añadir lugar" (Keyla, 25 Nov 2026).
-
-                            // Entrada visible para negocios (antes solo en "⋯").
-                            if accounts.businesses.isEmpty {
-                                CreateBusinessEntryCard()
-                                    .padding(.horizontal, Spacing.edge)
-                                    .padding(.top, Spacing.md)
-                            }
 
                             // Sin "Perfil de Buddy" ni invitaciones a ser buddy en Yo
                             // (Keyla, 20 Nov 2026: no es necesario).
@@ -196,13 +161,20 @@ struct YoView: View {
                                     .padding(.top, Spacing.xl)
                             }
 
-                            tripsSection
-                                .padding(.top, Spacing.xl)
+                            photosSection
+                                .padding(.top, 28)
+
+                            // Para negocios, al final (tablero «Yo · Tu perfil»).
+                            if accounts.businesses.isEmpty {
+                                businessCTA
+                                    .padding(.horizontal, Spacing.edge)
+                                    .padding(.top, 28)
+                            }
                         }
                         .padding(.bottom, Spacing.xl).safeAreaPadding(.bottom)
                     }
-                    .refreshable { await loadProfile(forceRefresh: true) }
-                    .background(Color.canvas)
+                    .refreshable { await loadProfile(forceRefresh: true); if profileTab == "guardados" { await saved.load() } }
+                    .background(Color.lienzo.ignoresSafeArea())
                 }
             }
             .navigationTitle("")
@@ -295,6 +267,21 @@ struct YoView: View {
                 navPath = NavigationPath()
                 navPath.append(MyTripsRoute())
             }
+            .navigationDestination(for: YoSettingsRoute.self) { _ in
+                YoSettingsView(hasOtherAccounts: !accounts.businesses.isEmpty,
+                               onPersonalData: { navPath.append(EditProfileRoute()) },
+                               onSwitchAccount: { navPath.append(AccountsRoute()) },
+                               onLogout: { requestLogout() },
+                               onDelete: { showDeleteConfirm = true })
+            }
+            .fullScreenCover(item: $savedStory) { j in
+                StoryViewerSheet(journeys: saved.trips, start: j)
+            }
+            .navigationDestination(for: EditProfileRoute.self) { _ in
+                EditProfileView(name: user?.fullName ?? "", bio: user?.bio ?? "") { name, bio in
+                    user = user.map { u in var c = u; c.fullName = name; c.bio = bio; return c }
+                }
+            }
             .navigationDestination(for: AccountsRoute.self) { _ in
                 AccountSwitcherView(personName: user?.fullName ?? "Tú",
                                     personAvatar: user?.avatarUrl) { navPath = NavigationPath() }
@@ -336,7 +323,7 @@ struct YoView: View {
                     .environmentObject(routeStore)
             }
             .navigationDestination(for: APIPlaceCard.self) { place in
-                PlaceGuideMapSheet(place: place)
+                PlaceDestination(card: place)
             }
             // Recomendar: el mapa del lugar abre en Fotos con "Añadir foto".
             .navigationDestination(for: RecommendPlaceRoute.self) { route in
@@ -370,6 +357,7 @@ struct YoView: View {
             }
         }
         // Tocar Yo/Negocio otra vez vuelve a su pantalla principal (Keyla, 29 Nov 2026), como Inicio y Comunidad.
+        .onChange(of: navPath.count) { _, c in AppRouter.shared.tabDepth[.yo] = c }
         .onReceive(NotificationCenter.default.publisher(for: .tabReselected)) { note in
             guard note.object as? Int == AppTab.yo.rawValue, !navPath.isEmpty else { return }
             navPath = NavigationPath()
@@ -400,6 +388,7 @@ struct YoView: View {
         }
         .animation(.easeInOut(duration: 0.15), value: pendingShareJourney != nil)
         .task { await loadProfile() }
+        .task { await follows.load() }
         .task { await loadUnattendedDemand() }
         .onReceive(NotificationCenter.default.publisher(for: .stickerUnlocked)) { _ in
             Task { await loadProfile(forceRefresh: true) }
@@ -748,7 +737,20 @@ struct YoView: View {
 
     private var sharesSection: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            sectionHeader("LUGARES QUE RECOMIENDAS", count: shares.count)
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("TUS RECOMENDACIONES").font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Color.terracota600)
+                    Text("Lugares que recomiendas").font(.system(size: 20, weight: .heavy)).foregroundStyle(Color.verde900)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Spacer(minLength: 8)
+                if shares.count > 1 {
+                    Text("\(shares.count) lugares").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.verde900)
+                        .padding(.horizontal, 12).frame(height: 34)
+                        .background(Color.pildora, in: Capsule())
+                }
+            }
+            .padding(.horizontal, Spacing.edge)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 // 3 como la grilla de TRIPS, y no solo entre el "+" y su vecino:
@@ -813,11 +815,130 @@ struct YoView: View {
         .buttonStyle(.plain)
     }
 
+    // MARK: – Yo · Tu perfil (tablero del 1 Dic 2026)
+
+    private var profileCard: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 16) {
+                Button { avatarCapture = true } label: {
+                    ZStack(alignment: .bottomTrailing) {
+                        CachedImage(urlString: user?.avatarUrl) { img in
+                            img.resizable().scaledToFill()
+                        } placeholder: {
+                            Image(systemName: "person.fill").font(.system(size: 34, weight: .light)).foregroundStyle(Color.brand)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.paleSage)
+                        }
+                        .frame(width: 88, height: 88).clipShape(Circle())
+                        .overlay { if isUploadingAvatar { Circle().fill(.black.opacity(0.4)); ProgressView().tint(.white) } }
+                        Image(systemName: "camera.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                            .frame(width: 34, height: 34).background(Color.verde900, in: Circle())
+                            .overlay(Circle().stroke(Color.white, lineWidth: 3))
+                            .offset(x: 4, y: 4)
+                    }
+                    .frame(width: 92, height: 92)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Cambiar foto de perfil")
+                .photoCapture(isPresented: $avatarCapture) { datas in
+                    if let d = datas.first { Task { await uploadAvatar(data: d) } }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(user?.fullName ?? "Tú").font(.system(size: 22, weight: .heavy)).tracking(-0.4)
+                        .foregroundStyle(Color.verde900).lineLimit(1).minimumScaleFactor(0.8)
+                    if let since = user?.memberSince {
+                        Text("Viajando desde \(memberSinceLabel(date: since))").font(.system(size: 13)).foregroundStyle(Color.inkMuted)
+                    }
+                    if !editingBio {
+                        Button { bioText = user?.bio ?? ""; editingBio = true } label: {
+                            HStack(spacing: 6) {
+                                Text((user?.bio).flatMap { $0.isEmpty ? nil : $0 } ?? "Agrega tu estado")
+                                    .lineLimit(1)
+                                Image(systemName: "pencil").font(.system(size: 11, weight: .semibold))
+                            }
+                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.verde900)
+                            .padding(.horizontal, 12).frame(height: 30)
+                            .background(Color.lienzo, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 2)
+                        .accessibilityLabel("Editar estado")
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if editingBio { bioSection }
+            HStack(spacing: 8) {
+                // Seguidores primero, sin Ciudades (Keyla, 1 Dic 2026).
+                counter(follows.followers ?? 0, "Seguidores")
+                counter(shares.count, "Recomendados")
+                counter(journeys.count, "Fotos")
+            }
+            HStack(spacing: 8) {
+                NavigationLink(value: EditProfileRoute()) {
+                    Text("Editar perfil").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).frame(height: 42).background(Color.verde900, in: Capsule())
+                }
+                .buttonStyle(.pressable)
+                ShareLink(item: URL(string: "https://www.buddyapp.biz")!,
+                          message: Text("Mira mi perfil de viajes en Buddy: \(user?.fullName ?? "")")) {
+                    Text("Compartir perfil").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.verde900)
+                        .frame(maxWidth: .infinity).frame(height: 42)
+                        .background(Color.white, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.verde900, lineWidth: 1))
+                }
+            }
+        }
+        .padding(20)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 26))
+    }
+
+    private func counter(_ n: Int, _ label: String) -> some View {
+        VStack(spacing: 2) {
+            Text("\(n)").font(.system(size: 18, weight: .heavy)).foregroundStyle(Color.verde900)
+            Text(label).font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 10)
+        .background(Color.lienzo, in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Mis fotos | Guardados.
+    private var photosSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SegmentedTabs(options: [.init(id: "fotos", label: "Mis fotos · \(journeys.count)"),
+                                    .init(id: "guardados", label: saved.loaded ? "Guardados · \(saved.total)" : "Guardados")],
+                          selection: $profileTab)
+                .padding(.horizontal, Spacing.edge)
+            if profileTab == "fotos" { tripsSection }
+            else { YoGuardadosSection(onOpenTrip: { savedStory = $0 }) }
+        }
+    }
+
+    /// «¿Tienes un negocio en Villa Rica?» (tablero «Yo · Tu perfil»).
+    private var businessCTA: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("PARA NEGOCIOS").font(.system(size: 11, weight: .bold)).tracking(1.2)
+                .foregroundStyle(Color(red: 0xE8/255, green: 0x89/255, blue: 0x4E/255))
+            Text("¿Tienes un negocio en Villa Rica?").font(.system(size: 18, weight: .heavy)).foregroundStyle(.white)
+            Text("Publícalo en Buddy para que los viajeros te encuentren y te escriban.")
+                .font(.system(size: 13)).foregroundStyle(Color(red: 0xD5/255, green: 0xDD/255, blue: 0xD8/255))
+                .fixedSize(horizontal: false, vertical: true)
+            NavigationLink(value: LinkBusinessRoute()) {
+                Text("Crear o vincular negocio").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
+                    .padding(.horizontal, 16).frame(height: 40).background(Color.white, in: Capsule())
+            }
+            .buttonStyle(.pressable)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20)
+        .background(Color.verde900, in: RoundedRectangle(cornerRadius: 24))
+    }
+
     // MARK: – Trips grid
 
     private var tripsSection: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            sectionHeader("Trips publicados", count: journeys.count)
 
                 ProfileTripsGrid(
                     journeys: journeys,
@@ -834,15 +955,7 @@ struct YoView: View {
                         Haptic.medium()
                         // "Editar trip": el editor del trip es la pantalla del trip
                         // (Keyla, 28 Nov 2026): Agregar fotos · Guardar · Publicar.
-                        if let trip = JourneysStore.shared.journeys.first(where: {
-                            $0.tripId != nil && ["active", "planning"].contains($0.status ?? "")
-                        }) {
-                            tripEditorJourney = trip
-                            return
-                        }
-                        // Sin trip en curso: borrador en el teléfono, directo a la cámara;
-                        // el lugar se elige al publicar (Keyla, 28 Nov 2026).
-                        tripEditorJourney = TripDraftStore.shared.currentOrNew()
+                        tripEditorJourney = TripDraftStore.nuevoTripTarget()
                     },
                     onCancelTrip: { cancelTripTarget = $0 }
                 )
@@ -4506,6 +4619,25 @@ struct BusinessProfileEditor: View {
     @State private var showLocationPicker = false
     @State private var hoursEditing = false
     @State private var draftHours: [DayHours] = []
+    // Para el visitante (migración 043, Keyla, 1 Dic 2026): pago, etiquetas y quién atiende.
+    @State private var visitorExpanded = false
+    @State private var payments: Set<String> = []
+    @State private var tags: [String] = []
+    @State private var newTag = ""
+    @State private var attendantName = ""
+    @State private var attendantNote = ""
+    @State private var savedDetails: VisitorDetails? = nil
+    @State private var detailsSaving = false
+    @State private var detailsError: String? = nil
+
+    struct VisitorDetails: Equatable {
+        var payments: Set<String>; var tags: [String]; var name: String; var note: String
+    }
+    private var currentDetails: VisitorDetails {
+        VisitorDetails(payments: payments, tags: tags,
+                       name: attendantName.trimmingCharacters(in: .whitespaces),
+                       note: attendantNote.trimmingCharacters(in: .whitespaces))
+    }
 
     private let maxPhotos = 10
     private let maxVideos = 3
@@ -4605,6 +4737,13 @@ struct BusinessProfileEditor: View {
                 generalSaveBar
             }
             .id("general")
+            if isLinked {
+                group("Para el visitante", icon: "person.crop.circle",
+                      summary: visitorSummary, expanded: $visitorExpanded) {
+                    visitorDetailsContent
+                }
+                .id("visitor")
+            }
             // Horario después de Información general (Keyla, 26 Nov 2026). Es de cada
             // sede: cada fila abre el horario de esa sede.
             group("Horario de atención", icon: "clock",
@@ -4644,7 +4783,7 @@ struct BusinessProfileEditor: View {
         // Los lugares reclamados se avisan al servidor: así el lugar muestra
         // los productos del negocio. Se repite sin daño (el servidor lo ignora
         // si ya es suyo).
-        .task { await syncLocationsFromServer(); await syncProfileWithServer() }
+        .task { await syncLocationsFromServer(); await syncProfileWithServer(); await loadDetails() }
         .task(id: locations.compactMap(\.spotId).joined()) {
             await findOwnPlace()
             await syncClaims()
@@ -4836,6 +4975,137 @@ struct BusinessProfileEditor: View {
             } else if let h = l.hours {
                 await pushHours(spotId: spotId, hours: h)
             }
+        }
+    }
+
+    // MARK: Para el visitante
+
+    private var visitorSummary: String {
+        guard let d = savedDetails else { return "" }
+        var parts: [String] = []
+        if !d.payments.isEmpty { parts.append(PaymentMethod.all.filter(d.payments.contains).map(PaymentMethod.label).joined(separator: ", ")) }
+        if !d.name.isEmpty { parts.append("Atiende \(d.name)") }
+        return parts.isEmpty ? "Formas de pago, etiquetas y quién atiende" : parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder private var visitorDetailsContent: some View {
+        subsection("Formas de pago", icon: "creditcard") {
+            TagFlow(spacing: 8) {
+                ForEach(PaymentMethod.all, id: \.self) { m in
+                    let on = payments.contains(m)
+                    Button {
+                        Haptic.select()
+                        if on { payments.remove(m) } else { payments.insert(m) }
+                    } label: {
+                        Text(PaymentMethod.label(m)).font(BT.footnoteBold)
+                            .foregroundStyle(on ? Color.inkInverse : Color.brand)
+                            .padding(.horizontal, 14).frame(height: 36)
+                            .background(on ? Color.brand : Color.sageTint, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                }
+            }
+        }
+        Divider().overlay(Color.hairline)
+        subsection("Etiquetas", icon: "tag") {
+            Text("Lo que te distingue, ej. «Café de la zona», «Miel». Hasta 6.")
+                .font(BT.caption1).foregroundStyle(Color.inkMuted)
+            if !tags.isEmpty {
+                TagFlow(spacing: 8) {
+                    ForEach(tags, id: \.self) { t in
+                        Button { tags.removeAll { $0 == t } } label: {
+                            HStack(spacing: 6) {
+                                Text(t).font(BT.footnote)
+                                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                            }
+                            .foregroundStyle(Color.brand)
+                            .padding(.horizontal, 12).frame(height: 32)
+                            .background(Color.paleSage, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Quitar \(t)")
+                    }
+                }
+            }
+            if tags.count < 6 {
+                HStack(spacing: 8) {
+                    TextField("Nueva etiqueta", text: $newTag)
+                        .font(BT.callout).padding(.horizontal, 14).frame(height: 44)
+                        .background(Color.canvas, in: Capsule())
+                        // Sin autocorrección: la palabra quedaba «pendiente» y el primer
+                        // toque en Agregar solo la confirmaba (Keyla, 1 Dic 2026).
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .onSubmit(addTag)
+                        .onChange(of: newTag) { _, t in if t.count > 24 { newTag = String(t.prefix(24)) } }
+                    Button(action: addTag) {
+                        Text("Agregar").font(BT.footnoteBold).foregroundStyle(Color.brand)
+                            .padding(.horizontal, 14).frame(height: 44).background(Color.sageTint, in: Capsule())
+                    }
+                }
+            }
+        }
+        Divider().overlay(Color.hairline)
+        subsection("Quién te atiende", icon: "person") {
+            TextField("Nombre, ej. Rosa", text: $attendantName)
+                .font(BT.callout).padding(.horizontal, 14).frame(height: 44)
+                .background(Color.canvas, in: Capsule())
+                .onChange(of: attendantName) { _, t in if t.count > 40 { attendantName = String(t.prefix(40)) } }
+            TextField("Una línea, ej. Dueña de la finca", text: $attendantNote)
+                .font(BT.callout).padding(.horizontal, 14).frame(height: 44)
+                .background(Color.canvas, in: Capsule())
+                .onChange(of: attendantNote) { _, t in if t.count > 80 { attendantNote = String(t.prefix(80)) } }
+            Text("Cuánto tardas en responder se calcula solo, con tus chats.")
+                .font(BT.caption1).foregroundStyle(Color.inkMuted)
+        }
+        if let detailsError { Text(detailsError).font(BT.footnote).foregroundStyle(Color.errorRed) }
+        if let saved = savedDetails, saved != currentDetails {
+            HStack(spacing: 8) {
+                Button { applyDetails(saved) } label: {
+                    Text("Cancelar").font(BT.footnoteBold).foregroundStyle(Color.brand)
+                        .frame(maxWidth: .infinity).frame(height: 44).background(Color.sageTint, in: Capsule())
+                }
+                Button { Task { await saveDetails() } } label: {
+                    Text(detailsSaving ? "Guardando…" : "Guardar cambios").font(BT.footnoteBold).foregroundStyle(Color.inkInverse)
+                        .frame(maxWidth: .infinity).frame(height: 44).background(Color.brand, in: Capsule())
+                }
+                .disabled(detailsSaving)
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private func addTag() {
+        let t = newTag.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "  ", with: " ")
+        guard !t.isEmpty, tags.count < 6, !tags.contains(where: { $0.lowercased() == t.lowercased() }) else { newTag = ""; return }
+        tags.append(t); newTag = ""
+    }
+
+    private func applyDetails(_ d: VisitorDetails) {
+        payments = d.payments; tags = d.tags; attendantName = d.name; attendantNote = d.note; newTag = ""
+    }
+
+    private func loadDetails() async {
+        guard isLinked, let p = try? await APIClient.shared.fetchFarmProfile(farmId: businessId) else { return }
+        let d = VisitorDetails(payments: Set(p.paymentMethods ?? []), tags: p.tags ?? [],
+                               name: p.attendantName ?? "", note: p.attendantNote ?? "")
+        savedDetails = d; applyDetails(d)
+    }
+
+    private func saveDetails() async {
+        let d = currentDetails
+        detailsSaving = true; detailsError = nil
+        defer { detailsSaving = false }
+        do {
+            try await APIClient.shared.saveFarmDetails(
+                farmId: businessId, paymentMethods: PaymentMethod.all.filter(d.payments.contains), tags: d.tags,
+                attendantName: d.name.isEmpty ? nil : d.name, attendantNote: d.note.isEmpty ? nil : d.note)
+            savedDetails = d; applyDetails(d)
+            Haptic.success()
+            refreshInicioAfterOwnerChange("perfil")
+        } catch {
+            detailsError = "No pudimos guardar. Revisa tu conexión."
         }
     }
 
@@ -5998,5 +6268,178 @@ extension View {
             .opacity(visible ? 1 : 0)
             .allowsHitTesting(visible)
             .accessibilityHidden(!visible)
+    }
+}
+
+
+// MARK: – Yo · Ajustes y Editar perfil (tableros del 1 Dic 2026)
+
+struct YoSettingsRoute: Hashable {}
+struct EditProfileRoute: Hashable {}
+
+struct YoSettingsView: View {
+    let hasOtherAccounts: Bool
+    let onPersonalData: () -> Void
+    let onSwitchAccount: () -> Void
+    let onLogout: () -> Void
+    let onDelete: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    private static let fondo = Color.lienzo
+    private static let linea = Color.lineaSuave
+
+    private var version: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        return b.isEmpty ? v : "\(v) (\(b))"
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(spacing: 12) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
+                            .frame(width: 44, height: 44).background(Color.white, in: Circle())
+                    }
+                    .accessibilityLabel("Volver al perfil")
+                    Text("Ajustes").font(.system(size: 26, weight: .heavy)).foregroundStyle(Color.verde900)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                group("TU CUENTA") {
+                    row("person", "Datos personales", action: onPersonalData)
+                    if hasOtherAccounts { divider; row("arrow.left.arrow.right", "Cambiar de cuenta", action: onSwitchAccount) }
+                    divider
+                    row("bell", "Notificaciones") {
+                        if let u = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(u) }
+                    }
+                    divider
+                    row("globe", "Idioma", value: "Español", action: nil)
+                }
+                Button { Haptic.light(); onLogout() } label: {
+                    Label("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right")
+                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.verde900)
+                        .frame(maxWidth: .infinity).frame(height: 52)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+                }
+                .buttonStyle(.plain)
+                VStack(spacing: 4) {
+                    Button(role: .destructive) { Haptic.medium(); onDelete() } label: {
+                        Label("Eliminar mi cuenta", systemImage: "trash")
+                            .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color(red: 0xB3/255, green: 0x26/255, blue: 0x1E/255))
+                            .frame(height: 44).padding(.horizontal, 12)
+                    }
+                    Text("Borra tu perfil, tus fotos y tus recomendaciones. Te pediremos confirmar antes.")
+                        .font(.system(size: 12)).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
+                        .frame(maxWidth: 280)
+                }
+                .frame(maxWidth: .infinity)
+                Text("Buddy · versión \(version)").font(.system(size: 12)).foregroundStyle(Color(red: 0x6B/255, green: 0x74/255, blue: 0x6F/255))
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 140)
+        }
+        .background(Self.fondo.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var divider: some View { Rectangle().fill(Self.linea).frame(height: 1) }
+
+    private func group<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Color.terracota600).padding(.leading, 4)
+            VStack(spacing: 0) { content() }
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ icon: String, _ title: String, value: String? = nil, action: (() -> Void)?) -> some View {
+        let content = HStack(spacing: 12) {
+            Image(systemName: icon).font(.system(size: 17, weight: .regular)).frame(width: 22)
+            Text(title).font(.system(size: 15, weight: .medium))
+            Spacer()
+            if let value { Text(value).font(.system(size: 14)).foregroundStyle(Color.inkMuted) }
+            if action != nil { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.inkMuted) }
+        }
+        .foregroundStyle(Color.verde900)
+        .padding(.horizontal, 16).frame(minHeight: 52)
+        .contentShape(Rectangle())
+        if let action {
+            Button { Haptic.select(); action() } label: { content }.buttonStyle(.plain)
+        } else {
+            content.accessibilityElement(children: .combine)
+        }
+    }
+}
+
+/// Editar perfil / Datos personales: nombre y estado.
+struct EditProfileView: View {
+    @State var name: String
+    @State var bio: String
+    let onSaved: (String, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var saving = false
+    @State private var error: String? = nil
+
+    init(name: String, bio: String, onSaved: @escaping (String, String) -> Void) {
+        _name = State(initialValue: name); _bio = State(initialValue: bio); self.onSaved = onSaved
+    }
+
+    private var canSave: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && !saving }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 12) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
+                            .frame(width: 44, height: 44).background(Color.white, in: Circle())
+                    }
+                    .accessibilityLabel("Volver")
+                    Text("Editar perfil").font(.system(size: 26, weight: .heavy)).foregroundStyle(Color.verde900)
+                }
+                field("Nombre", text: $name, placeholder: "Tu nombre", lines: 1...1)
+                field("Estado", text: $bio, placeholder: "Ej. Curioseando, De paso por Villa Rica…", lines: 1...4)
+                if let error { Text(error).font(.system(size: 13)).foregroundStyle(Color.errorRed) }
+                Button { Task { await save() } } label: {
+                    Group { if saving { ProgressView().tint(.white) } else { Text("Guardar") } }
+                        .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).frame(height: 50)
+                        .background(canSave ? Color.verde900 : Color.inkMuted.opacity(0.4), in: Capsule())
+                }
+                .disabled(!canSave)
+            }
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 140)
+        }
+        .background(Color.lienzo.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func field(_ label: String, text: Binding<String>, placeholder: String, lines: ClosedRange<Int>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.inkMuted)
+            TextField(placeholder, text: text, axis: .vertical).lineLimit(lines)
+                .font(.system(size: 16)).foregroundStyle(Color.verde900)
+                .padding(.horizontal, 16).padding(.vertical, 13)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+        }
+    }
+
+    private func save() async {
+        guard let id = Session.travelerId else { return }
+        saving = true; error = nil
+        defer { saving = false }
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let b = bio.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try await AuthService.shared.completeProfileForSocialLogin(fullName: n)
+            try await APIClient.shared.updateUserBio(travelerId: id, bio: b)
+            onSaved(n, b)
+            Haptic.success()
+            dismiss()
+        } catch {
+            self.error = "No se pudo guardar. Revisa tu conexión e intenta de nuevo."
+        }
     }
 }

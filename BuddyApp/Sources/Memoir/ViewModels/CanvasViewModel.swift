@@ -63,6 +63,19 @@ class CanvasViewModel: ObservableObject {
         }
     }
 
+    /// Sticker de texto del set de Buddy (Crear publicación · 2, Keyla 1 Dic 2026).
+    func addStickerImage(_ image: UIImage, in canvasSize: CGSize) {
+        guard items.count < Self.maxItems else {
+            errorMessage = "Máximo \(Self.maxItems) elementos por página. Elimina alguno o crea una página nueva."
+            return
+        }
+        let pos = canvasSize == .zero ? CGPoint(x: 120, y: 80)
+                                      : CGPoint(x: canvasSize.width / 2, y: canvasSize.height * 0.18)
+        let item = CollageItem(type: .sticker(image), position: pos, zIndex: nextZ())
+        items.append(item)
+        selectedItemId = item.id
+    }
+
     // MARK: - Sticker toggle
 
     func makeSticker(id: UUID) async {
@@ -76,7 +89,8 @@ class CanvasViewModel: ObservableObject {
             let trimmed = cutout.trimmingTransparentPixels()
             items[i].type = .sticker(trimmed)
         } catch {
-            errorMessage = error.localizedDescription
+            // En español y sin jerga (Keyla, 1 Dic 2026): el error de Vision llegaba en inglés.
+            errorMessage = "No encontramos a una persona o un objeto claro en esta foto. Prueba con otra."
         }
         isProcessing = false
     }
@@ -364,5 +378,31 @@ class CanvasViewModel: ObservableObject {
         let x = CGFloat.random(in: hPad...(max(size.width  - hPad,  hPad  + 1)))
         let y = CGFloat.random(in: topPad...(max(size.height - botPad, topPad + 1)))
         return CGPoint(x: x, y: y)
+    }
+}
+
+extension CanvasViewModel {
+    /// «Fondo» (Keyla, 1 Dic 2026): la foto elegida pasa a ser el fondo de la
+    /// página y sale de los elementos; las demás fotos y stickers quedan encima.
+    func useAsBackground(id: UUID) {
+        guard let item = items.first(where: { $0.id == id }), !item.isSticker else { return }
+        backgroundImage = item.originalImage
+        deleteItem(id: id)
+        // Las fotos que tapaban la página se achican para que el fondo se vea
+        // (Keyla, 1 Dic 2026): quedan en 20% del lienzo, un poco escalonadas.
+        // Al reabrir un borrador canvasSize puede seguir en .zero: tamaño de página.
+        let size = canvasSize != .zero ? canvasSize : Self.pageSize
+        let area = size.width * size.height
+        var n: CGFloat = 0
+        for i in items.indices {
+            guard case .photo = items[i].type else { continue }
+            let aspect = items[i].image.size.height / max(items[i].image.size.width, 1)
+            let w = 180 * items[i].scale, h = 180 * aspect * items[i].scale
+            guard w * h >= area * 0.4 else { continue }
+            items[i].scale *= sqrt(area * 0.2 / max(w * h, 1))
+            items[i].position = CGPoint(x: size.width * (0.4 + 0.1 * n),
+                                        y: size.height * (0.4 + 0.1 * n))
+            n = min(n + 1, 3)
+        }
     }
 }

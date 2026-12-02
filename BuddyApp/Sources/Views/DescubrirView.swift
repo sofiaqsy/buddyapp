@@ -25,35 +25,27 @@ struct DescubrirView: View {
 
     var body: some View {
         ZStack {
-            Map(position: $camera) {
-                ForEach(places) { place in
-                    Annotation("", coordinate: place.coordinate) {
-                        PlacePin(place: place, isSelected: selectedPlace?.id == place.id)
-                            .frame(width: 44, height: 44)        // área tocable ≥44pt
-                            .contentShape(Circle())
-                            .onTapGesture {
-                                Haptic.select()
-                                withAnimation(.spring(response: 0.3)) {
-                                    selectedPlace = selectedPlace?.id == place.id ? nil : place
-                                }
-                            }
-                            .accessibilityLabel(place.name)
-                            .accessibilityAddTraits(.isButton)
+            BuddyMap(
+                camera: $camera,
+                pins: places.map { place in
+                    BuddyMapPin(id: place.id.uuidString, coordinate: place.coordinate, accessibilityLabel: place.name, anchor: .bottom) { selected in
+                        PlacePin(place: place, isSelected: selected)
                     }
+                },
+                selectedId: selectedPlace?.id.uuidString,
+                onTapPin: { id in
+                    guard let place = places.first(where: { $0.id.uuidString == id }) else { return }
+                    Haptic.select()
+                    withAnimation(.spring(response: 0.3)) {
+                        selectedPlace = selectedPlace?.id == place.id ? nil : place
+                    }
+                },
+                onTapEmpty: {
+                    guard selectedPlace != nil else { return }
+                    withAnimation(.easeOut(duration: 0.2)) { selectedPlace = nil }
                 }
-                UserAnnotation()
-            }
-            .mapStyle(.standard(
-                elevation: .flat,
-                pointsOfInterest: .including([.cafe, .restaurant, .park]),
-                showsTraffic: false
-            ))
-            .mapControls { EmptyView() }
+            )
             .ignoresSafeArea()
-            .onTapGesture {
-                guard selectedPlace != nil else { return }
-                withAnimation(.easeOut(duration: 0.2)) { selectedPlace = nil }
-            }
 
             // Floating map controls — native material glass
             VStack {
@@ -377,39 +369,9 @@ struct PlacePin: View {
     let place: Place
     let isSelected: Bool
 
+    // Pin del rediseño (Keyla, 1 Dic 2026). Va con anchor .bottom en BuddyMap.
     var body: some View {
-        ZStack {
-            // Selection halo — only shown when active
-            if isSelected {
-                Circle()
-                    .fill(Color.teal.opacity(0.12))
-                    .frame(width: 64, height: 64)
-            }
-
-            Circle()
-                .fill(isSelected ? Color.teal : Color.surface)
-                .frame(
-                    width: isSelected ? 48 : 40,
-                    height: isSelected ? 48 : 40
-                )
-                .shadow(
-                    color: .teal.opacity(isSelected ? 0.4 : 0.2),
-                    radius: isSelected ? 12 : 6,
-                    y: 3
-                )
-                .overlay(
-                    Circle().strokeBorder(
-                        isSelected ? Color.clear : Color.teal.opacity(0.3),
-                        lineWidth: 1.5
-                    )
-                )
-                .overlay {
-                    Image(systemName: place.stickerSymbol)
-                        .font(.system(size: isSelected ? 20 : 15, weight: .light))
-                        .foregroundStyle(isSelected ? Color.inkInverse : Color.teal)
-                }
-                .animation(.spring(response: 0.3, dampingFraction: 0.7), value: isSelected)
-        }
+        BuddyDropPin(symbol: place.stickerSymbol, selected: isSelected, label: place.name)
     }
 }
 

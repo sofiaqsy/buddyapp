@@ -4775,17 +4775,11 @@ struct BuddyMessageBubble: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 0) {
-                Map(initialPosition: .region(region)) {
-                    Annotation("", coordinate: coord) {
-                        ZStack {
-                            Circle().fill(Color.teal).frame(width: 16, height: 16)
-                            Circle().fill(.white).frame(width: 7, height: 7)
-                        }
-                    }
-                }
+                BuddyMap(camera: .constant(.region(region)),
+                         pins: [.dot(id: "yo", coordinate: coord, label: "Mi ubicación actual")],
+                         showsUserLocation: false, interactive: false)
                 .frame(width: 240, height: 130)
-                .disabled(true) // no scroll inside bubble
-                .allowsHitTesting(false)
+                .allowsHitTesting(false) // el toque es del botón: abre Mapas
 
                 HStack(spacing: 6) {
                     Image(systemName: "location.fill")

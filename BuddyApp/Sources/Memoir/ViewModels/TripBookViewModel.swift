@@ -89,6 +89,12 @@ final class TripBookViewModel: ObservableObject {
         switchPage(to: currentPageIndex - 1)
     }
 
+    /// Saltar a una foto desde la tira de miniaturas (Crear publicación · 2).
+    func goToPage(_ index: Int) {
+        guard pages.indices.contains(index), index != currentPageIndex else { return }
+        switchPage(to: index)
+    }
+
     private func switchPage(to index: Int) {
         vmCache[pages[currentPageIndex].id] = editingVM
         currentPageIndex = index

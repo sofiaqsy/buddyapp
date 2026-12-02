@@ -333,7 +333,7 @@ struct TripPageThumbnailCard: View {
 
 // MARK: – Canvas editor (HomeView adapted)
 
-private enum ActivePanel: Equatable { case none, edge, border, layout, crop }
+private enum ActivePanel: Equatable { case none, edge, border, layout, crop, stickers }
 
 struct TripCanvasEditorView: View {
     @ObservedObject var vm: CanvasViewModel
@@ -363,8 +363,14 @@ struct TripCanvasEditorView: View {
     @State private var showPhotoPicker = false
     @State private var isImportingPhotos = false
     @State private var showCamera      = false
+    /// «Agregar foto» de la barra: las fotos van a ESTA página (varias fotos y
+    /// stickers juntos), no una por página (Keyla, 1 Dic 2026).
+    @State private var addToSamePage = false
     @State private var showFreeCrop    = false
     @State private var activePanel: ActivePanel = .none
+    /// Crear publicación · 2 (Keyla, 1 Dic 2026): miniaturas y borrar foto.
+    @State private var thumbs: [UIImage] = []
+    @State private var confirmDeletePage = false
 
     private let lightHaptic = UIImpactFeedbackGenerator(style: .light)
 
@@ -379,6 +385,9 @@ struct TripCanvasEditorView: View {
             CanvasView(vm: vm, canvasSize: $canvasSize)
                 .frame(width: pageSize.width, height: pageSize.height)
                 .clipped()
+                // Bajo la barra superior, como el tablero (foto en y = 112).
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.top, 112)
                 .onTapGesture { vm.selectedItemId = nil; activePanel = .none }
                 .overlay {
                     // Lienzo vacío: invitación directa, tap abre la galería
@@ -406,28 +415,29 @@ struct TripCanvasEditorView: View {
             // Fotos de la galería (pueden venir de iCloud con señal lenta, Keyla 25 Nov 2026).
             if isImportingPhotos { pageLoadingOverlay("Cargando tus fotos…") }
 
-            // Top bar
+            // Top bar: volver · «Foto 1 de 2» · quitar esta foto
             VStack {
-                HStack {
+                HStack(spacing: 12) {
                     Button {
                         activePanel = .none
                         bookVM.exitEdit(canvasSize: canvasSize)
                     } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 40, height: 40)
-                            .background(.black.opacity(0.55), in: Circle())
-                            .overlay(Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+                        Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 44, height: 44).background(.white.opacity(0.12), in: Circle())
                     }
-                    Spacer()
-                    Text("\(bookVM.currentPageIndex + 1) / \(bookVM.pages.count)")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.black.opacity(0.4), in: Capsule())
+                    .accessibilityLabel("Volver a elegir fotos")
+                    Text("Foto \(bookVM.currentPageIndex + 1) de \(max(1, bookVM.pages.count))")
+                        .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                    Button { confirmDeletePage = true } label: {
+                        Image(systemName: "trash").font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(Color(red: 1, green: 0.71, blue: 0.66))
+                            .frame(width: 44, height: 44).background(.white.opacity(0.12), in: Circle())
+                    }
+                    .disabled(vm.items.isEmpty && bookVM.pages.count <= 1)
+                    .accessibilityLabel("Quitar esta foto")
                 }
-                .padding(.top, 56).padding(.horizontal, 16)
+                .padding(.top, 52).padding(.horizontal, 16)
                 Spacer()
             }
 
@@ -450,13 +460,15 @@ struct TripCanvasEditorView: View {
             .padding(.trailing, 12)
             .animation(.spring(response: 0.32, dampingFraction: 0.8), value: vm.selectedItemId)
 
-            // Bottom pill + panel
-            VStack(spacing: 10) {
+            // Miniaturas · herramientas · Siguiente (tablero «Crear publicación · 2»)
+            VStack(spacing: 12) {
                 subPanel
-                mainPill
+                thumbStrip
+                toolBar
+                nextButton
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .padding(.bottom, 36)
+            .padding(.bottom, 30)
             .animation(.spring(response: 0.35, dampingFraction: 0.78), value: activePanel)
         }
         .ignoresSafeArea()
@@ -485,22 +497,20 @@ struct TripCanvasEditorView: View {
         .onChange(of: showPlacePicker) { _, open in
             if open { publishPreview = bookVM.previewPages() }
         }
+        // Paso 3 · Detalles y publicar (tablero «CrearPublicar», Keyla 1 Dic 2026).
         .fullScreenCover(isPresented: $showPlacePicker) {
-            NavigationStack {
-                RegisterTripView(onJourneyCreated: { created in
+            CrearPublicarView(
+                previewPhotos: publishPreview,
+                onBack: { showPlacePicker = false },
+                onSaveDraft: {
+                    showPlacePicker = false
+                    bookVM.exitEdit(canvasSize: canvasSize)
+                },
+                onCreated: { created in
                     showPlacePicker = false
                     bookVM.exitEdit(canvasSize: canvasSize)
                     onPublishDraft?(created)
-                }, heading: "Publica tu trip", submitTitle: "Publicar trip",
-                   previewPhotos: publishPreview,
-                   onEditPhotos: { showPlacePicker = false })
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { showPlacePicker = false } label: { Image(systemName: "chevron.left") }
-                            .accessibilityLabel("Volver")
-                    }
-                }
-            }
+                })
         }
         .alert("¿Publicar este trip?", isPresented: $showPublishConfirm) {
             Button("Publicar") {
@@ -511,18 +521,26 @@ struct TripCanvasEditorView: View {
             Button("Seguir editando", role: .cancel) {}
         } message: { Text("Tus fotos se verán en tu perfil y en Comunidad.") }
         .alert("Agrega al menos una foto", isPresented: $showNothingToPublish) {
-            Button("Agregar fotos") { showCamera = true }
+            Button("Agregar fotos") { addToSamePage = false; showCamera = true }
             Button("Cerrar", role: .cancel) {}
         }
         .photoCapture(isPresented: $showCamera, maxCount: 10) { datas in
             // Decodificar y reducir fuera del hilo principal (Keyla, 28 Nov 2026):
             // antes se hacía aquí, en el hilo de la pantalla, foto por foto.
+            let samePage = addToSamePage
+            addToSamePage = false
             let maxPx = CanvasViewModel.maxImagePx
             Task {
                 let images = await Task.detached(priority: .userInitiated) {
                     datas.compactMap { UIImage(data: $0)?.limitedToMaxDimension(maxPx) }
                 }.value
-                for img in images { vm.addPhoto(img, in: pageSize) }
+                // Una foto por página (Crear publicación · 2, «Foto 1 de 2»): la primera
+                // va a la página actual si está vacía; cada otra, a una página nueva.
+                for (i, img) in images.enumerated() {
+                    if !samePage, !(i == 0 && bookVM.editingVM.items.isEmpty) { bookVM.addPage() }
+                    bookVM.editingVM.addPhoto(img, in: pageSize)
+                }
+                refreshThumbs()
             }
         }
         .fullScreenCover(isPresented: $showFreeCrop) {
@@ -539,8 +557,8 @@ struct TripCanvasEditorView: View {
             }
         }
         .onChange(of: vm.selectedItemId) { _, id in if id == nil { activePanel = .none } }
-        .alert("Error", isPresented: .constant(vm.errorMessage != nil)) {
-            Button("OK") { vm.errorMessage = nil }
+        .alert("Aviso", isPresented: .constant(vm.errorMessage != nil)) {
+            Button("Entendido") { vm.errorMessage = nil }
         } message: { Text(vm.errorMessage ?? "") }
     }
 
@@ -549,34 +567,12 @@ struct TripCanvasEditorView: View {
     private var rightToolColumn: some View {
         VStack(spacing: 0) {
             if let selected = vm.selectedItem {
-                if selected.isSticker {
-                    IGToolBtn(icon: "photo.fill", label: "Revertir", tint: Color.teal) {
-                        activePanel = .none
-                        vm.revertToPhoto(id: selected.id)
-                    }
-                } else {
-                    // Convierte la foto en sticker (recorta el sujeto automáticamente)
-                    IGToolBtn(icon: "wand.and.stars", label: "Sticker") {
-                        activePanel = .none
-                        Task { await vm.makeSticker(id: selected.id) }
-                    }
-                }
-                toolDivider
-                IGToolBtn(icon: "square.dashed", label: "Marco", active: activePanel == .border) {
-                    withAnimation { activePanel = activePanel == .border ? .none : .border }
-                }
-                IGToolBtn(icon: "rectangle.split.2x2", label: "Diseño", active: activePanel == .layout) {
-                    withAnimation { activePanel = activePanel == .layout ? .none : .layout }
-                }
-                if !selected.isSticker {
-                    IGToolBtn(icon: "scissors", label: "Recortar") {
-                        activePanel = .none
-                        showFreeCrop = true
-                    }
-                }
                 if let id = vm.selectedItemId {
                     IGToolBtn(icon: "plus.square.on.square", label: "Copiar") { vm.duplicateItem(id: id) }
                     if !selected.isSticker {
+                        IGToolBtn(icon: "photo.fill", label: "Fondo") {
+                            vm.useAsBackground(id: id); activePanel = .none
+                        }
                         IGToolBtn(icon: "crop", label: "Bordes", active: activePanel == .edge) {
                             withAnimation { activePanel = activePanel == .edge ? .none : .edge }
                         }
@@ -599,93 +595,166 @@ struct TripCanvasEditorView: View {
         Rectangle().fill(.white.opacity(0.15)).frame(width: 28, height: 0.5).padding(.vertical, 4)
     }
 
-    // MARK: Main pill
+    // MARK: Crear publicación · 2 (tablero «CrearEditor», Keyla 1 Dic 2026)
 
-    private var mainPill: some View {
-        HStack(spacing: 0) {
-            Button { activePanel = .none; bookVM.navigateToPrevious() } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(bookVM.currentPageIndex > 0 ? .white : .white.opacity(0.25))
-                    .frame(width: 52, height: 60)
-            }
-            .buttonStyle(.plain).disabled(bookVM.currentPageIndex == 0)
-
-            pillDivider
-
-            // Un solo botón (Keyla, 28 Nov 2026): abre la cámara, que tiene la galería
-            // en la misma pantalla; se pueden juntar fotos tomadas y de la galería.
-            Button { activePanel = .none; showCamera = true } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: "photo.badge.plus").font(.system(size: 20, weight: .semibold))
-                    Text("Agregar fotos").font(.system(size: 10, weight: .medium))
-                }
-                .foregroundStyle(.white).frame(width: onPublishTrip == nil ? 136 : 92, height: 60)
-            }.buttonStyle(.plain)
-            .accessibilityLabel("Agregar fotos: tomar una foto o elegir de la galería")
-
-            if onPublishTrip != nil {
-                pillDivider
-                Button {
-                    activePanel = .none
-                    bookVM.exitEdit(canvasSize: canvasSize)
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: "tray.and.arrow.down").font(.system(size: 20, weight: .semibold))
-                        Text("Guardar").font(.system(size: 10, weight: .medium))
-                    }
-                    .foregroundStyle(.white).frame(width: 64, height: 60)
-                }.buttonStyle(.plain)
-                .accessibilityLabel("Guardar borrador y salir")
-            }
-
-            pillDivider
-
-            Button {
-                activePanel = .none
-                if onPublishTrip != nil {
-                    let hasContent = !vm.items.isEmpty || bookVM.pages.contains(where: MemoirPersistence.isPublishable)
-                    if !hasContent { showNothingToPublish = true }
-                    else if signInBeforePublish { showIdentity = true }
-                    // Borrador: la hoja del lugar con "Publicar trip" ya es la confirmación
-                    // (Keyla, 28 Nov 2026: la alerta sobraba).
-                    else if onPublishDraft != nil { showPlacePicker = true }
-                    else { showPublishConfirm = true }
-                    return
-                }
-                bookVM.exitEdit(canvasSize: canvasSize)
-                onPublish?()
-            } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: (onPublish == nil && onPublishTrip == nil) ? "checkmark.circle.fill" : "arrow.up.circle.fill")
-                        .font(.system(size: 20, weight: .semibold))
-                    Text((onPublish == nil && onPublishTrip == nil) ? "Guardar" : "Publicar")
-                        .font(.system(size: 10, weight: .semibold))
-                }
-                // Botón principal bien visible sobre la barra oscura (Keyla, 25 Nov 2026):
-                // fondo claro y texto verde, antes era verde oscuro sobre negro.
-                .foregroundStyle(Color.brand)
-                .frame(width: 72, height: 52)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .padding(.horizontal, 4)
-            }.buttonStyle(.plain)
-
-            pillDivider
-
-            Button { activePanel = .none; bookVM.navigateToNext() } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(bookVM.currentPageIndex < bookVM.pages.count - 1 ? .white : .white.opacity(0.25))
-                    .frame(width: 52, height: 60)
-            }
-            .buttonStyle(.plain).disabled(bookVM.currentPageIndex >= bookVM.pages.count - 1)
-        }
-        .background(.black.opacity(0.72), in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+    private func refreshThumbs() {
+        // Miniaturas de cada foto; la actual sale de lo que se está editando.
+        DispatchQueue.main.async { thumbs = bookVM.previewPages() }
     }
 
-    private var pillDivider: some View {
-        Rectangle().fill(.white.opacity(0.15)).frame(width: 0.5, height: 28)
+    private var thumbStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array(thumbs.enumerated()), id: \.offset) { i, img in
+                    let on = i == bookVM.currentPageIndex
+                    Button { activePanel = .none; bookVM.goToPage(i) } label: {
+                        Image(uiImage: img).resizable().scaledToFill()
+                            .frame(width: 50, height: 50).clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? .white : .clear, lineWidth: 2))
+                            .opacity(on ? 1 : 0.6)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Foto \(i + 1)\(on ? ", seleccionada" : "")")
+                }
+                Button { activePanel = .none; addToSamePage = false; showCamera = true } label: {
+                    Image(systemName: "plus").font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 50, height: 50)
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Agregar más fotos")
+            }
+            .padding(.horizontal, 16)
+        }
+        .frame(height: 50)
+        .confirmationDialog("¿Quitar esta foto?", isPresented: $confirmDeletePage, titleVisibility: .visible) {
+            Button("Quitar foto", role: .destructive) {
+                activePanel = .none
+                if bookVM.pages.count > 1 {
+                    bookVM.deletePage(at: bookVM.currentPageIndex)
+                    bookVM.enterEdit(at: bookVM.currentPageIndex)   // seguir en el editor
+                }
+                else { for it in vm.items { vm.deleteItem(id: it.id) } }
+                refreshThumbs()
+            }
+            Button("Cancelar", role: .cancel) {}
+        } message: { Text("Se quita de esta publicación. Tus fotos de la galería no cambian.") }
+        .onAppear { refreshThumbs() }
+        .onChange(of: bookVM.pages.count) { _, _ in refreshThumbs() }
+        .onChange(of: bookVM.currentPageIndex) { _, _ in refreshThumbs() }
+        .onChange(of: vm.items.count) { _, _ in refreshThumbs() }
+    }
+
+    /// La foto sobre la que actúan las herramientas: la elegida o la primera.
+    private func ensureSelection() -> UUID? {
+        if let id = vm.selectedItemId { return id }
+        let first = vm.items.first(where: { !$0.isSticker })?.id ?? vm.items.first?.id
+        vm.selectedItemId = first
+        return first
+    }
+
+    private var toolBar: some View {
+        let selected = vm.selectedItem ?? vm.items.first(where: { !$0.isSticker })
+        return HStack(spacing: 2) {
+            toolTab("face.smiling", "Stickers", on: activePanel == .stickers) {
+                withAnimation { activePanel = activePanel == .stickers ? .none : .stickers }
+            }
+            toolTab("photo.badge.plus", "Foto", on: false) {
+                activePanel = .none; addToSamePage = true; showCamera = true
+            }
+            toolTab("square.dashed", "Marco", on: activePanel == .border) {
+                guard ensureSelection() != nil else { return }
+                withAnimation { activePanel = activePanel == .border ? .none : .border }
+            }
+            toolTab("rectangle.split.2x2", "Collage", on: activePanel == .layout) {
+                withAnimation { activePanel = activePanel == .layout ? .none : .layout }
+            }
+            toolTab("crop", "Recortar", on: false) {
+                guard let id = ensureSelection(), vm.items.first(where: { $0.id == id })?.isSticker == false else { return }
+                activePanel = .none; showFreeCrop = true
+            }
+            toolTab(selected?.isSticker == true ? "photo" : "scissors",
+                    selected?.isSticker == true ? "Foto" : "Silueta", on: false) {
+                guard let id = ensureSelection(), let item = vm.items.first(where: { $0.id == id }) else { return }
+                activePanel = .none
+                if item.isSticker { vm.revertToPhoto(id: id) } else { Task { await vm.makeSticker(id: id) } }
+            }
+        }
+        .padding(.horizontal, 8)
+        .disabled(vm.items.isEmpty)
+        .opacity(vm.items.isEmpty ? 0.45 : 1)
+    }
+
+    private func toolTab(_ icon: String, _ label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button { lightHaptic.impactOccurred(); action() } label: {
+            VStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 20, weight: .medium))
+                Text(label).font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity).padding(.vertical, 8)
+            .background(on ? .white.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// «Siguiente» → Paso 3 (borrador). En los otros modos hace lo de antes.
+    private var nextButton: some View {
+        let isTrip = onPublishTrip != nil
+        let label = isTrip ? "Siguiente" : ((onPublish == nil) ? "Guardar" : "Publicar")
+        return Button {
+            activePanel = .none
+            if isTrip {
+                let hasContent = !vm.items.isEmpty || bookVM.pages.contains(where: MemoirPersistence.isPublishable)
+                if !hasContent { showNothingToPublish = true }
+                else if signInBeforePublish { showIdentity = true }
+                else if onPublishDraft != nil { showPlacePicker = true }
+                else { showPublishConfirm = true }
+                return
+            }
+            bookVM.exitEdit(canvasSize: canvasSize)
+            onPublish?()
+        } label: {
+            HStack(spacing: 8) {
+                Text(label).font(.system(size: 16, weight: .bold))
+                Image(systemName: isTrip ? "arrow.right" : "checkmark").font(.system(size: 16, weight: .bold))
+            }
+            .foregroundStyle(Color.verde900)
+            .frame(maxWidth: .infinity).frame(height: 52)
+            .background(.white, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+    }
+
+    private static let stickerTexts = ["VILLA RICA", "CAFÉ DE ALTURA", "PASCO · PERÚ", "MI TRIP"]
+
+    private var stickerPanel: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(Self.stickerTexts + [Self.todayText], id: \.self) { t in
+                    Button {
+                        lightHaptic.impactOccurred()
+                        if let img = BuddyTextSticker.render(t) { vm.addStickerImage(img, in: canvasSize) }
+                        activePanel = .none
+                    } label: {
+                        BuddyTextSticker(text: t).scaleEffect(0.8)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Sticker \(t)")
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .frame(height: 76)
+        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 20))
+        .padding(.horizontal, 12)
+    }
+
+    private static var todayText: String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "es_PE"); f.dateFormat = "d MMM yyyy"
+        return f.string(from: Date()).uppercased()
     }
 
     // MARK: Sub panels
@@ -696,6 +765,7 @@ struct TripCanvasEditorView: View {
         case .edge:   edgePanel.transition(.move(edge: .bottom).combined(with: .opacity))
         case .border: borderPanel.transition(.move(edge: .bottom).combined(with: .opacity))
         case .layout: layoutPanel.transition(.move(edge: .bottom).combined(with: .opacity))
+        case .stickers: stickerPanel.transition(.move(edge: .bottom).combined(with: .opacity))
         case .crop:   EmptyView()
         case .none:   EmptyView()
         }
@@ -1144,5 +1214,28 @@ struct EdgeShapePreview: View {
         case .diagonalTR: AnyShape(DiagonalTRShape())
         case .diagonalBL: AnyShape(DiagonalBLShape())
         }
+    }
+}
+
+
+/// Sticker de texto de Buddy: píldora blanca con el pin terracota (tablero «CrearEditor»).
+struct BuddyTextSticker: View {
+    let text: String
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "mappin.circle.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.terracotta)
+            Text(text).font(.system(size: 16, weight: .heavy)).tracking(0.5).foregroundStyle(Color.verde900)
+        }
+        .padding(.horizontal, 16).frame(height: 40)
+        .background(.white, in: Capsule())
+        .rotationEffect(.degrees(-6))
+        .padding(8)
+    }
+
+    /// Imagen del sticker para ponerla en la foto.
+    @MainActor static func render(_ text: String) -> UIImage? {
+        let r = ImageRenderer(content: BuddyTextSticker(text: text))
+        r.scale = 3
+        return r.uiImage
     }
 }

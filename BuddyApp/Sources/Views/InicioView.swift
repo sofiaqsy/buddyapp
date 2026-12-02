@@ -220,6 +220,7 @@ struct InicioView: View {
         NavigationStack(path: $navPath) {
             scrollContent
         }
+        .onChange(of: navPath.count) { _, c in AppRouter.shared.tabDepth[.inicio] = c }
         .overlay(alignment: .bottom) {
             if let msg = pioneerConfirmation {
                 HStack(spacing: Spacing.sm) {
@@ -679,7 +680,7 @@ struct InicioView: View {
                         .environmentObject(routeStore)
                 }
                 .navigationDestination(for: APIPlaceCard.self) { place in
-                    PlaceGuideMapSheet(place: place)
+                    PlaceDestination(card: place)
                 }
                 .navigationDestination(for: DestinationMapRoute.self) { route in
                     PlaceGuideMapSheet(destinationId: route.destinationId, name: route.name)
@@ -1894,9 +1895,10 @@ private struct MapPinView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Map(coordinateRegion: $region, annotationItems: [MapPin(lat: lat, lng: lng, name: name)]) { pin in
-                MapMarker(coordinate: pin.coordinate, tint: Color.brand)
-            }
+            BuddyMap(
+                camera: Binding(get: { .region(region) }, set: { if let r = $0.region { region = r } }),
+                pins: [.marker(id: "destino", coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng), label: name)]
+            )
             .ignoresSafeArea(edges: .top)
 
             // Chip con el nombre del destino sobre el mapa
@@ -2720,14 +2722,19 @@ struct StoryViewerSheet: View {
     var onShowing: (String) -> Void = { _ in }
     /// Con zoom no se cambia de trip ni se cierra al arrastrar: se mira la foto.
     @State private var zoomed = false
+    @State private var commentsFor: APIJourney? = nil
+    /// Abrir ya con los comentarios arriba (ícono de chat de la tarjeta).
+    var startWithComments = false
 
     /// Una sola publicación (como antes).
     init(journey: APIJourney) { self.init(journeys: [journey], start: journey) }
 
     /// Con miniatura de origen (zoom nativo en iOS 18+).
-    init(journeys: [APIJourney], start: APIJourney, systemDismiss: Bool, onShowing: @escaping (String) -> Void = { _ in }) {
+    init(journeys: [APIJourney], start: APIJourney, systemDismiss: Bool, startWithComments: Bool = false,
+         onShowing: @escaping (String) -> Void = { _ in }) {
         self.init(journeys: journeys, start: start)
         self.systemDismiss = systemDismiss
+        self.startWithComments = startWithComments
         self.onShowing = onShowing
     }
 
@@ -2768,35 +2775,80 @@ struct StoryViewerSheet: View {
             photos
                 .offset(drag)
                 .scaleEffect(PhotoDismissPhysics.scale(forDrag: drag.height))
+                // Con comentarios abiertos la foto sube y se achica: sigue a la vista.
+                .scaleEffect(commentsFor != nil ? 0.42 : 1)
+                .offset(y: commentsFor != nil ? -205 : 0)
 
             VStack(spacing: 0) {
                 topBar
                 Spacer()
-                // Me gusta y Guardar (Keyla, 29 Nov 2026). No en la vista previa de publicar.
-                if showsReactions {
-                    HStack { Spacer(); TripReactionButtons(journey: journey, onDark: true) }
-                        .padding(.horizontal, Spacing.edge)
-                        .shadow(color: .black.opacity(0.4), radius: 6)
-                        .id("react-\(journey.id)")
+                // Rediseño «Comunidad · Foto completa» (Keyla, 1 Dic 2026): texto con
+                // título en negrita, lugares etiquetados y la fila de acciones.
+                VStack(alignment: .leading, spacing: 10) {
+                    let title = journey.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let desc = journey.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if !title.isEmpty || !desc.isEmpty {
+                        (Text(title.isEmpty ? "" : title + (desc.isEmpty ? "" : ". ")).font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                         + Text(desc).font(.system(size: 15)).foregroundColor(.white.opacity(0.92)))
+                            .lineLimit(4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if let tags = journey.spotNames, !tags.isEmpty {
+                        TagFlow(spacing: 8) {
+                            ForEach(tags, id: \.self) { t in
+                                HStack(spacing: 6) {
+                                    Image(systemName: "mappin.and.ellipse").font(.system(size: 12, weight: .semibold))
+                                    Text(t).font(.system(size: 13, weight: .medium))
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12).frame(height: 34)
+                                .background(.white.opacity(0.14), in: Capsule())
+                            }
+                        }
+                    }
+                    if showsReactions {
+                        HStack {
+                            TripReactionButtons(journey: journey, onDark: true)
+                            // Comentarios (migración 047).
+                            Button { Haptic.light(); withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { commentsFor = journey } } label: {
+                                Image(systemName: "bubble.left").font(.system(size: 20, weight: .medium))
+                                    .foregroundStyle(.white).frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("Comentarios")
+                            Spacer()
+                            ShareLink(item: "Trip de \(authorName) en \(destName) — en Buddy") {
+                                Image(systemName: "square.and.arrow.up").font(.system(size: 20, weight: .medium))
+                                    .foregroundStyle(.white).frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("Compartir")
+                        }
+                        .padding(.top, 6)
+                        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.14)).frame(height: 1) }
+                    }
                 }
-                // Descripción del trip (Keyla, 28 Nov 2026), sobre las miniaturas.
-                if let d = journey.description?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty {
-                    Text(d)
-                        .font(BT.subhead).foregroundStyle(.white)
-                        .lineLimit(4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, Spacing.edge)
-                        .padding(.top, 40)
-                        .padding(.bottom, thumbs.count > 1 ? 0 : 16)
-                        .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom))
-                        .id("desc-\(journey.id)")
-                }
+                .padding(.horizontal, Spacing.edge)
+                .padding(.top, 40)
+                .padding(.bottom, thumbs.count > 1 ? 0 : 16)
+                .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
+                .id("info-\(journey.id)")
                 if thumbs.count > 1 { thumbStrip }
             }
             .opacity(chrome)
             .allowsHitTesting(!zoomed)
             .animation(.easeInOut(duration: 0.2), value: zoomed)
         }
+        // Comentarios: el panel blanco sube desde abajo sobre la foto, sin abrir
+        // otra pantalla (Keyla, 1 Dic 2026). Bajarlo vuelve a la foto completa.
+        .overlay(alignment: .bottom) {
+            if let j = commentsFor {
+                TripCommentsView(journey: j, embedded: true,
+                                 onClose: { withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { commentsFor = nil } })
+                    .id(j.id)
+                    .transition(.move(edge: .bottom))
+                    .ignoresSafeArea(.container, edges: .bottom)
+            }
+        }
+        .interactiveDismissDisabled(commentsFor != nil)
         .statusBarHidden(hidesStatusBar)
         // Fondo transparente: al arrastrar se ve la pantalla de abajo.
         .presentationBackground(.clear)
@@ -2806,12 +2858,12 @@ struct StoryViewerSheet: View {
         .simultaneousGesture(
             DragGesture(minimumDistance: 15)
                 .onChanged { v in
-                    guard !zoomed, !systemDismiss, v.translation.height > 0,
+                    guard commentsFor == nil, !zoomed, !systemDismiss, v.translation.height > 0,
                           abs(v.translation.height) > abs(v.translation.width) || drag != .zero else { return }
                     drag = v.translation
                 }
                 .onEnded { v in
-                    guard !zoomed else { return }
+                    guard commentsFor == nil, !zoomed else { return }
                     let vertical = abs(v.translation.height) > abs(v.translation.width) * 1.5
                     if vertical, v.translation.height < -90 { jumpPublication(1); return }
                     guard !systemDismiss, drag != .zero else { return }
@@ -2828,6 +2880,9 @@ struct StoryViewerSheet: View {
             if !positioned {
                 current = pages.firstIndex(where: { $0.j == startIndex }) ?? 0
                 positioned = true
+            }
+            if startWithComments, commentsFor == nil, journeys.indices.contains(startIndex) {
+                commentsFor = journeys[startIndex]
             }
         }
         .task { await loadThumbs() }
@@ -2931,10 +2986,17 @@ struct StoryViewerSheet: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(authorName).font(BT.footnoteBold).foregroundStyle(.white)
                         .id(journey.id)
-                    Text(thumbs.count > 1 ? "\(destName) · \(photoIndex + 1) de \(thumbs.count)" : destName)
+                    Text([destName, RelativeAgo.text(journey.createdAt),
+                          thumbs.count > 1 ? "\(photoIndex + 1) de \(thumbs.count)" : nil]
+                            .compactMap { $0 }.joined(separator: " · "))
                         .font(BT.caption1).foregroundStyle(.white.opacity(0.75))
                 }
                 Spacer()
+                // Seguir (rediseño): no en mi propio trip ni para invitados.
+                if showsReactions, Session.isVerified, let uid = journey.users?.id,
+                   uid.lowercased() != Session.travelerId?.lowercased() {
+                    ViewerFollowButton(travelerId: uid)
+                }
                 Button { closeSmoothly() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
@@ -3881,7 +3943,12 @@ struct HomeRowsView: View {
           ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    hero(topInset: geo.safeAreaInsets.top, width: geo.size.width)
+                    // Encabezado verde del rediseño (Keyla, 1 Dic 2026): sin foto de portada.
+                    HomeHeader(topInset: geo.safeAreaInsets.top, placeName: placeName ?? "Villa Rica",
+                               slogan: heroSlogan, locationLabel: locationLabel,
+                               onTapLocation: tapLocationPill) { searchField }
+                        // Al subir, una franja tapa la hora para que el contenido no se lea debajo.
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { heroScroll = $0 }
                         .id("inicioTop")
 
                     if !query.isEmpty {
@@ -3896,35 +3963,10 @@ struct HomeRowsView: View {
                         if cards.isEmpty {
                             emptyState
                         } else {
-                            // Sin "Explora por categoría" (Keyla, 23 Nov 2026: innecesaria).
-                            // Orden (Keyla, 24 Nov 2026): Lugares turísticos primero y en grande;
-                            // Cerca de ti baja al lugar de los turísticos, con tarjetas altas.
-                            if !touristPlaces.isEmpty {
-                                row(title: "Lugares turísticos", subtitle: "Cataratas, miradores y naturaleza",
-                                    items: rotated(touristPlaces), large: true, category: nil)
-                            }
-                            if !localProducts.isEmpty { productsRow }
-                            if !nearby.isEmpty {
-                                row(title: userInVillaRica ? "Cerca de ti" : "En el centro de Villa Rica",
-                                    subtitle: userInVillaRica ? "Lugares a pocos minutos" : "Lugares cerca de la Plaza",
-                                    items: nearby, large: false, category: Self.nearbyRoute, capsuleAction: true, tall: true, showsDistance: true)
-                            }
-                            // Después de Cerca de ti (Keyla, 28 Nov 2026).
-                            if !localServices.isEmpty { servicesRow }
-                            // Sin filas por categoría (Keyla, 23 Nov 2026).
-                            // Siempre al final: una mezcla de todos los lugares de
-                            // la zona, en orden rotativo.
-                            // Sin repetir lo que ya está en Cerca de ti (Keyla, 24 Nov 2026).
-                            let nearbyIds = Set(nearby.map(\.id))
-                            let more = rotated(local.filter { !nearbyIds.contains($0.id) })
-                            if !more.isEmpty {
-                                row(title: "Más para descubrir", subtitle: "Una selección de lugares de Villa Rica",
-                                    items: more, large: false, category: nil, tall: true)
-                            }
+                            redesignedSections
                         }
                     }
                 }
-                .padding(.bottom, Spacing.lg)
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
@@ -3941,7 +3983,7 @@ struct HomeRowsView: View {
             // El área segura que reserva ContentView para la barra flotante no
             // llega a este ScrollView (probado en el simulador: el último lugar
             // quedaba debajo), así que el Home reserva el alto de la barra aquí.
-            .contentMargins(.bottom, 96, for: .scrollContent)
+            .contentMargins(.bottom, 0, for: .scrollContent)
             // Tocar Inicio otra vez sube al principio, como Comunidad (Keyla, 24 Nov 2026).
             .onChange(of: reshuffleToken) { _, _ in
                 withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo("inicioTop", anchor: .top) }
@@ -3949,6 +3991,27 @@ struct HomeRowsView: View {
           }
         }
         .background(Color.canvas)
+        .fullScreenCover(isPresented: $showBuscar) {
+            BuscarView(categories: shortcutItems, touristPlaces: touristPlaces, businesses: local,
+                       products: localProducts + localServices,
+                       onOpenCategory: { openListado($0) }, onOpenPlace: onOpenPlace,
+                       onOpenProduct: { t in
+                           ProductFocus.set(spotId: t.card.id, productId: t.product.id, presentationId: t.pres?.id)
+                           onOpenPlace(t.card)
+                       })
+        }
+        .background {
+            // Segunda pantalla completa en otra vista (SwiftUI no deja dos en la misma).
+            Color.clear.fullScreenCover(item: $listado) { route in
+                ListadoView(route: route,
+                            places: route.title == "Negocios" && route.category == nil ? local : allPlaces,
+                            onOpenPlace: onOpenPlace,
+                            onOpenSearch: {
+                                listado = nil
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showBuscar = true }
+                            })
+            }
+        }
     }
 
     // ── Piezas ─────────────────────────────────────────────────────
@@ -4017,35 +4080,27 @@ struct HomeRowsView: View {
         .padding(.bottom, 26)
     }
 
+    /// El buscador de Inicio abre la pantalla Buscar (rediseño, Keyla 1 Dic 2026).
     private var searchField: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(Color.inkMuted)
-                .accessibilityHidden(true)
-            TextField("¿Qué quieres descubrir?", text: $query)
-                .focused($searchFocused)
-                .frame(maxHeight: .infinity)
-                .task(id: query) { await loadProductHits(query) }
-                .font(BT.body)
-                .foregroundStyle(Color.ink)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(Color.inkFaint)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Borrar búsqueda")
+        Button { showBuscar = true } label: {
+            HStack(spacing: 10) {
+                Text("¿Qué quieres descubrir?")
+                    .font(BT.body)
+                    .foregroundStyle(Color.inkFaint)
+                Spacer(minLength: 0)
+                BuddyIcon(name: .buscar, size: 20, color: .white, duotone: false)
+                    .frame(width: 44, height: 44)
+                    .background(Color.verde900, in: Circle())
             }
+            .padding(.leading, 22).padding(.trailing, 6)
+            .frame(height: 56)
+            .background(Color.surface, in: Capsule())
+            .contentShape(Capsule())
+            .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
         }
-        .padding(.horizontal, 16)
-        .frame(height: 52)
-        .background(Color.surface, in: Capsule())
-        .contentShape(Capsule())
-        // Un toque en cualquier parte de la barra abre el teclado (Keyla, 25 Nov 2026).
-        .onTapGesture { searchFocused = true }
-        .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
+        .buttonStyle(.pressable)
+        .accessibilityLabel("Buscar")
+        .accessibilityHint("Abre la búsqueda de lugares, negocios y productos")
     }
 
     @ViewBuilder private var searchSection: some View {
@@ -4195,6 +4250,202 @@ struct HomeRowsView: View {
         }
     }
 
+    // ── Inicio rediseñado (Keyla, 1 Dic 2026) ──────────────────────
+
+    @ObservedObject private var cityResolver = UserCityResolver.shared
+    @State private var showBuscar = false
+    @State private var listado: ListadoRoute? = nil
+
+    /// Todos los lugares de la zona sin repetir (turísticos primero).
+    private var allPlaces: [APIPlaceCard] {
+        var seen = Set<String>(); var out: [APIPlaceCard] = []
+        for c in touristPlaces + local where seen.insert(c.id.lowercased()).inserted { out.append(c) }
+        return out
+    }
+
+    /// Todo lo que lista lugares abre el mismo Listado (Keyla, 1 Dic 2026).
+    private func openListado(_ category: String?) {
+        if category == Self.nearbyRoute || category == nil {
+            listado = ListadoRoute(title: "Negocios", subtitle: "Fincas, tostadurías y tiendas que puedes visitar.")
+        } else {
+            listado = ListadoRoute(title: category!, subtitle: "Lugares de Villa Rica", category: category)
+        }
+    }
+    @State private var serviceFilter: String? = nil
+
+    private var locationLabel: String {
+        guard let me = LocationService.current?.userLocation else { return "Activa tu ubicación" }
+        if userInVillaRica { return "Estás en Villa Rica" }
+        cityResolver.resolve(me)
+        return cityResolver.city.map { "Estás en \($0)" } ?? "Tu ubicación"
+    }
+
+    private func tapLocationPill() {
+        // Sin ubicación: pedirla. Con ubicación: el Inicio ya es de Villa Rica.
+        if LocationService.current?.userLocation == nil { LocationService.current?.requestPermission() }
+    }
+
+    /// Accesos por categoría: solo categorías que tienen lugares, en el orden del diseño.
+    private var shortcutItems: [(name: String, icon: BuddyIconName)] {
+        let order: [BuddyIconName] = [.miradores, .cataratas, .fincas, .tostadurias, .cafeterias, .hospedaje,
+                                      .naturaleza, .restaurantes, .productos, .artesania, .transporte, .eventos]
+        var byIcon: [BuddyIconName: String] = [:]
+        for c in touristPlaces + local {
+            guard let cat = c.category, let ic = CategoryIcon.buddyIcon(for: cat), byIcon[ic] == nil else { continue }
+            byIcon[ic] = cat
+        }
+        return order.compactMap { ic in byIcon[ic].map { (name: $0, icon: ic) } }
+    }
+
+    private var serviceTypes: [String] {
+        var seen = Set<String>(); var out: [String] = []
+        for t in localServices { if let c = t.card.category, !c.isEmpty, seen.insert(c).inserted { out.append(c) } }
+        return out
+    }
+
+    @ViewBuilder private var redesignedSections: some View {
+        let nearbyIds = Set(nearby.map(\.id))
+        let more = rotated(local.filter { !nearbyIds.contains($0.id) })
+        let shortcuts = shortcutItems
+        if !shortcuts.isEmpty {
+            CategoryShortcutRow(items: shortcuts) { openListado($0) }
+        }
+        if !touristPlaces.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                HomeSectionHeader(eyebrow: "Visita", title: "Lugares turísticos",
+                                  subtitle: "Cataratas, miradores y naturaleza")
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(rotated(touristPlaces)) { card in
+                            Button { onOpenPlace(card) } label: { TouristCard(card: card) }
+                                .buttonStyle(.pressable)
+                        }
+                    }
+                    .padding(.horizontal, Spacing.edge)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+        // Hoja blanca: negocios, servicios y más para descubrir.
+        VStack(alignment: .leading, spacing: 36) {
+            if !nearby.isEmpty {
+                VStack(alignment: .leading, spacing: 14) {
+                    HomeSectionHeader(eyebrow: "Visita", title: "Negocios",
+                                      subtitle: userInVillaRica ? "Fincas, tostadurías y tiendas cerca de ti"
+                                                                : "Fincas, tostadurías y tiendas que puedes visitar",
+                                      onSeeAll: { openListado(Self.nearbyRoute) })
+                    VStack(spacing: 10) {
+                        ForEach(nearby.prefix(4)) { card in
+                            Button { onOpenPlace(card) } label: { BusinessRow(card: card) }
+                                .buttonStyle(.pressable)
+                        }
+                    }
+                    .padding(.horizontal, Spacing.edge)
+                }
+            }
+            if !localServices.isEmpty {
+                VStack(alignment: .leading, spacing: 14) {
+                    HomeSectionHeader(eyebrow: "Contrata", title: "Servicios locales",
+                                      subtitle: "Transporte, guías, mecánica, traductores y más")
+                    let types = serviceTypes
+                    if types.count > 1 {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 8) {
+                                ForEach(types, id: \.self) { t in
+                                    FilterChip(title: t, category: t, selected: serviceFilter == t) {
+                                        Haptic.select()
+                                        serviceFilter = serviceFilter == t ? nil : t
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, Spacing.edge)
+                        }
+                        .scrollIndicators(.hidden)
+                    }
+                    VStack(spacing: 10) {
+                        ForEach(localServices.filter { serviceFilter == nil || $0.card.category == serviceFilter }.prefix(4)) { t in
+                            Button {
+                                ProductFocus.set(spotId: t.card.id, productId: t.product.id, presentationId: t.pres?.id)
+                                onOpenPlace(t.card)
+                            } label: { ServiceRow(tile: t) }
+                            .buttonStyle(.pressable)
+                            .overlay(alignment: .topLeading) { SaveProductButton(product: SavedProduct(tile: t)) }
+                        }
+                    }
+                    .padding(.horizontal, Spacing.edge)
+                }
+            }
+            if !more.isEmpty {
+                VStack(alignment: .leading, spacing: 14) {
+                    // Antetítulo que acompaña al título y fila horizontal (Keyla, 1 Dic 2026).
+                    HomeSectionHeader(eyebrow: "También", title: "Descubre más negocios",
+                                      subtitle: "Una selección distinta cada vez")
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: 12) {
+                            ForEach(more) { card in
+                                Button { onOpenPlace(card) } label: { DiscoverGridCard(card: card).frame(width: 170) }
+                                    .buttonStyle(.pressable)
+                            }
+                        }
+                        .padding(.horizontal, Spacing.edge)
+                    }
+                    .scrollIndicators(.hidden)
+                }
+            }
+        }
+        .padding(.top, 32)
+        .padding(.bottom, 40)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
+        .padding(.top, 16)
+        // Productos locales: los productos de los negocios, sobre verde (textos de Keyla, 1 Dic 2026).
+        if !localProducts.isEmpty {
+            VStack(alignment: .leading, spacing: 16) {
+                HomeSectionHeader(eyebrow: "Compra", title: "Productos locales",
+                                  subtitle: "Directo de quien lo produce", onDark: true)
+                HStack(spacing: 8) {
+                    ClaimPill(text: "Sin intermediarios")
+                    ClaimPill(text: "Precio local")
+                }
+                .padding(.horizontal, Spacing.edge)
+                Text("Lo compras directo a quien lo cultiva o lo hace, a su precio real.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.verde300)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Spacing.edge)
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(localProducts) { t in
+                            Button {
+                                ProductFocus.set(spotId: t.card.id, productId: t.product.id, presentationId: t.pres?.id)
+                                onOpenPlace(t.card)
+                            } label: { SourceProductCard(tile: t) }
+                            .buttonStyle(.pressable)
+                            .accessibilityHint("Abre \(t.card.name)")
+                            // Guardar desde Inicio (Yo · Guardados, 1 Dic 2026).
+                            .overlay(alignment: .topTrailing) { SaveProductButton(product: SavedProduct(tile: t)) }
+                        }
+                    }
+                    .padding(.horizontal, Spacing.edge)
+                }
+                .scrollIndicators(.hidden)
+                .id(reshuffleToken)
+            }
+            .padding(.top, 32)
+            .padding(.bottom, 120)   // aire para la barra flotante
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.verde900, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
+            // Al estirar hacia arriba al final, debajo sigue el verde y no aparece
+            // el fondo claro (Keyla, 1 Dic 2026).
+            .background(alignment: .bottom) {
+                Color.verde900.frame(height: 1200).offset(y: 1200).allowsHitTesting(false)
+            }
+            .padding(.top, -28)
+        } else {
+            Color.white.frame(height: 96)
+        }
+    }
+
     private var productsRow: some View {
         VStack(alignment: .leading, spacing: 12) {
             rowHeader("Productos locales", subtitle: "De los negocios de Villa Rica", category: nil,
@@ -4247,11 +4498,10 @@ struct HomeRowsView: View {
                            icon: String? = nil, capsuleAction: Bool = false) -> some View {
         HStack(alignment: .center, spacing: 12) {
             if let icon {
-                Image(systemName: icon)
-                    .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(Color.brand)
+                // Ícono propio de Buddy cuando existe (Iconografía v2, 1 Dic 2026).
+                GlyphIcon(symbol: icon, size: 24)
                     .frame(width: 40, height: 40)
-                    .background(Color.paleSage, in: RoundedRectangle(cornerRadius: 12))
+                    .background(Color.salvia50, in: RoundedRectangle(cornerRadius: 12))
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -4353,7 +4603,11 @@ struct HomePlaceCard: View {
     /// Mismo radio en todas las tarjetas de lugar, menos curvo (Keyla, 20 Nov 2026).
     private var corner: CGFloat { 10 }
 
-    private var distanceText: String? {
+    private var distanceText: String? { Self.realDistance(card) }
+
+    /// Distancia desde la ubicación REAL del usuario ("A 796 m"); nil sin ubicación.
+    /// La usan todas las tarjetas de Inicio (también las del rediseño).
+    static func realDistance(_ card: APIPlaceCard) -> String? {
         // Solo con la ubicación real del usuario (Keyla, 29 Nov 2026): sin ubicación
         // no hay chip; nunca se muestra la distancia medida desde el centro.
         guard let u = LocationService.current?.userLocation, let la = card.lat, let lo = card.lng else { return nil }
@@ -4388,19 +4642,9 @@ struct HomePlaceCard: View {
                         .padding(10)
                 // Distancia solo en "Cerca de ti" (las tarjetas grandes).
                 } else if large || showsDistance, let d = distanceText {
-                    HStack(spacing: 5) {
-                        LocationPinShape()
-                            .fill(Color.brand, style: FillStyle(eoFill: true))
-                            .frame(width: 11, height: 14)
-                            .accessibilityHidden(true)
-                        Text(d.replacingOccurrences(of: "A ", with: ""))
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Color.ink)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(Color.surface, in: Capsule())
-                    .padding(10)
+                    // Etiqueta del rediseño (Keyla, 1 Dic 2026).
+                    DistanceTag(text: d.replacingOccurrences(of: "A ", with: ""))
+                        .padding(10)
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -4411,11 +4655,7 @@ struct HomePlaceCard: View {
                     .minimumScaleFactor(0.85)
                 if showsCategory, let cat = card.category, !cat.isEmpty {
                     HStack(spacing: 6) {
-                        Image(systemName: CategoryIcon.symbol(for: cat))
-                            .font(.system(size: 12, weight: .regular))
-                            .foregroundStyle(Color.brand)
-                            .frame(width: 16)
-                            .accessibilityHidden(true)
+                        CategoryGlyph(category: cat, size: 16, color: .inkMuted)
                         Text(cat)
                             .font(BT.caption1)
                             .foregroundStyle(Color.inkMuted)
@@ -4527,6 +4767,43 @@ enum CategoryIcon {
         ]
         return rules.first { r in r.keys.contains { n.contains($0) } }?.symbol ?? "ellipsis"
     }
+
+    /// Ícono propio de Buddy (Iconografía v2, Keyla 1 Dic 2026) para una categoría.
+    /// nil = aún no tiene dibujo: se usa el SF Symbol de `symbol(for:)`.
+    static func buddyIcon(for category: String) -> BuddyIconName? {
+        let n = category.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .init(identifier: "es"))
+        let rules: [(keys: [String], icon: BuddyIconName)] = [
+            (["finca"], .fincas),
+            (["tostad"], .tostadurias),
+            (["cafe"], .cafeterias),
+            (["restaur", "comida"], .restaurantes),
+            (["hosped", "aloja", "hotel", "hostal"], .hospedaje),
+            (["tienda", "producto"], .productos),
+            (["transport", "taxi", "vehicul"], .transporte),
+            (["catarat"], .cataratas),
+            (["mirador"], .miradores),
+            (["natur", "lago", "laguna", "sendero"], .naturaleza),
+            (["evento", "festiv"], .eventos),
+            (["artesan"], .artesania),
+        ]
+        return rules.first { r in r.keys.contains { n.contains($0) } }?.icon
+    }
+
+    /// Igual, a partir de un SF Symbol ya elegido (pines que guardan solo el símbolo).
+    static func buddyIcon(forSymbol symbol: String) -> BuddyIconName? {
+        switch symbol {
+        case "tree": return .fincas
+        case "flame": return .tostadurias
+        case "cup.and.saucer": return .cafeterias
+        case "fork.knife": return .restaurantes
+        case "bed.double": return .hospedaje
+        case "bag": return .productos
+        case "car": return .transporte
+        case "leaf": return .naturaleza
+        case "calendar": return .eventos
+        default: return nil
+        }
+    }
 }
 
 /// Insignia de categoría: círculo pale sage de 44 pt con el símbolo en forest.
@@ -4536,14 +4813,10 @@ struct CategoryIconBadge: View {
     var diameter: CGFloat = 44
 
     var body: some View {
-        Image(systemName: CategoryIcon.symbol(for: category))
-            .symbolRenderingMode(.monochrome)
-            .font(.system(size: diameter * 0.4, weight: .regular))
-            .imageScale(.medium)
-            .foregroundStyle(Color.brand)
-            .frame(width: diameter * 0.6, height: diameter * 0.6)
+        // Íconos propios de Buddy sobre salvia 50 (Keyla, 1 Dic 2026).
+        CategoryGlyph(category: category, size: diameter * 0.55)
             .frame(width: diameter, height: diameter)
-            .background(Color.paleSage, in: Circle())
+            .background(Color.salvia50, in: Circle())
             .accessibilityHidden(true)
     }
 }
@@ -4609,5 +4882,24 @@ enum StoryPages {
             else { for p in 0..<n { out.append(.init(j: j, p: p, url: url(j, p))) } }
         }
         return out
+    }
+}
+
+
+/// «Seguir» en el visor oscuro: borde blanco, sin fondo (diseño «Foto completa»).
+struct ViewerFollowButton: View {
+    let travelerId: String
+    @ObservedObject private var store = FollowStore.shared
+    var body: some View {
+        let on = store.isFollowing(travelerId)
+        Button { Haptic.select(); Task { await store.toggle(travelerId) } } label: {
+            Text(on ? "Siguiendo" : "Seguir").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 14).frame(height: 34)
+                .background(on ? Color.white.opacity(0.18) : .clear, in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.5), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(on ? "Siguiendo. Toca para dejar de seguir" : "Seguir")
+        .task { if !store.loaded { await store.load() } }
     }
 }

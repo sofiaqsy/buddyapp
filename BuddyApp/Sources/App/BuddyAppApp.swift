@@ -11,6 +11,7 @@ struct BuddyAppApp: App {
 
     init() {
         UITabBar.appearance().isHidden = true
+        GoogleMapsConfig.start()
         // Toca el cronómetro acá para que su cero sea el arranque de verdad y
         // no la primera vez que alguien lo consulta.
         _ = Cronometro.arranque

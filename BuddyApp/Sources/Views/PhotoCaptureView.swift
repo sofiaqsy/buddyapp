@@ -11,6 +11,9 @@ struct PhotoCaptureView: View {
     var maxCount: Int = 1
     let onPick: ([Data]) -> Void
     @Environment(\.dismiss) private var dismiss
+    /// Si se da, cierra con esto en vez de dismiss (cámara incrustada, Nuevo trip).
+    var onClose: (() -> Void)? = nil
+    private func close() { if let onClose { onClose() } else { dismiss() } }
     @StateObject private var camera = CameraModel()
     @State private var galleryItems: [PhotosPickerItem] = []
     @State private var loadingGallery = false
@@ -50,20 +53,36 @@ struct PhotoCaptureView: View {
 
             VStack {
                 HStack {
-                    Button { if shots.isEmpty { dismiss() } else { confirmDiscard = true } } label: {
+                    Button { if shots.isEmpty { close() } else { confirmDiscard = true } } label: {
                         Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
                             .frame(width: 44, height: 44).background(.black.opacity(0.35), in: Circle())
                     }
-                    .accessibilityLabel("Cerrar")
+                    .accessibilityLabel("Cancelar")
                     Spacer()
-                    if !shots.isEmpty {
-                        Button { finish([]) } label: {
-                            Text("Listo (\(shots.count))").font(BT.footnoteBold).foregroundStyle(Color.ink)
-                                .padding(.horizontal, 18).frame(height: 44).background(.white, in: Capsule())
+                    if camera.state == .running {
+                        Button { Haptic.select(); camera.flashOn.toggle() } label: {
+                            Image(systemName: camera.flashOn ? "bolt.fill" : "bolt.slash")
+                                .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                                .frame(width: 44, height: 44).background(.black.opacity(0.35), in: Circle())
                         }
-                        .accessibilityLabel("Listo, \(shots.count) fotos")
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        .accessibilityLabel(camera.flashOn ? "Flash encendido" : "Flash apagado")
                     }
+                    Spacer()
+                    // «Siguiente» con el número de fotos elegidas (antes «Listo»).
+                    Button { finish([]) } label: {
+                        HStack(spacing: 6) {
+                            Text(continuous ? "Siguiente" : "Listo").font(.system(size: 15, weight: .bold))
+                            if !shots.isEmpty {
+                                Text("\(shots.count)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                                    .frame(minWidth: 22, minHeight: 22).background(Color.verde900, in: Circle())
+                            }
+                        }
+                        .foregroundStyle(Color.verde900)
+                        .padding(.horizontal, 18).frame(height: 44).background(.white, in: Capsule())
+                    }
+                    .disabled(shots.isEmpty)
+                    .opacity(shots.isEmpty ? 0.45 : 1)
+                    .accessibilityLabel("Siguiente, \(shots.count) fotos")
                 }
                 .padding(.horizontal, 16).padding(.top, 8)
                 Spacer()
@@ -71,22 +90,30 @@ struct PhotoCaptureView: View {
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                ForEach(shots) { shot in
+                                ForEach(Array(shots.enumerated()), id: \.element.id) { i, shot in
                                     ZStack(alignment: .topTrailing) {
                                         Image(uiImage: shot.thumb).resizable().scaledToFill()
-                                            .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 10))
+                                            .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 14))
+                                            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white, lineWidth: 2))
+                                            .overlay(alignment: .topLeading) {
+                                                Text("\(i + 1)").font(.system(size: 11, weight: .heavy)).foregroundStyle(.white)
+                                                    .frame(width: 20, height: 20).background(Color.verde900, in: Circle()).padding(4)
+                                            }
                                         Button { withAnimation(.snappy(duration: 0.2)) { shots.removeAll { $0.id == shot.id } } } label: {
                                             Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
                                                 .frame(width: 22, height: 22).background(.black.opacity(0.6), in: Circle())
                                         }
                                         .padding(3)
-                                        .accessibilityLabel("Quitar foto")
+                                        .accessibilityLabel("Quitar foto \(i + 1)")
                                     }
                                     .id(shot.id)
                                     .transition(.scale(scale: 0.4).combined(with: .opacity))
                                 }
+                                Text("\(shots.count) de \(maxCount) fotos").font(.system(size: 12))
+                                    .foregroundStyle(.white.opacity(0.9)).shadow(color: .black.opacity(0.6), radius: 3)
+                                    .padding(.leading, 4)
                             }
-                            .padding(.horizontal, 24).padding(.top, 8)
+                            .padding(.horizontal, 16).padding(.top, 8)
                         }
                         .onChange(of: shots.count) { _, _ in
                             if let last = shots.last { withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(last.id, anchor: .trailing) } }
@@ -139,7 +166,7 @@ struct PhotoCaptureView: View {
         }
         .animation(.snappy(duration: 0.2), value: shots.count)
         .confirmationDialog("¿Descartar \(shots.count == 1 ? "la foto" : "las \(shots.count) fotos")?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("Descartar", role: .destructive) { shots = []; dismiss() }
+            Button("Descartar", role: .destructive) { shots = []; close() }
             Button("Seguir tomando fotos", role: .cancel) {}
         }
         .photosPicker(isPresented: $showGallery, selection: $galleryItems, maxSelectionCount: max(1, remaining), matching: .images)
@@ -159,7 +186,7 @@ struct PhotoCaptureView: View {
                     shots.append(CapturedShot(data: data, thumb: thumb))
                     if shots.count >= maxCount { finish([]) }
                 } else {
-                    onPick([data]); dismiss()
+                    onPick([data]); close()
                 }
             }
             await camera.start()
@@ -209,7 +236,7 @@ struct PhotoCaptureView: View {
         let all = shots.map(\.data) + extra
         shots = []
         if !all.isEmpty { onPick(all) }
-        dismiss()
+        close()
     }
 
     /// Carga una foto de la galería: primero como datos y, si no se puede leer
@@ -270,6 +297,8 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
     @Published var state: State = .starting
     /// true solo mientras el sensor toma la foto; el procesamiento no bloquea la siguiente.
     @Published var capturing = false
+    /// Flash del disparo (tablero «Crear publicación · Elegir fotos», 1 Dic 2026).
+    @Published var flashOn = false
     /// Foto lista: JPEG (máx. 1600 px) y miniatura para la tira.
     var onShot: ((Data, UIImage) -> Void)?
     private let processing = DispatchQueue(label: "buddy.camera.processing", qos: .userInitiated)
@@ -344,6 +373,7 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
         let settings = AVCapturePhotoSettings()
         // Prioriza la rapidez del disparo sin bajar del equilibrio estándar.
         settings.photoQualityPrioritization = output.maxPhotoQualityPrioritization == .quality ? .balanced : output.maxPhotoQualityPrioritization
+        if flashOn, output.supportedFlashModes.contains(.on) { settings.flashMode = .on }
         output.capturePhoto(with: settings, delegate: self)
     }
 

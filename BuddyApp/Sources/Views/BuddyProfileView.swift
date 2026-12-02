@@ -807,39 +807,33 @@ struct BuddyGuideMapSheet: View {
 
     var body: some View {
         ZStack {
-            Map(position: $camera) {
-                ForEach(places) { place in
-                    Annotation("", coordinate: place.coordinate) {
-                        PlacePin(place: place, isSelected: selectedPlace?.id == place.id)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                            .onTapGesture {
-                                guard !editMode || inCrosshair else { return }
-                                Haptic.select()
-                                withAnimation(.spring(response: 0.3)) {
-                                    selectedPlace = selectedPlace?.id == place.id ? nil : place
-                                }
-                            }
-                            .accessibilityLabel(place.name)
+            BuddyMap(
+                camera: $camera,
+                pins: places.map { place in
+                    BuddyMapPin(id: place.id.uuidString, coordinate: place.coordinate, accessibilityLabel: place.name, anchor: .bottom) { selected in
+                        PlacePin(place: place, isSelected: selected)
                     }
-                    .annotationTitles(.hidden)
-                }
-            }
-            .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
-            .mapControls { EmptyView() }
-            .ignoresSafeArea()
-            .onMapCameraChange { ctx in currentCenter = ctx.region.center }
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                },
+                selectedId: selectedPlace?.id.uuidString,
+                onTapPin: { id in
+                    guard !editMode || inCrosshair, let place = places.first(where: { $0.id.uuidString == id }) else { return }
+                    Haptic.select()
+                    withAnimation(.spring(response: 0.3)) {
+                        selectedPlace = selectedPlace?.id == place.id ? nil : place
+                    }
+                },
+                onTapEmpty: {
+                    guard selectedPlace != nil, !editMode else { return }
+                    withAnimation(.easeOut(duration: 0.2)) { selectedPlace = nil }
+                },
+                onLongPress: { _ in
                     guard editMode, destId != nil, !inCrosshair, editingSpot == nil else { return }
                     Haptic.medium()
                     withAnimation { addingNew = true; addFormReady = false }
-                }
+                },
+                onCameraIdle: { region in currentCenter = region.center }
             )
-            .onTapGesture {
-                guard selectedPlace != nil, !editMode else { return }
-                withAnimation(.easeOut(duration: 0.2)) { selectedPlace = nil }
-            }
+            .ignoresSafeArea()
 
             // Crosshair — marca la posición exacta del nuevo spot o la nueva ubicación
             if inCrosshair {
@@ -1507,18 +1501,13 @@ private struct ZoneMapView: View {
     let spots: [APIPlaceGuideSpot]
 
     var body: some View {
-        Map(initialPosition: .region(MKCoordinateRegion(
-            center: center,
-            latitudinalMeters: 6000,
-            longitudinalMeters: 6000
-        ))) {
-            ForEach(spots, id: \.id) { spot in
-                Marker(spot.name, coordinate: .init(latitude: spot.lat, longitude: spot.lng))
-                    .tint(Color.teal)
-            }
-        }
-        .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
-        .disabled(true)
+        // Mapa de muestra: no se mueve ni se toca.
+        BuddyMap(
+            camera: .constant(.region(MKCoordinateRegion(center: center, latitudinalMeters: 6000, longitudinalMeters: 6000))),
+            pins: spots.map { .marker(id: "\($0.id)", coordinate: .init(latitude: $0.lat, longitude: $0.lng), color: .teal, label: $0.name) },
+            showsUserLocation: false,
+            interactive: false
+        )
     }
 }
 

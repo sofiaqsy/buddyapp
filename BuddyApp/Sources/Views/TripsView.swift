@@ -667,6 +667,17 @@ struct TripSelectorCard: View {
 /// El lugar se elige al publicar: ahí se crea el trip en el servidor, se mueven
 /// las fotos a su id y se publica.
 @MainActor
+extension TripDraftStore {
+    /// «Nuevo trip» desde cualquier entrada (Yo y Comunidad, Keyla 1 Dic 2026): el trip
+    /// en curso si hay uno; si no, el borrador en el teléfono, directo a la cámara.
+    @MainActor static func nuevoTripTarget() -> APIJourney {
+        if let trip = JourneysStore.shared.journeys.first(where: {
+            $0.tripId != nil && ["active", "planning"].contains($0.status ?? "")
+        }) { return trip }
+        return TripDraftStore.shared.currentOrNew()
+    }
+}
+
 final class TripDraftStore: ObservableObject {
     static let shared = TripDraftStore()
     private static let key = "tripDraftId"
@@ -1383,6 +1394,9 @@ struct TripEditorSheet: View {
     @EnvironmentObject private var authState: AuthState
     /// Cámara al entrar solo si el trip aún no tiene fotos (Keyla, 28 Nov 2026).
     @State private var openCameraOnStart = false
+    /// Nuevo trip sin fotos: la cámara (con galería) es lo primero que se ve, sin
+    /// pasar por el editor (Keyla, 1 Dic 2026).
+    @State private var cameraFirst: Bool
 
     init(journey: APIJourney, initialPage: Int, publishesOnSave: Bool = false, isTripWorkspace: Bool = false, onDismiss: @escaping () -> Void) {
         self.journey = journey
@@ -1391,6 +1405,10 @@ struct TripEditorSheet: View {
         self.isTripWorkspace = isTripWorkspace
         self.onDismiss = onDismiss
         _bookVM = StateObject(wrappedValue: TripBookViewModel(journeyId: journey.id))
+        let saved = MemoirPersistence.shared.load(journeyId: journey.id)
+        _cameraFirst = State(initialValue: isTripWorkspace && !saved.contains { pg in
+            !pg.itemSnapshots.isEmpty || (pg.backgroundImageFile.map { !$0.hasPrefix("bg_strip_") } ?? false)
+        })
     }
 
     private func publish() {
@@ -1482,7 +1500,7 @@ struct TripEditorSheet: View {
                     // Con fotos: se abre en la primera para revisar y publicar.
                     // Sin fotos: página nueva y la cámara.
                     if !withPhotos.isEmpty { bookVM.enterEdit(at: 0); return }
-                    openCameraOnStart = true
+                    if !cameraFirst { openCameraOnStart = true }
                 }
                 if initialPage == -1 {
                     // "Nuevo momento": si el libro solo tiene la página vacía que
@@ -1503,6 +1521,32 @@ struct TripEditorSheet: View {
             .onChange(of: bookVM.isEditing) { _, editing in
                 if !editing { dismiss() }
             }
+            .overlay {
+                if cameraFirst {
+                    PhotoCaptureView(maxCount: 10, onPick: { datas in
+                        addStartPhotos(datas)
+                    }, onClose: {
+                        // Sin fotos: cerrar todo. Con fotos: queda el editor (paso 2).
+                        guard cameraFirst else { return }   // ya eligió fotos
+                        bookVM.exitEdit()
+                    })
+                    .transition(.identity)
+                }
+            }
+    }
+
+    private func addStartPhotos(_ datas: [Data]) {
+        cameraFirst = false
+        let maxPx = CanvasViewModel.maxImagePx
+        Task {
+            let images = await Task.detached(priority: .userInitiated) {
+                datas.compactMap { UIImage(data: $0)?.limitedToMaxDimension(maxPx) }
+            }.value
+            for (i, img) in images.enumerated() {
+                if !(i == 0 && bookVM.editingVM.items.isEmpty) { bookVM.addPage() }
+                bookVM.editingVM.addPhoto(img, in: CanvasViewModel.pageSize)
+            }
+        }
     }
 }
 
@@ -1862,6 +1906,7 @@ struct TripEntry: Identifiable {
 struct TravelerStoriesSection: View {
     /// Cambia al refrescar el tab: vuelve a pedir la primera página.
     var reloadToken: Int
+    var query: String = ""
 
     @State private var stories: [APIJourney] = []
     @State private var cursor: String? = nil
@@ -1919,7 +1964,7 @@ struct TravelerStoriesSection: View {
                 .padding(.vertical, Spacing.xl)
             } else if !stories.isEmpty {
                 // Filas tipo Inicio (Keyla, 19 Nov 2026): carruseles por tema.
-                StoriesRowsView(stories: stories)
+                StoriesRowsView(stories: stories, query: query)
             } else {
                 VStack(alignment: .leading, spacing: Spacing.md) {
                     VStack(spacing: 8) {
@@ -2024,10 +2069,16 @@ struct StoriesListRoute: Hashable {
 
 struct StoriesRowsView: View {
     let stories: [APIJourney]
+    /// Búsqueda de Comunidad (rediseño, 1 Dic 2026): trips y viajeros por nombre o lugar.
+    var query: String = ""
+    @State private var filter: CommunityFilter = .all
+    @ObservedObject private var follows = FollowStore.shared
 
     /// Publicación abierta en el visor, con su fila (Keyla, 21 Nov 2026).
-    struct Presented: Identifiable { let id = UUID(); let row: String; let list: [APIJourney]; let start: APIJourney }
+    struct Presented: Identifiable { let id = UUID(); let row: String; let list: [APIJourney]; let start: APIJourney; var comments = false }
     @State private var presented: Presented? = nil
+    /// Tocar una foto abre «Comunidad · Publicación» (Keyla, 1 Dic 2026).
+    @State private var post: TripPostRoute? = nil
     @Namespace private var rowsZoom
     /// "<fila>|<id>" de la publicación que se ve: su tarjeta se pone en pantalla y
     /// al cerrar la foto vuelve a ella.
@@ -2063,25 +2114,159 @@ struct StoriesRowsView: View {
         return out
     }
 
+    private var destinationNames: [String] { groups.map(\.0).filter { $0 != "Otros lugares" } }
+
+    /// Trips según el filtro y la búsqueda.
+    private var visible: [APIJourney] {
+        var list = stories
+        switch filter {
+        case .all: break
+        case .destination(let d): list = list.filter { destName($0) == d }
+        case .following: list = list.filter { j in j.users?.id.map { follows.isFollowing($0) } ?? false }
+        }
+        let q = query.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "es"))
+            .trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return list }
+        return list.filter { j in
+            ([j.users?.fullName, j.destination?.name, j.place?.name, j.title, j.description]
+                .compactMap { $0 } + (j.spotNames ?? []))
+                .contains { $0.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "es")).contains(q) }
+        }
+    }
+
     var body: some View {
-        let big = groups.filter { $0.1.count > 1 }
-        let singles = groups.filter { $0.1.count == 1 }.flatMap(\.1)
-        LazyVStack(alignment: .leading, spacing: Spacing.xl) {
-            // Sin la fila "Viajeros" (Keyla, 29 Nov 2026): no hacía falta. travelersRow queda sin usar.
-            // Ordenada por fecha: antes la fila mostraba todo en el orden del servidor (Keyla, 29 Nov 2026).
-            row(title: "Recientes", subtitle: "Lo último que compartieron", items: recent, all: recent)
-            ForEach(big, id: \.0) { name, items in
-                row(title: name, subtitle: items.count == 1 ? "1 trip" : "\(items.count) trips", items: items, all: items,
-                    showsPlace: false, map: mapRoute(items, name: name))
-            }
-            if !singles.isEmpty {
-                row(title: "Más trips", subtitle: "Otros destinos de viajeros", items: singles, all: singles)
+        VStack(alignment: .leading, spacing: 0) {
+            chips
+            if !query.trimmingCharacters(in: .whitespaces).isEmpty || filter != .all {
+                filteredGrid
+            } else {
+                rowsBody
             }
         }
+        .task { if !follows.loaded { await follows.load() } }
+        .navigationDestination(item: $post) { r in
+            TripCommentsView(journey: r.journey, post: true, startAtComments: r.comments)
+        }
         .fullScreenCover(item: $presented) { p in
-            StoryViewerSheet(journeys: p.list, start: p.start, systemDismiss: PhotoZoom.systemAvailable,
+            StoryViewerSheet(journeys: p.list, start: p.start, systemDismiss: PhotoZoom.systemAvailable, startWithComments: p.comments,
                              onShowing: { zoomKey = "\(p.row)|\($0)" })
                 .photoZoomDestination(id: zoomKey, in: rowsZoom)
+        }
+    }
+
+    // Todo · <destinos> · Personas que sigo (rediseño)
+    private var chips: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                CommunityChip(title: "Todo", selected: filter == .all) { pick(.all) }
+                ForEach(destinationNames, id: \.self) { d in
+                    CommunityChip(title: d, selected: filter == .destination(d)) { pick(.destination(d)) }
+                }
+                if Session.isVerified {
+                    CommunityChip(title: "Personas que sigo", selected: filter == .following) { pick(.following) }
+                }
+            }
+            .padding(.horizontal, Spacing.edge)
+        }
+        .scrollIndicators(.hidden)
+        .padding(.top, 18)
+    }
+
+    private func pick(_ f: CommunityFilter) {
+        Haptic.select()
+        withAnimation(.easeInOut(duration: 0.2)) { filter = (filter == f && f != .all) ? .all : f }
+    }
+
+    /// Con filtro o búsqueda: todos los trips que coinciden, en cuadrícula.
+    @ViewBuilder private var filteredGrid: some View {
+        let list = visible
+        let half = (UIScreen.main.bounds.width - Spacing.edge * 2 - 12) / 2
+        VStack(alignment: .leading, spacing: 12) {
+            Text(list.count == 1 ? "1 trip" : "\(list.count) trips")
+                .font(.system(size: 13)).foregroundStyle(Color.inkMuted)
+            if list.isEmpty {
+                Text(filter == .following
+                     ? "Aún no sigues a nadie, o quienes sigues no han publicado. Toca un nombre y luego «Seguir»."
+                     : "No encontramos trips con esa búsqueda.")
+                    .font(.system(size: 15)).foregroundStyle(Color.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+            LazyVGrid(columns: [GridItem(.fixed(half), spacing: 12), GridItem(.fixed(half))], alignment: .leading, spacing: 16) {
+                ForEach(list) { j in
+                    CompactTripCard(journey: j, width: half, height: 220) {
+                        post = TripPostRoute(journey: j)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Spacing.edge)
+        .padding(.top, 20)
+    }
+
+    private var rowsBody: some View {
+        let big = groups.filter { $0.1.count > 1 }
+        let singles = groups.filter { $0.1.count == 1 }.flatMap(\.1)
+        return LazyVStack(alignment: .leading, spacing: 34) {
+            recentRow
+            ForEach(big, id: \.0) { name, items in cityRow(name: name, items: items) }
+            if !singles.isEmpty { cityRow(name: "Más trips", items: singles, eyebrow: "OTROS DESTINOS", linkable: false) }
+        }
+        .padding(.top, 26)
+    }
+
+    /// LO ÚLTIMO · Recientes: tarjeta grande 270×320 con «Hace 2 días» y me gusta.
+    private var recentRow: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            CommunitySectionHeader(eyebrow: "LO ÚLTIMO", title: "Recientes", subtitle: "Lo último que compartieron") { EmptyView() }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(recent) { j in
+                            let key = "Recientes|\(j.id)"
+                            StoryCarouselCard(journey: j, showsPlace: true, siblings: recent,
+                                              onOpen: { post = TripPostRoute(journey: j) },
+                                              onOpenComments: { post = TripPostRoute(journey: j, comments: true) },
+                                              zoomNamespace: rowsZoom, zoomKey: key,
+                                              width: 270, height: 320, showsAgo: true)
+                                .id(key)
+                        }
+                    }
+                    .padding(.horizontal, Spacing.edge)
+                    .padding(.vertical, 6)
+                }
+                .onChange(of: zoomKey) { _, key in
+                    guard presented != nil, key.hasPrefix("Recientes|") else { return }
+                    var t = Transaction(); t.disablesAnimations = true
+                    withTransaction(t) { proxy.scrollTo(key, anchor: .center) }
+                }
+            }
+        }
+    }
+
+    /// FOTOS DE · <ciudad>: tarjetas compactas 150×190 y «Ver todos» a la página de la ciudad.
+    private func cityRow(name: String, items: [APIJourney], eyebrow: String = "FOTOS DE", linkable: Bool = true) -> some View {
+        let photos = items.reduce(0) { $0 + max(1, $1.pageThumbs?.count ?? 1) }
+        let spots = Set(items.compactMap(\.spotId)).count
+        let photoText = photos == 1 ? "1 foto" : "\(photos) fotos"
+        let spotText = spots == 0 ? "" : (spots == 1 ? " · 1 lugar en Buddy" : " · \(spots) lugares en Buddy")
+        return VStack(alignment: .leading, spacing: 12) {
+            CommunitySectionHeader(eyebrow: eyebrow, title: name,
+                                   subtitle: photoText + spotText) {
+                if linkable {
+                    NavigationLink(value: CommunityCityRoute(name: name, journeys: items)) { SeeAllPill() }
+                        .buttonStyle(.pressable)
+                        .accessibilityLabel("Ver todos en \(name)")
+                }
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 10) {
+                    ForEach(items) { j in
+                        CompactTripCard(journey: j) { post = TripPostRoute(journey: j) }
+                    }
+                }
+                .padding(.horizontal, Spacing.edge)
+            }
         }
     }
 
@@ -2187,9 +2372,17 @@ struct StoryCarouselCard: View {
     /// Con estos, la FILA abre el visor (Comunidad): al cerrar, la foto vuelve a la
     /// tarjeta de la publicación que se está viendo, no solo a la tocada.
     var onOpen: (() -> Void)? = nil
+    /// Ícono de chat: abre la foto con los comentarios arriba.
+    var onOpenComments: (() -> Void)? = nil
     var zoomNamespace: Namespace.ID? = nil
     var zoomKey: String? = nil
+    /// Tamaño: 200×250 de siempre; Recientes del rediseño usa 270×320 con «Hace 2 días».
+    var width: CGFloat = 200
+    var height: CGFloat = 250
+    var showsAgo = false
     @State private var showStory = false
+    @State private var showComments = false
+    @State private var commentCount: Int? = nil
     @Namespace private var photoZoom
 
     private var cover: String? { journey.pageThumbs?.first ?? journey.coverUrl ?? journey.destination?.coverUrl }
@@ -2204,7 +2397,7 @@ struct StoryCarouselCard: View {
                 // (antes salía una foto pequeña en el centro; Keyla, 28 Nov 2026).
                 // La imagen original, sin recortar: el recorte la dejaba borrosa (Keyla, 29 Nov 2026).
                 TripCoverImage(urlString: cover, place: place, trim: false)
-                .frame(width: 200, height: 250)
+                .frame(width: width, height: height)
                 .clipped()
                 .overlay(alignment: .topLeading) {
                     if showsPlace {
@@ -2248,8 +2441,13 @@ struct StoryCarouselCard: View {
                                 Text(String(author.prefix(1))).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.brand)
                             }
                         }
-                    Text(author).font(BT.footnoteBold).foregroundStyle(Color.ink).lineLimit(1)
-                        .truncationMode(.tail)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(author).font(BT.footnoteBold).foregroundStyle(Color.ink).lineLimit(1)
+                            .truncationMode(.tail)
+                        if showsAgo, let ago = RelativeAgo.text(journey.createdAt) {
+                            Text(ago).font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                        }
+                    }
                 }
                 .padding(.horizontal, 12).frame(height: 48)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2272,11 +2470,29 @@ struct StoryCarouselCard: View {
                 .padding(.horizontal, 12).frame(height: 48)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-                TripReactionButtons(journey: journey)
-                    .padding(.trailing, 4)
+                TripReactionButtons(journey: journey, alwaysShowCount: showsAgo)
+                    .padding(.trailing, showsAgo ? 0 : 4)
+                if showsAgo {
+                    Button { Haptic.light(); if let onOpenComments { onOpenComments() } else { showComments = true } } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bubble.left").font(.system(size: 17, weight: .semibold))
+                            Text("\(commentCount ?? journey.commentsCount ?? 0)").font(BT.footnoteBold).monospacedDigit()
+                        }
+                        .foregroundStyle(Color.ink)
+                        .padding(.leading, 10)
+                        .frame(minWidth: 36, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Comentarios")
+                    .accessibilityValue("\(commentCount ?? journey.commentsCount ?? 0)")
+                    .padding(.trailing, 8)
+                    .fullScreenCover(isPresented: $showComments) {
+                        TripCommentsView(journey: journey, photoUrl: cover, onCount: { commentCount = $0 })
+                    }
+                }
             }
         }
-        .frame(width: 200)
+        .frame(width: width)
         .background(Color.surface)
         .clipShape(RoundedRectangle(cornerRadius: Radius.lg))
         .cardShadow()
@@ -2316,6 +2532,11 @@ struct MyTripsRoute: Hashable {}
 struct CommunityView: View {
     @State private var navPath = NavigationPath()
     @State private var reloadToken = 0
+    @State private var newTrip: APIJourney? = nil
+    @State private var searching = false
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+    @EnvironmentObject private var routeStore: RouteStore
 
     var body: some View {
         NavigationStack(path: $navPath) {
@@ -2323,17 +2544,52 @@ struct CommunityView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 0) {
                         Color.clear.frame(height: 0).id("communityTop")
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Comunidad")
-                                .font(.system(.largeTitle).weight(.bold))
-                                .foregroundStyle(Color.brand)
-                                .accessibilityAddTraits(.isHeader)
+                        // Encabezado del rediseño: COMPARTE Y DESCUBRE · Comunidad, buscar y «+».
+                        HStack(alignment: .center) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("COMPARTE Y DESCUBRE").font(.system(size: 11, weight: .bold)).tracking(1.2)
+                                    .foregroundStyle(Color.terracota600)
+                                Text("Comunidad").font(.system(size: 32, weight: .heavy)).foregroundStyle(Color.verde900)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
+                            Spacer()
+                            Button {
+                                Haptic.select()
+                                withAnimation(.easeInOut(duration: 0.2)) { searching.toggle() }
+                                if searching { searchFocused = true } else { query = "" }
+                            } label: {
+                                BuddyIcon(name: searching ? .cerrar : .buscar, size: 20, duotone: false)
+                                    .frame(width: 44, height: 44).background(Color.white, in: Circle())
+                                    .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+                            }
+                            .buttonStyle(.pressable)
+                            .accessibilityLabel(searching ? "Cerrar búsqueda" : "Buscar en la comunidad")
+                            // Mismo flujo de 3 pasos que Yo «Nuevo trip» (Keyla, 1 Dic 2026).
+                            Button { Haptic.select(); newTrip = TripDraftStore.nuevoTripTarget() } label: {
+                                Image(systemName: "plus").font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
+                                    .frame(width: 44, height: 44).background(Color.verde900, in: Circle())
+                            }
+                            .buttonStyle(.pressable)
+                            .accessibilityLabel("Compartir un trip")
                         }
                         .padding(.horizontal, Spacing.edge)
                         .padding(.top, Spacing.md)
 
-                        TravelerStoriesSection(reloadToken: reloadToken)
-                            .padding(.top, Spacing.lg)
+                        if searching {
+                            HStack(spacing: 10) {
+                                BuddyIcon(name: .buscar, size: 18, color: .inkMuted, duotone: false)
+                                TextField("Viajero, lugar o destino", text: $query)
+                                    .font(.system(size: 15)).autocorrectionDisabled()
+                                    .focused($searchFocused).submitLabel(.search)
+                            }
+                            .padding(.horizontal, 16).frame(height: 46)
+                            .background(Color.white, in: Capsule())
+                            .padding(.horizontal, Spacing.edge)
+                            .padding(.top, 14)
+                            .transition(.opacity)
+                        }
+
+                        TravelerStoriesSection(reloadToken: reloadToken, query: query)
 
                         // La barra flotante nunca tapa la última fila.
                         Spacer().frame(height: 120)
@@ -2342,6 +2598,14 @@ struct CommunityView: View {
                 .background(Color.canvas)
                 .toolbar(.hidden, for: .navigationBar)
                 .refreshable { reloadToken += 1 }
+                .onChange(of: navPath.count) { _, c in AppRouter.shared.tabDepth[.trips] = c }
+                .fullScreenCover(item: $newTrip) { trip in
+                    TripEditorSheet(journey: trip, initialPage: -1, isTripWorkspace: true) {
+                        TripDraftStore.shared.refresh()
+                        if TripDraftStore.isDraft(trip.id) { return }
+                        Task { _ = try? await JourneysStore.shared.refresh(trigger: "comunidadEditorClosed") }
+                    }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .tabReselected)) { note in
                     guard note.object as? Int == AppTab.trips.rawValue else { return }
                     if !navPath.isEmpty { navPath = NavigationPath() }
@@ -2353,8 +2617,24 @@ struct CommunityView: View {
                 .navigationDestination(for: StoriesListRoute.self) { route in
                     StoriesListView(route: route)
                 }
+                .navigationDestination(for: CommunityCityRoute.self) { route in
+                    CommunityCityView(route: route)
+                }
+                // «+» del encabezado: el mismo registro de trip que Yo → Mis trips.
+                .navigationDestination(for: String.self) { r in
+                    if r == "register" {
+                        RegisterTripView { created in
+                            JourneysStore.shared.insertar(created)
+                            navPath = NavigationPath()
+                            navPath.append(created)
+                        }
+                    }
+                }
+                .navigationDestination(for: APIJourney.self) { journey in
+                    TripDetailGate(journey: journey).environmentObject(routeStore)
+                }
                 .navigationDestination(for: APIPlaceCard.self) { place in
-                    PlaceGuideMapSheet(place: place)
+                    PlaceDestination(card: place)
                 }
                 .navigationDestination(for: TravelerProfileRoute.self) { route in
                     TravelerProfileView(travelerId: route.travelerId,
@@ -2530,6 +2810,7 @@ final class TripReactionStore: ObservableObject {
     }
 
     func toggleLike(_ j: APIJourney) { toggle(j, kind: "like") }
+    func toggleSave(_ j: APIJourney) { toggle(j, kind: "save") }
 
     private func toggle(_ j: APIJourney, kind: String) {
         let before = state(j)
@@ -2558,6 +2839,8 @@ struct TripReactionButtons: View {
     let journey: APIJourney
     var onDark = false
     @ObservedObject private var store = TripReactionStore.shared
+    /// Muestra el número aunque sea 0 (tarjetas de Recientes, como el diseño).
+    var alwaysShowCount = false
     @EnvironmentObject private var authState: AuthState
     @State private var askSignIn = false
     /// Solo el botón que se tocó muestra el aviso de error.
@@ -2574,7 +2857,7 @@ struct TripReactionButtons: View {
                         .font(.system(size: onDark ? 22 : 17, weight: .semibold))
                         .foregroundStyle(s.liked ? Color(red: 1, green: 0.19, blue: 0.25) : tint)   // rojo (Keyla, 29 Nov 2026)
                         .contentTransition(.symbolEffect(.replace))
-                    if s.count > 0 {
+                    if s.count > 0 || alwaysShowCount {
                         Text("\(s.count)").font(onDark ? BT.subhead : BT.footnoteBold).foregroundStyle(tint)
                             .monospacedDigit()
                     }

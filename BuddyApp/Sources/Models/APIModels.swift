@@ -309,6 +309,8 @@ struct APIJourney: Decodable, Identifiable, Hashable {
     /// Me gusta y Guardar de Comunidad (Keyla, 29 Nov 2026): vienen del feed.
     var likedByMe: Bool? = nil
     var savedByMe: Bool? = nil
+    /// Comentarios visibles (Keyla, 1 Dic 2026): vienen del feed.
+    var commentsCount: Int? = nil
 
     var daysUntilArrival: Int? {
         guard let date = arrivalAt else { return nil }
@@ -682,7 +684,7 @@ struct APIJourneyPlace: Decodable, Identifiable {
 
 struct APIUser: Decodable, Identifiable {
     let id: String
-    let fullName: String?
+    var fullName: String?
     var avatarUrl: String?
     let role: String?
     let nationality: String?

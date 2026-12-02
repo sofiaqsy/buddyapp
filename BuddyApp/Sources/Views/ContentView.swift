@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import CoreLocation
 
 // MARK: – APP TAB
@@ -53,11 +54,16 @@ struct RootView: View {
         // sobre el contenido. El TabView no pasa un safeAreaInset a sus
         // páginas, así que cada tab reserva el alto de la barra con
         // safeAreaPadding y el último elemento nunca queda tapado.
-        TabView(selection: $router.selectedTab) {
-            InicioView().floatingTabBarSpace().perfTabAppear("inicio").tag(AppTab.inicio)
-            CommunityView().floatingTabBarSpace().perfTabAppear("comunidad").tag(AppTab.trips)
-            ConexionesView().environmentObject(chatStore).floatingTabBarSpace().perfTabAppear("conexiones").tag(AppTab.conexiones)
-            YoView().environmentObject(authState).environmentObject(routeStore).floatingTabBarSpace().perfTabAppear("yo").tag(AppTab.yo)
+        // Pestañas en fila, como Facebook (Keyla, 29 Nov 2026): tocar una pestaña desliza
+        // toda la pantalla hacia ella y se puede pasar a la vecina deslizando el dedo.
+        TabPager(selection: $router.selectedTab,
+                 locked: (router.tabDepth[router.selectedTab] ?? 0) > 0) { tab in
+            switch tab {
+            case .inicio: InicioView().floatingTabBarSpace().perfTabAppear("inicio")
+            case .trips: CommunityView().floatingTabBarSpace().perfTabAppear("comunidad")
+            case .conexiones: ConexionesView().environmentObject(chatStore).floatingTabBarSpace().perfTabAppear("conexiones")
+            case .yo: YoView().environmentObject(authState).environmentObject(routeStore).floatingTabBarSpace().perfTabAppear("yo")
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Aviso de subida de fotos sobre todas las pestañas (Keyla, 25 Nov 2026).
@@ -70,9 +76,10 @@ struct RootView: View {
                 .offset(y: 16)
                 // Con el teclado abierto la barra se esconde: subía con el teclado
                 // y quedaba cortada encima (Keyla, 24 Nov 2026).
-                .opacity(keyboardVisible ? 0 : 1)
-                .allowsHitTesting(!keyboardVisible)
+                .opacity(keyboardVisible || router.hideTabBar > 0 ? 0 : 1)
+                .allowsHitTesting(!keyboardVisible && router.hideTabBar == 0)
                 .animation(.easeOut(duration: 0.15), value: keyboardVisible)
+                .animation(.easeOut(duration: 0.2), value: router.hideTabBar)
         }
         // Llega una pregunta o respuesta con la app abierta: actualizar el círculo rojo.
         .onReceive(NotificationCenter.default.publisher(for: .pushReceivedForeground)) { _ in
@@ -220,12 +227,27 @@ struct GlassTabBar: View {
     /// Modo negocio (prototipo): el 4.º tab muestra el negocio activo.
     @ObservedObject private var accounts = AccountStore.shared
     /// Un solo fondo que se desliza entre pestañas (Keyla, 29 Nov 2026), no cuatro que aparecen.
-    @Namespace private var indicator
+    @ObservedObject private var pager = TabPagerProgress.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func label(_ tab: AppTab) -> String {
         tab == .yo ? (accounts.active != nil ? "Negocio" : tab.label) : tab.label
     }
+    /// Íconos de la barra (Iconografía v2, Keyla 1 Dic 2026): contorno si está
+    /// inactiva, relleno si está activa; la brújula-hoja de Explorar lleva la semilla.
+    /// El negocio sigue con su tienda (SF Symbol) hasta que tenga dibujo propio.
+    @ViewBuilder private func tabIcon(_ tab: AppTab, _ active: Bool) -> some View {
+        let color = active ? Color.brand : Color.tabBarInactive
+        switch tab {
+        case .yo where accounts.active != nil:
+            Image(systemName: icon(tab, active)).font(.system(size: 19, weight: active ? .semibold : .regular))
+        case .inicio:     BuddyIcon(name: active ? .explorarActivo : .explorar, size: 24, color: color)
+        case .trips:      BuddyIcon(name: active ? .comunidadActivo : .comunidad, size: 24, color: color)
+        case .conexiones: BuddyIcon(name: active ? .conexionesActivo : .conexiones, size: 24, color: color)
+        case .yo:         BuddyIcon(name: active ? .yoActivo : .yo, size: 24, color: color)
+        }
+    }
+
     private func icon(_ tab: AppTab, _ active: Bool) -> String {
         if tab == .yo, accounts.active != nil { return active ? "storefront.fill" : "storefront" }
         return active ? tab.activeIcon : tab.icon
@@ -234,11 +256,11 @@ struct GlassTabBar: View {
     var body: some View {
         HStack(spacing: 4) {
             ForEach(AppTab.allCases, id: \.rawValue) { tab in
-                let active = selection == tab
+                let active = Int(pager.progress.rounded()) == tab.rawValue
                 let badge  = tab == .conexiones ? unreadChats : 0
 
                 Button {
-                    if selection == tab {
+                    if Int(pager.progress.rounded()) == tab.rawValue { // la página visible, no `selection` (se actualiza al terminar)
                         // Re-tap del tab activo → recargar / volver arriba
                         Haptic.light()
                         NotificationCenter.default.post(name: .tabReselected, object: tab.rawValue)
@@ -251,12 +273,13 @@ struct GlassTabBar: View {
                     // (~1 s hasta quedar quieta). La animación queda solo en la
                     // barra (ver .animation abajo).
                     PerfLog.tabTapAt = Date()
-                    selection = tab
+                    // La página se mueve primero; `selection` cambia al terminar (TabPager),
+                    // así el trabajo de las pestañas no frena el primer cuadro.
+                    TabJump.shared.target.send(tab)
                 } label: {
                     VStack(spacing: 3) {
                         ZStack(alignment: .topTrailing) {
-                            Image(systemName: icon(tab, active))
-                                .font(.system(size: 19, weight: active ? .semibold : .regular))
+                            tabIcon(tab, active)
                                 .frame(height: 22)
                                 .padding(.trailing, badge > 0 ? 10 : 0)
 
@@ -271,12 +294,6 @@ struct GlassTabBar: View {
                     }
                     .foregroundStyle(active ? Color.brand : Color.tabBarInactive)
                     .frame(maxWidth: .infinity, minHeight: 50)
-                    .background {
-                        if active {
-                            Capsule().fill(Color.sageTint)
-                                .matchedGeometryEffect(id: "tabIndicator", in: indicator)
-                        }
-                    }
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -286,8 +303,18 @@ struct GlassTabBar: View {
                 .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
             }
         }
+        // Un solo fondo verde que sigue a la página en cada cuadro (Keyla, 29 Nov 2026):
+        // al deslizar con el dedo o al tocar, barra y pantalla se mueven juntas.
+        .background {
+            GeometryReader { g in
+                let slot = (g.size.width - 3 * 4) / 4
+                Capsule().fill(Color.sageTint)
+                    .frame(width: slot, height: g.size.height)
+                    .offset(x: pager.progress * (slot + 4))
+            }
+        }
         .padding(6)
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.3, dampingFraction: 0.85), value: selection)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: Int(pager.progress.rounded()))
         .floatingTabBarSurface()
     }
 }
@@ -312,6 +339,113 @@ private extension View {
 // Sin animación propia al cambiar de pestaña (Keyla, 29 Nov 2026): el TabView de iOS ya
 // hace un fundido corto. Con un fundido extra encima se veía doble y el título saltaba
 // (validado cuadro por cuadro en el simulador).
+/// Posición de la página (0 = Inicio … 3 = Yo, con decimales mientras se mueve).
+/// Objeto aparte: solo la barra lo observa, así las pestañas no se redibujan en cada cuadro.
+final class TabPagerProgress: ObservableObject {
+    static let shared = TabPagerProgress()
+    @Published var progress: CGFloat = 0
+}
+
+/// Toque en la barra: va directo al paginador sin pasar por `selection` (que redibuja todo).
+final class TabJump {
+    static let shared = TabJump()
+    let target = PassthroughSubject<AppTab, Never>()
+}
+
+private extension View {
+    /// iOS 18+: la posición del scroll en cada cuadro (la barra sigue al dedo).
+    /// iOS 17: la barra salta al tab elegido con una animación corta.
+    @ViewBuilder func reportsPagerProgress(selection: AppTab) -> some View {
+        if #available(iOS 18, *) {
+            onScrollGeometryChange(for: CGFloat.self) { g in
+                g.contentOffset.x / max(g.containerSize.width, 1)
+            } action: { _, v in
+                let p = min(max(v, 0), CGFloat(AppTab.allCases.count - 1))
+                if abs(TabPagerProgress.shared.progress - p) > 0.001 { TabPagerProgress.shared.progress = p }
+            }
+        } else {
+            onChange(of: selection, initial: true) { _, t in
+                withAnimation(.easeOut(duration: 0.25)) { TabPagerProgress.shared.progress = CGFloat(t.rawValue) }
+            }
+        }
+    }
+}
+
+/// Las cuatro pestañas una al lado de la otra en un ScrollView horizontal con paginado
+/// nativo (UIKit decide entre el deslizamiento de la página y los carruseles de adentro:
+/// un carrusel se mueve solo él y nunca cambia de pestaña). Cada pestaña se arma la
+/// primera vez que se ve o queda al lado de la visible, y después sigue viva (scroll,
+/// datos y búsquedas se conservan). `selection` es la única fuente: la barra y el dedo
+/// la cambian; la posición del scroll solo la refleja.
+private struct TabPager<Page: View>: View {
+    @Binding var selection: AppTab
+    /// Hay una pantalla abierta encima: no se desliza entre pestañas.
+    let locked: Bool
+    @ViewBuilder let page: (AppTab) -> Page
+    @State private var position: AppTab?
+    @State private var built: Set<AppTab> = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                ForEach(AppTab.allCases, id: \.self) { tab in
+                    Group {
+                        if built.contains(tab) { page(tab) } else { Color.canvas }
+                    }
+                    .containerRelativeFrame(.horizontal)
+                    .id(tab)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .reportsPagerProgress(selection: selection)
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $position)
+        .scrollDisabled(locked)
+        .background(Color.canvas)
+        .onAppear {
+            position = selection
+            build(around: selection)
+        }
+        // Las demás pestañas se arman un poco después de abrir la app: al saltar de
+        // Comunidad a Yo la página ya tiene contenido y no pasa una página vacía.
+        .task {
+            try? await Task.sleep(for: .seconds(1.5))
+            built.formUnion(AppTab.allCases)
+        }
+        .onChange(of: selection) { _, new in move(to: new) }
+        .onReceive(TabJump.shared.target) { move(to: $0) }
+        .onChange(of: position) { _, p in
+            // `selection` se actualiza cuando la página ya se detuvo: cambiarla redibuja
+            // las pestañas y, hecho a mitad del movimiento, se notaba un tirón.
+            guard let p, p != selection else { return }
+            commit?.cancel()
+            commit = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(380))
+                guard !Task.isCancelled, position == p else { return }
+                selection = p
+            }
+        }
+    }
+
+    @State private var commit: Task<Void, Never>?
+
+    private func move(to tab: AppTab) {
+        build(around: tab)
+        guard position != tab else { return }
+        if reduceMotion { position = tab }
+        // Sin rebote y sin arranque brusco: con la curva anterior el primer cuadro ya iba al 60 %.
+        else { withAnimation(.spring(duration: 0.34, bounce: 0)) { position = tab } }
+    }
+
+    /// La pestaña visible y sus vecinas, para que al deslizar no aparezca una página vacía.
+    private func build(around tab: AppTab) {
+        let i = tab.rawValue
+        for t in AppTab.allCases where abs(t.rawValue - i) <= 1 { built.insert(t) }
+    }
+}
+
 extension View {
     /// Alto que ocupa la barra flotante (cápsula 62 + margen 4 + aire 10).
     func floatingTabBarSpace() -> some View { safeAreaPadding(.bottom, 76) }

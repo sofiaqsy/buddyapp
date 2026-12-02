@@ -311,27 +311,11 @@ struct CompartirLugarSheet: View {
                     HStack(spacing: Spacing.sm) {
                         ForEach(categories) { category in
                             let isSelected = selectedCategoryId == category.id
-                            Button {
+                            // Chip del rediseño (Keyla, 1 Dic 2026). Volver a tocar la misma categoría la deselecciona.
+                            FilterChip(title: category.name, category: category.name, selected: isSelected) {
                                 Haptic.select()
-                                // Volver a tocar la misma categoría la deselecciona.
                                 selectedCategoryId = isSelected ? nil : category.id
-                            } label: {
-                                HStack(spacing: 6) {
-                                    if let icon = category.icon {
-                                        Image(systemName: icon).font(.system(size: 12))
-                                    }
-                                    Text(category.name).font(BT.footnote)
-                                }
-                                .padding(.horizontal, Spacing.md)
-                                .padding(.vertical, 9)
-                                .background(isSelected ? Color.ink : Color.surface)
-                                .foregroundStyle(isSelected ? Color.inkInverse : Color.ink)
-                                .clipShape(Capsule())
-                                .overlay(
-                                    Capsule().strokeBorder(isSelected ? Color.clear : Color.border, lineWidth: 1)
-                                )
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 1)   // el borde del primer/último chip no se recorta
@@ -607,54 +591,87 @@ struct ElegirLugarEnMapaView: View {
     private func ms(_ since: Date? = nil) -> Int { Int(Date().timeIntervalSince(since ?? openedAt) * 1000) }
 
     private var selected: APIPlaceGuideSpot? { spots.first { $0.id == selectedId } }
-    @Namespace private var mapScope
     /// Lugar de Apple tocado en el mapa (Plaza de Armas, hospedajes, cafés…).
-    @State private var mapFeature: MapFeature?
+    @State private var mapFeature: BuddyMapPlace?
 
     var body: some View {
         // VStack y no safeAreaInset: el pin se centra sobre ESTE marco, y el
         // centro del mapa tiene que ser el mismo punto.
         VStack(spacing: 0) {
             ZStack {
-                Map(position: $camera, selection: $mapFeature, scope: mapScope) {
-                    ForEach(spots.sorted { $0.id != selectedId && $1.id == selectedId }) { spot in
-                        Annotation("", coordinate: CLLocationCoordinate2D(latitude: spot.lat, longitude: spot.lng)) {
-                            spotPin(label: spot.name, glyph: spot.placeCategory?.icon, isSelected: selectedId == spot.id)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                                .highPriorityGesture(TapGesture().onEnded {
-                                    guard !isSubmitting else { return }
-                                    Haptic.select()
-                                    dlog("📍 [ElegirLugarMapa] pin existente tocado \(spot.id.prefix(8)) \"\(spot.name)\" pendiente=\(spot.isPendingApproval)")
-                                    selectedId = spot.id
-                                    centerOn(spot)
-                                })
+                // El mapa compartido de la app (BuddyMap).
+                BuddyMap(
+                    camera: $camera,
+                    pins: spots.sorted { $0.id != selectedId && $1.id == selectedId }.map { spot in
+                        BuddyMapPin(id: spot.id, coordinate: CLLocationCoordinate2D(latitude: spot.lat, longitude: spot.lng),
+                                    accessibilityLabel: spot.name, anchor: .bottom) { isSelected in
+                            spotPin(label: spot.name, glyph: spot.placeCategory?.icon, isSelected: isSelected)
                         }
-                        .annotationTitles(.hidden)
+                    } + (mapFeature.map { [.marker(id: "lugar-del-mapa", coordinate: $0.coordinate, color: .terracotta, label: $0.title ?? "")] } ?? []),
+                    selectedId: selectedId,
+                    // Se pueden tocar los lugares del mapa (Plaza, hospedajes, cafés…).
+                    showsMapPlaces: true,
+                    onTapPin: { id in
+                        guard !isSubmitting, let spot = spots.first(where: { $0.id == id }) else { return }
+                        Haptic.select()
+                        dlog("📍 [ElegirLugarMapa] pin existente tocado \(spot.id.prefix(8)) \"\(spot.name)\" pendiente=\(spot.isPendingApproval)")
+                        selectedId = spot.id
+                        centerOn(spot)
+                    },
+                    // Tocar o mover el mapa cierra el teclado (Keyla, 25 Nov 2026), como en Android.
+                    onTapEmpty: { closeKeyboard() },
+                    onMoveStart: { byUser in
+                        if byUser { closeKeyboard() }
+                        // Mientras se arrastra: el pin se levanta.
+                        guard !isMoving, !programmaticMove, !detailExpanded, Date() > ignoreCameraUntil else { return }
+                        isMoving = true
+                        // Se aleja del lugar de Apple: su nombre ya no corresponde al punto.
+                        if let f = mapFeature, let t = f.title, name == t { name = "" }
+                        mapFeature = nil
+                        selectedId = nil
+                    },
+                    // Al soltar: baja, se toma el centro y se carga la dirección.
+                    onCameraIdle: { region in
+                        isMoving = false
+                        if programmaticMove {
+                            programmaticMove = false; lastRegion = region
+                            // Elegido desde la búsqueda: queda seleccionado al llegar.
+                            if let id = pendingSelectId, spots.contains(where: { $0.id == id }) { selectedId = id; pendingSelectId = nil }
+                            return
+                        }
+                        lastRegion = region
+                        // Menos de 3 m respecto al último centro atendido: es el
+                        // mismo reposo repetido, no un movimiento nuevo.
+                        if let prev = lastHandled {
+                            let d = CLLocation(latitude: prev.latitude, longitude: prev.longitude)
+                                .distance(from: CLLocation(latitude: region.center.latitude, longitude: region.center.longitude))
+                            if d < 3 { ignoredEnds += 1; return }
+                        }
+                        lastHandled = region.center
+                        center = region.center
+                        releasedAt = Date()
+                        dlog("📍 [ElegirLugarMapa] [t+\(ms())ms] mapa detenido — centro=(\(region.center.latitude),\(region.center.longitude)) (\(ignoredEnds) evento(s) repetido(s) ignorado(s))")
+                        ignoredEnds = 0
+                        geocode(region.center)
+                        loadSpots(region: region)
+                        // Al mover el mapa la búsqueda se repite en la nueva zona (Keyla, 25 Nov 2026).
+                        if searchFocused, !searchText.trimmingCharacters(in: .whitespaces).isEmpty { triggerSearch(searchText) }
+                    },
+                    // Tocar un lugar del mapa: el pin va ahí y su nombre llena "Nuevo lugar" (Keyla, 25 Nov 2026).
+                    onTapMapPlace: { f in
+                        mapFeature = f
+                        Haptic.select()
+                        selectedId = nil
+                        // En Mi negocio el nombre es el del negocio: solo se mueve el punto.
+                        if let t = f.title, !t.isEmpty { if fixedName == nil { name = t }; autoFill = true; searchText = t }
+                        center = f.coordinate
+                        programmaticMove = true
+                        withAnimation {
+                            camera = .region(MKCoordinateRegion(center: f.coordinate,
+                                                                span: MKCoordinateSpan(latitudeDelta: 0.002, longitudeDelta: 0.002)))
+                        }
                     }
-                    UserAnnotation()
-                }
-                // El botón de ubicación va abajo a la derecha: arriba quedaba
-                // escondido detrás de la búsqueda (Keyla, 25 Nov 2026).
-                .mapControls { }
-                // Tocar o mover el mapa cierra el teclado (Keyla, 25 Nov 2026), como en Android.
-                .simultaneousGesture(TapGesture().onEnded { closeKeyboard() })
-                .simultaneousGesture(DragGesture(minimumDistance: 2).onChanged { _ in closeKeyboard() })
-                // Tocar un lugar del mapa: el pin va ahí y su nombre llena
-                // "Nuevo lugar" (Keyla, 25 Nov 2026).
-                .onChange(of: mapFeature) { _, f in
-                    guard let f else { return }
-                    Haptic.select()
-                    selectedId = nil
-                    // En Mi negocio el nombre es el del negocio: solo se mueve el punto.
-                    if let t = f.title, !t.isEmpty { if fixedName == nil { name = t }; autoFill = true; searchText = t }
-                    center = f.coordinate
-                    programmaticMove = true
-                    withAnimation {
-                        camera = .region(MKCoordinateRegion(center: f.coordinate,
-                                                            span: MKCoordinateSpan(latitudeDelta: 0.002, longitudeDelta: 0.002)))
-                    }
-                }
+                )
                 .overlay(alignment: .bottomTrailing) {
                     // Acercar / alejar (Keyla, 25 Nov 2026), encima del botón de ubicación.
                     VStack(spacing: 8) {
@@ -667,42 +684,6 @@ struct ElegirLugarEnMapaView: View {
                     .padding(Spacing.edge)
                     // En la ubicación del negocio el panel flota encima del mapa: los botones suben.
                     .padding(.bottom, fixedName != nil ? 230 : 0)
-                }
-                // Mientras se arrastra: el pin se levanta. Al soltar: baja,
-                // se toma el centro y se carga la dirección.
-                .onMapCameraChange(frequency: .continuous) { _ in
-                    guard !isMoving, !programmaticMove, !detailExpanded, Date() > ignoreCameraUntil else { return }
-                    isMoving = true
-                    // Se aleja del lugar de Apple: su nombre ya no corresponde al punto.
-                    if let f = mapFeature, let t = f.title, name == t { name = "" }
-                    mapFeature = nil
-                    selectedId = nil
-                }
-                .onMapCameraChange(frequency: .onEnd) { context in
-                    isMoving = false
-                    if programmaticMove {
-                        programmaticMove = false; lastRegion = context.region
-                        // Elegido desde la búsqueda: queda seleccionado al llegar.
-                        if let id = pendingSelectId, spots.contains(where: { $0.id == id }) { selectedId = id; pendingSelectId = nil }
-                        return
-                    }
-                    lastRegion = context.region
-                    // Menos de 3 m respecto al último centro atendido: es el
-                    // mismo reposo repetido, no un movimiento nuevo.
-                    if let prev = lastHandled {
-                        let d = CLLocation(latitude: prev.latitude, longitude: prev.longitude)
-                            .distance(from: CLLocation(latitude: context.region.center.latitude, longitude: context.region.center.longitude))
-                        if d < 3 { ignoredEnds += 1; return }
-                    }
-                    lastHandled = context.region.center
-                    center = context.region.center
-                    releasedAt = Date()
-                    dlog("📍 [ElegirLugarMapa] [t+\(ms())ms] mapa detenido — centro=(\(context.region.center.latitude),\(context.region.center.longitude)) (\(ignoredEnds) evento(s) repetido(s) ignorado(s))")
-                    ignoredEnds = 0
-                    geocode(context.region.center)
-                    loadSpots(region: context.region)
-                    // Al mover el mapa la búsqueda se repite en la nueva zona (Keyla, 25 Nov 2026).
-                    if searchFocused, !searchText.trimmingCharacters(in: .whitespaces).isEmpty { triggerSearch(searchText) }
                 }
 
                 // Con un lugar de Apple elegido se ve solo su marca, sin nuestro pin encima.
@@ -1060,28 +1041,9 @@ struct ElegirLugarEnMapaView: View {
     /// Mismo pin que el mapa normal (RecommendationPin): círculo con el ICONO de
     /// la categoría del lugar. Sin categoría cae al genérico, como allá.
     private func spotPin(label: String, glyph: String?, isSelected: Bool) -> some View {
-        VStack(spacing: 3) {
-            ZStack {
-                Circle()
-                    .fill(Color.surface)
-                    .overlay(Circle().strokeBorder(Color.teal.opacity(isSelected ? 0.9 : 0.3),
-                                                   lineWidth: isSelected ? 2 : 1.25))
-                Image(systemName: glyph ?? "building.columns")
-                    .font(.system(size: isSelected ? 17 : 14, weight: .semibold))
-                    .foregroundStyle(Color.teal)
-            }
-            .frame(width: isSelected ? 40 : 33, height: isSelected ? 40 : 33)
-            .shadow(color: .black.opacity(0.18), radius: isSelected ? 8 : 3, y: 1.5)
-            // El nombre va SIEMPRE: aquí es la pista para saber si el lugar que
-            // el buddy busca ya existe antes de crear uno nuevo.
-            Text(label)
-                .font(isSelected ? BT.caption1 : BT.caption2)
-                .foregroundStyle(Color.ink)
-                .lineLimit(1)
-                .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(Color.white, in: Capsule())
-                .frame(maxWidth: isSelected ? 150 : 110)
-        }
+        // Pin del rediseño (Keyla, 1 Dic 2026). El nombre va SIEMPRE: aquí es la
+        // pista para saber si el lugar que se busca ya existe antes de crear uno nuevo.
+        BuddyDropPin(symbol: glyph ?? "building.columns", selected: isSelected, label: label, alwaysShowsLabel: true)
     }
 
     // MARK: – Dirección del centro
@@ -1245,18 +1207,10 @@ struct ElegirLugarEnMapaView: View {
                         HStack(spacing: Spacing.sm) {
                             ForEach(categories) { category in
                                 let isSelected = categoryId == category.id
-                                Button {
+                                FilterChip(title: category.name, category: category.name, selected: isSelected) {
                                     Haptic.select()
                                     categoryId = isSelected ? nil : category.id
-                                } label: {
-                                    Text(category.name).font(BT.footnote)
-                                        .padding(.horizontal, Spacing.md).padding(.vertical, 9)
-                                        .background(isSelected ? Color.ink : Color.surface)
-                                        .foregroundStyle(isSelected ? Color.inkInverse : Color.ink)
-                                        .clipShape(Capsule())
-                                        .overlay(Capsule().strokeBorder(isSelected ? Color.clear : Color.border, lineWidth: 1))
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.horizontal, 1)

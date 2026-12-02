@@ -1,0 +1,4 @@
+// Configuración de la app (Keyla, 1 Dic 2026).
+// La clave de Google Maps vive en Secrets.xcconfig, que NO se guarda en git.
+// Sin ese archivo la app compila igual y el mapa del lugar usa Apple Maps.
+#include? "Secrets.xcconfig"

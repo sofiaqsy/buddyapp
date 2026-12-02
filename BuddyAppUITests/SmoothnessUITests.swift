@@ -26,26 +26,22 @@ final class SmoothnessUITests: XCTestCase {
     }
     private func launchReady() {
         app.launch()
-        XCTAssertTrue(app.textFields["¿Qué quieres descubrir?"].waitForExistence(timeout: 25))
+        XCTAssertTrue(app.inicioSearchButton.waitForExistence(timeout: 25))
         sleep(2)   // deja terminar la primera carga de fotos
     }
 
-    /// Primer lugar que muestra Inicio, esté donde esté el teléfono
+    /// Primer negocio que muestra Inicio, esté donde esté el teléfono
     /// (Keyla prueba desde Lima; el simulador está en Villa Rica).
+    /// Desde el rediseño (1 Dic 2026) son filas "Nombre, Categoría, distancia".
     private func firstPlaceName() -> String {
-        let card = app.descendants(matching: .any).matching(identifier: "placeCard").firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 20), "Inicio no mostró lugares")
-        let parts = card.label.components(separatedBy: ", ")
-        return parts.first { p in !(p.hasSuffix(" m") || p.hasSuffix(" km")) && !p.isEmpty } ?? card.label
-    }
-    private func cards(containing name: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(identifier: "placeCard")
-            .matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+        let row = app.businessRows.firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "Inicio no mostró negocios")
+        return row.label.components(separatedBy: ", ").first ?? row.label
     }
     private func openFirstPlace() {
-        let card = app.descendants(matching: .any).matching(identifier: "placeCard").firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 20))
-        card.tap()
+        let row = app.businessRows.firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "Inicio no mostró negocios")
+        row.tap()
     }
 
     /// Tiempo simple con reloj (para acciones que no se repiten solas).
@@ -63,7 +59,7 @@ final class SmoothnessUITests: XCTestCase {
             app.terminate()
             timed("arranque \(i)") {
                 app.launch()
-                XCTAssertTrue(app.textFields["¿Qué quieres descubrir?"].waitForExistence(timeout: 25))
+                XCTAssertTrue(app.inicioSearchButton.waitForExistence(timeout: 25))
             }
         }
     }
@@ -98,11 +94,11 @@ final class SmoothnessUITests: XCTestCase {
     func test_4_search() {
         launchReady()
         let name = firstPlaceName()
-        let field = app.textFields["¿Qué quieres descubrir?"]
+        let field = app.openSearch()
         measure(metrics: [XCTClockMetric()], options: options(manual: true)) {
             field.tap()
             field.typeText(name)
-            XCTAssertTrue(cards(containing: name).waitForExistence(timeout: 15), "No apareció \(name)")
+            XCTAssertTrue(app.searchResult(name).waitForExistence(timeout: 15), "No apareció \(name)")
             stopMeasuring()
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: name.count))
         }
@@ -140,7 +136,7 @@ final class SmoothnessUITests: XCTestCase {
             for t in ["Comunidad", "Conexiones", "Yo", "Inicio"] {
                 app.buttons[t].firstMatch.tap()
             }
-            XCTAssertTrue(app.textFields["¿Qué quieres descubrir?"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.inicioSearchButton.waitForExistence(timeout: 10))
         }
     }
 
