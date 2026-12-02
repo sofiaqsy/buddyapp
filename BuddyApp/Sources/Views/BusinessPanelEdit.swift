@@ -1452,6 +1452,8 @@ struct ProductDetailView: View {
     @State private var others: [FincasProduct] = []
     @State private var chatTarget: BusinessChatTarget?
     @State private var reserve: ServiceReserveRoute?
+    /// La foto ya subió bajo la hora: se pinta el fondo detrás de la barra de estado.
+    @State private var photoGone = false
     struct PhotoSet: Identifiable { let id = UUID(); let photos: [String]; let start: Int }
 
     private var product: FincasProduct { route.product }
@@ -1510,6 +1512,12 @@ struct ProductDetailView: View {
             }
         }
         .ignoresSafeArea(edges: .top)
+        // Fondo detrás de la hora cuando la foto ya pasó (Keyla, 2 Dic 2026).
+        .overlay(alignment: .top) {
+            Color.lienzo.frame(height: windowTopInset()).offset(y: -windowTopInset())
+                .opacity(photoGone ? 1 : 0).animation(.easeInOut(duration: 0.15), value: photoGone)
+                .allowsHitTesting(false)
+        }
         .background(Color.lienzo.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .toolbar(.hidden, for: .navigationBar)
@@ -1549,6 +1557,7 @@ struct ProductDetailView: View {
             }
             .frame(height: 380)
             .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28))
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 140 } action: { photoGone = $0 }
             .overlay(alignment: .top) {
                 HStack {
                     CircleBackButton { dismiss() }
@@ -1663,13 +1672,18 @@ struct ProductDetailView: View {
                             Circle().stroke(on ? Color.verde900 : Color(hex: "B9B7AE"), lineWidth: 2).frame(width: 22, height: 22)
                             if on { Circle().fill(Color.verde900).frame(width: 12, height: 12) }
                         }
+                        // Foto de cada presentación: distingue dos «250 g» (Keyla, 2 Dic 2026).
+                        CachedImage(urlString: pr.photos?.first?.url ?? pr.photoUrl ?? product.coverUrl) { img in
+                            img.resizable().scaledToFill()
+                        } placeholder: { Color.paleSage }
+                        .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 8))
                         Text(pr.label.isEmpty ? "Presentación" : pr.label).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if let p = pr.price {
                             Text("S/ " + String(format: "%.2f", p)).font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.verde900)
                         }
                     }
-                    .padding(.horizontal, 16).frame(height: 56)
+                    .padding(.horizontal, 16).frame(height: 64)
                     .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(on ? Color.verde900 : Color.clear, lineWidth: 2))
                 }
@@ -1691,8 +1705,10 @@ struct ProductDetailView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(isService ? "Lo ofrece" : "Lo vende").font(.system(size: 12)).foregroundStyle(Color.inkMuted)
                     Text(readableBusinessName(card.name)).font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.verde900).lineLimit(1)
-                    if let c = card.category, !c.isEmpty {
-                        Text(c).font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
+                    // «<categoría> · <ciudad>» con lo que ya trae la tarjeta (Keyla, 2 Dic 2026).
+                    let sub = [card.category, card.destinationName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !sub.isEmpty {
+                        Text(sub).font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1922,6 +1938,9 @@ struct ServiceReserveView: View {
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
         }
+        .overlay(alignment: .top) {
+            Color.lienzo.frame(height: windowTopInset()).offset(y: -windowTopInset()).allowsHitTesting(false)
+        }
         .background(Color.lienzo.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
@@ -2037,4 +2056,10 @@ struct SavedProductDetailLoader: View {
         guard let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
         return try? JSONDecoder().decode(APIPlaceCard.self, from: data)
     }
+}
+
+/// Alto de la zona de la hora y la isla (la pantalla ignora esa zona arriba).
+@MainActor func windowTopInset() -> CGFloat {
+    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    return scene?.keyWindow?.safeAreaInsets.top ?? 54
 }
