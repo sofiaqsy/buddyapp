@@ -121,6 +121,7 @@ final class TripBookViewModel: ObservableObject {
             let vm = CanvasViewModel()
             vm.canvasBackground = bg
             vm.backgroundImage  = bgImage
+            vm.hasPhotoBackground = page.backgroundImageFile.map { !$0.hasPrefix("bg_strip_") } ?? false
             vm.items = items
 
             guard pages.indices.contains(index), pages[index].id == pageId else {

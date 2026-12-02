@@ -357,3 +357,93 @@ struct SearchPill: View {
         .background(Color.white, in: Capsule())
     }
 }
+
+// MARK: - Crear publicación · 2a. ¿Cómo usar esta foto? (tablero «CrearAgregarFoto», Keyla 1 Dic 2026)
+
+/// Qué hace el editor con las fotos que llegan de la cámara o la galería.
+enum AddMode { case newPages, ask, background }
+
+struct PendingPhotos: Identifiable {
+    let id = UUID()
+    let images: [UIImage]
+}
+
+struct UsarFotoSheet: View {
+    enum Choice: CaseIterable { case sticker, background, framed, newPage }
+
+    let images: [UIImage]
+    let pageNumber: Int
+    let nextPageNumber: Int
+    let onPick: (Choice) -> Void
+    @State private var choice: Choice = .sticker
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Capsule().fill(Color(red: 0.85, green: 0.85, blue: 0.82)).frame(width: 40, height: 5)
+                .frame(maxWidth: .infinity)
+            HStack(spacing: 12) {
+                if let first = images.first {
+                    Image(uiImage: first).resizable().scaledToFill()
+                        .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 12))
+                        .accessibilityLabel("Foto elegida")
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(images.count > 1 ? "\(images.count) FOTOS ELEGIDAS" : "FOTO ELEGIDA")
+                        .font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Color.terracota600)
+                    Text(images.count > 1 ? "¿Cómo quieres usarlas?" : "¿Cómo quieres usarla?")
+                        .font(.system(size: 20, weight: .heavy)).foregroundStyle(Color.verde900)
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
+            VStack(spacing: 8) {
+                option(.sticker, icon: "scissors", title: "Recortar como sticker", isNew: true,
+                       detail: "Quitamos el fondo y queda solo la figura")
+                option(.background, icon: "photo", title: "Usar como fondo",
+                       detail: "Reemplaza el fondo de esta página")
+                option(.framed, icon: "photo.on.rectangle", title: "Pegar encima con marco",
+                       detail: "Como una foto impresa sobre el fondo")
+                option(.newPage, icon: "doc.on.doc", title: "Nueva página",
+                       detail: "La foto va sola, en la página \(nextPageNumber)")
+            }
+            Button { onPick(choice) } label: {
+                Text(choice == .newPage ? "Agregar como página \(nextPageNumber)" : "Agregar a la página \(pageNumber)")
+                    .font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 52)
+                    .background(Color.verde900, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 20)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color.white)
+    }
+
+    private func option(_ c: Choice, icon: String, title: String, isNew: Bool = false, detail: String) -> some View {
+        let on = choice == c
+        return Button { choice = c } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(on ? .white : Color.verde900)
+                    .frame(width: 44, height: 44)
+                    .background(on ? Color.verde900 : Color(red: 0.87, green: 0.9, blue: 0.86), in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
+                        if isNew {
+                            Text("NUEVO").font(.system(size: 10, weight: .heavy)).foregroundStyle(.white)
+                                .padding(.horizontal, 7).frame(height: 20)
+                                .background(Color(red: 0.91, green: 0.54, blue: 0.31), in: Capsule())
+                        }
+                    }
+                    Text(detail).font(.system(size: 12)).foregroundStyle(Color(red: 0.33, green: 0.38, blue: 0.35))
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .background(Color.lienzo, in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(on ? Color.verde900 : .clear, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+}

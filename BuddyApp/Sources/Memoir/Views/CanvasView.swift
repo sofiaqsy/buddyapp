@@ -14,8 +14,10 @@ struct CanvasView: View {
                             .resizable()
                             .scaledToFill()
                             .ignoresSafeArea()
-                        Color.white.opacity(0.55)
-                            .ignoresSafeArea()
+                        if !vm.hasPhotoBackground {
+                            Color.white.opacity(0.55)
+                                .ignoresSafeArea()
+                        }
                     } else {
                         vm.canvasBackground
                             .ignoresSafeArea()

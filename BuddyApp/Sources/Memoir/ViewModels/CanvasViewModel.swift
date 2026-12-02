@@ -16,6 +16,11 @@ class CanvasViewModel: ObservableObject {
     @Published var canvasBackground: Color = .white
     /// Background strip image (nil = use solid canvasBackground color).
     @Published var backgroundImage: UIImage? = nil
+    /// El fondo es una foto del usuario («Fondo», Keyla 1 Dic 2026), no la tira
+    /// por defecto: se guarda con la página, sin velo blanco encima.
+    @Published var hasPhotoBackground = false
+    @Published private(set) var canUndo = false
+    fileprivate var undoStack: [UndoState] = []
 
     /// Active snap guides — shown in CanvasView while an item is being dragged.
     @Published var snapGuides: Set<SnapGuide> = []
@@ -43,6 +48,7 @@ class CanvasViewModel: ObservableObject {
     // MARK: - Adding items
 
     func addPhoto(_ image: UIImage, in canvasSize: CGSize) {
+        checkpoint()
         guard items.count < Self.maxItems else {
             errorMessage = "Máximo \(Self.maxItems) elementos por página. Elimina alguno o crea una página nueva."
             return
@@ -65,6 +71,7 @@ class CanvasViewModel: ObservableObject {
 
     /// Sticker de texto del set de Buddy (Crear publicación · 2, Keyla 1 Dic 2026).
     func addStickerImage(_ image: UIImage, in canvasSize: CGSize) {
+        checkpoint()
         guard items.count < Self.maxItems else {
             errorMessage = "Máximo \(Self.maxItems) elementos por página. Elimina alguno o crea una página nueva."
             return
@@ -80,6 +87,7 @@ class CanvasViewModel: ObservableObject {
 
     func makeSticker(id: UUID) async {
         guard let i = index(of: id), case .photo = items[i].type else { return }
+        checkpoint()
         isProcessing = true
         do {
             let cutout = try await liftService.liftSubject(from: items[i].originalImage)
@@ -183,6 +191,7 @@ class CanvasViewModel: ObservableObject {
     /// Reemplaza la imagen de una foto por su versión recortada a mano.
     /// El original se conserva en `originalImage` para poder restaurar.
     func setCroppedImage(id: UUID, image: UIImage) {
+        checkpoint()
         guard let i = index(of: id), case .photo = items[i].type else { return }
         items[i].type = .photo(image)
     }
@@ -243,6 +252,7 @@ class CanvasViewModel: ObservableObject {
     }
 
     func revertToPhoto(id: UUID) {
+        checkpoint()
         guard let i = index(of: id), case .sticker = items[i].type else { return }
         items[i].type = .photo(items[i].originalImage)
         items[i].cachedBorderedImage = nil
@@ -318,11 +328,13 @@ class CanvasViewModel: ObservableObject {
     }
 
     func deleteItem(id: UUID) {
+        checkpoint()
         items.removeAll { $0.id == id }
         if selectedItemId == id { selectedItemId = nil }
     }
 
     func duplicateItem(id: UUID) {
+        checkpoint()
         guard items.count < Self.maxItems else {
             errorMessage = "Máximo \(Self.maxItems) elementos por página."
             return
@@ -386,8 +398,21 @@ extension CanvasViewModel {
     /// página y sale de los elementos; las demás fotos y stickers quedan encima.
     func useAsBackground(id: UUID) {
         guard let item = items.first(where: { $0.id == id }), !item.isSticker else { return }
-        backgroundImage = item.originalImage
-        deleteItem(id: id)
+        checkpoint()
+        items.removeAll { $0.id == id }
+        if selectedItemId == id { selectedItemId = nil }
+        applyBackground(item.originalImage)
+    }
+
+    /// Foto nueva como fondo de la página (herramienta «Fondo», hoja «¿Cómo usar esta foto?»).
+    func setBackgroundPhoto(_ image: UIImage) {
+        checkpoint()
+        applyBackground(image)
+    }
+
+    private func applyBackground(_ image: UIImage) {
+        backgroundImage = image
+        hasPhotoBackground = true
         // Las fotos que tapaban la página se achican para que el fondo se vea
         // (Keyla, 1 Dic 2026): quedan en 20% del lienzo, un poco escalonadas.
         // Al reabrir un borrador canvasSize puede seguir en .zero: tamaño de página.
@@ -404,5 +429,38 @@ extension CanvasViewModel {
                                         y: size.height * (0.4 + 0.1 * n))
             n = min(n + 1, 3)
         }
+    }
+
+    /// «Pegar encima con marco»: foto chica con borde blanco y un leve giro,
+    /// como una foto impresa sobre el fondo.
+    func addFramedPhoto(_ image: UIImage, in size: CGSize) {
+        addPhoto(image, in: .zero)          // .zero: nunca a pantalla completa
+        guard let id = items.last?.id, let i = items.firstIndex(where: { $0.id == id }) else { return }
+        let s = size != .zero ? size : Self.pageSize
+        items[i].scale = 1.05
+        items[i].rotation = .degrees(Double([-6, 5, -3, 7][items.count % 4]))
+        items[i].position = CGPoint(x: s.width * 0.5, y: s.height * 0.52)
+        setBorder(width: 6, color: .white, for: id)
+    }
+
+    // MARK: Deshacer (tablero «Editar página», Keyla 1 Dic 2026)
+
+    struct UndoState { let items: [CollageItem]; let bg: UIImage?; let hasBg: Bool }
+
+    /// Guarda el estado antes de un cambio (agregar, quitar, fondo, recorte…).
+    /// Mover, girar y cambiar tamaño con los dedos no entra: son ajustes finos.
+    func checkpoint() {
+        undoStack.append(UndoState(items: items, bg: backgroundImage, hasBg: hasPhotoBackground))
+        if undoStack.count > 20 { undoStack.removeFirst() }
+        canUndo = true
+    }
+
+    func undo() {
+        guard let st = undoStack.popLast() else { return }
+        items = st.items
+        backgroundImage = st.bg
+        hasPhotoBackground = st.hasBg
+        selectedItemId = nil
+        canUndo = !undoStack.isEmpty
     }
 }

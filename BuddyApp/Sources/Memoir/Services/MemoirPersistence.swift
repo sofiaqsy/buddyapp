@@ -142,6 +142,13 @@ final class MemoirPersistence {
     func snapshot(from vm: CanvasViewModel, existing page: CollagePage, journeyId: String) -> CollagePage {
         var p = page
         p.backgroundRGBA = rgba(of: vm.canvasBackground)
+        // Fondo elegido por el usuario: se guarda con la página (antes se perdía).
+        if vm.hasPhotoBackground, let bg = vm.backgroundImage,
+           let data = bg.jpegData(compressionQuality: 0.85) {
+            let name = "\(page.id)_bg.jpg"
+            try? data.write(to: bgDir(for: journeyId).appendingPathComponent(name))
+            p.backgroundImageFile = name
+        }
         p.itemSnapshots = vm.items.map { item in
             let imgFile      = writeImage(item.image,         name: "\(item.id)_img",  journeyId: journeyId, force: true)
             let origFile     = writeImage(item.originalImage, name: "\(item.id)_orig", journeyId: journeyId, force: false)
@@ -170,6 +177,7 @@ final class MemoirPersistence {
         let vm = CanvasViewModel()
         vm.canvasBackground = color(from: page.backgroundRGBA)
         vm.backgroundImage  = page.backgroundImageFile.flatMap { loadBackground($0, journeyId: journeyId) }
+        vm.hasPhotoBackground = page.backgroundImageFile.map { !$0.hasPrefix("bg_strip_") } ?? false
         vm.items = buildItems(from: page, journeyId: journeyId)
         return vm
     }
@@ -218,15 +226,17 @@ final class MemoirPersistence {
         let fotoCount = vm.sortedItems.reduce(0) { acc, it in
             if case .photo = it.type { return acc + 1 }; return acc
         }
-        if fotoCount == 1 { vm.applyLayout(.one, in: canvasSize) }
+        // Con un fondo propio, la foto suelta es una capa: no se estira.
+        if fotoCount == 1, !vm.hasPhotoBackground { vm.applyLayout(.one, in: canvasSize) }
 
         let bgImage = vm.backgroundImage
+        let veil = !vm.hasPhotoBackground
 
         let renderer = ImageRenderer(content:
             ZStack {
                 if let bg = bgImage {
                     Image(uiImage: bg).resizable().scaledToFill()
-                    Color.white.opacity(0.55)
+                    if veil { Color.white.opacity(0.55) }
                 } else {
                     vm.canvasBackground
                 }

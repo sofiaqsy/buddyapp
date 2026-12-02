@@ -363,9 +363,12 @@ struct TripCanvasEditorView: View {
     @State private var showPhotoPicker = false
     @State private var isImportingPhotos = false
     @State private var showCamera      = false
-    /// «Agregar foto» de la barra: las fotos van a ESTA página (varias fotos y
-    /// stickers juntos), no una por página (Keyla, 1 Dic 2026).
-    @State private var addToSamePage = false
+    /// Qué hacer con las fotos que llegan de la cámara (tablero «Editar página»).
+    @State private var addMode: AddMode = .newPages
+    /// Hoja «¿Cómo usar esta foto?» (tablero 2a, Keyla 1 Dic 2026).
+    @State private var pendingPhotos: PendingPhotos? = nil
+    @State private var showTextTool = false
+    @State private var textDraft = ""
     @State private var showFreeCrop    = false
     @State private var activePanel: ActivePanel = .none
     /// Crear publicación · 2 (Keyla, 1 Dic 2026): miniaturas y borrar foto.
@@ -389,11 +392,27 @@ struct TripCanvasEditorView: View {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .padding(.top, 112)
                 .onTapGesture { vm.selectedItemId = nil; activePanel = .none }
+                .overlay(alignment: .bottomLeading) {
+                    if vm.hasPhotoBackground {
+                        HStack(spacing: 5) {
+                            Image(systemName: "square").font(.system(size: 10, weight: .bold))
+                            Text("Fondo").font(.system(size: 11, weight: .bold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .padding(10)
+                        .frame(width: pageSize.width, height: pageSize.height, alignment: .bottomLeading)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .padding(.top, 112)
+                        .allowsHitTesting(false)
+                    }
+                }
                 .overlay {
                     // Lienzo vacío: invitación directa, tap abre la galería
                     if vm.items.isEmpty && !vm.isProcessing {
                         // Cámara al instante, con la galería en la misma pantalla (Keyla, 26 Nov 2026).
-                        Button { showCamera = true } label: {
+                        Button { addMode = .newPages; showCamera = true } label: {
                             VStack(spacing: 12) {
                                 Image(systemName: "photo.on.rectangle.angled")
                                     .font(.system(size: 34, weight: .light))
@@ -426,16 +445,17 @@ struct TripCanvasEditorView: View {
                             .frame(width: 44, height: 44).background(.white.opacity(0.12), in: Circle())
                     }
                     .accessibilityLabel("Volver a elegir fotos")
-                    Text("Foto \(bookVM.currentPageIndex + 1) de \(max(1, bookVM.pages.count))")
+                    Text("Página \(bookVM.currentPageIndex + 1) de \(max(1, bookVM.pages.count))")
                         .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
-                    Button { confirmDeletePage = true } label: {
-                        Image(systemName: "trash").font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(Color(red: 1, green: 0.71, blue: 0.66))
+                    // Deshacer (tablero «Editar página»): quitar página vive en la tira.
+                    Button { lightHaptic.impactOccurred(); vm.undo(); refreshThumbs() } label: {
+                        Image(systemName: "arrow.uturn.backward").font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white.opacity(vm.canUndo ? 1 : 0.35))
                             .frame(width: 44, height: 44).background(.white.opacity(0.12), in: Circle())
                     }
-                    .disabled(vm.items.isEmpty && bookVM.pages.count <= 1)
-                    .accessibilityLabel("Quitar esta foto")
+                    .disabled(!vm.canUndo)
+                    .accessibilityLabel("Deshacer")
                 }
                 .padding(.top, 52).padding(.horizontal, 16)
                 Spacer()
@@ -487,7 +507,7 @@ struct TripCanvasEditorView: View {
         .task(id: autoOpenCamera) {
             guard autoOpenCamera, vm.items.isEmpty else { return }
             try? await Task.sleep(nanoseconds: 450_000_000)
-            if vm.items.isEmpty { showCamera = true }
+            if vm.items.isEmpty { addMode = .newPages; showCamera = true }
         }
         .sheet(isPresented: $showIdentity) {
             IdentitySheet(purpose: .publish) {
@@ -521,24 +541,34 @@ struct TripCanvasEditorView: View {
             Button("Seguir editando", role: .cancel) {}
         } message: { Text("Tus fotos se verán en tu perfil y en Comunidad.") }
         .alert("Agrega al menos una foto", isPresented: $showNothingToPublish) {
-            Button("Agregar fotos") { addToSamePage = false; showCamera = true }
+            Button("Agregar fotos") { addMode = .newPages; showCamera = true }
             Button("Cerrar", role: .cancel) {}
         }
         .photoCapture(isPresented: $showCamera, maxCount: 10) { datas in
             // Decodificar y reducir fuera del hilo principal (Keyla, 28 Nov 2026):
             // antes se hacía aquí, en el hilo de la pantalla, foto por foto.
-            let samePage = addToSamePage
-            addToSamePage = false
+            let mode = addMode
+            addMode = .newPages
             let maxPx = CanvasViewModel.maxImagePx
             Task {
                 let images = await Task.detached(priority: .userInitiated) {
                     datas.compactMap { UIImage(data: $0)?.limitedToMaxDimension(maxPx) }
                 }.value
-                // Una foto por página (Crear publicación · 2, «Foto 1 de 2»): la primera
-                // va a la página actual si está vacía; cada otra, a una página nueva.
-                for (i, img) in images.enumerated() {
-                    if !samePage, !(i == 0 && bookVM.editingVM.items.isEmpty) { bookVM.addPage() }
-                    bookVM.editingVM.addPhoto(img, in: pageSize)
+                guard !images.isEmpty else { return }
+                switch mode {
+                case .ask:
+                    // «Foto»: primero se elige cómo usarla (tablero 2a).
+                    pendingPhotos = PendingPhotos(images: images)
+                case .background:
+                    vm.setBackgroundPhoto(images[0])
+                    for img in images.dropFirst() { vm.addPhoto(img, in: .zero) }
+                case .newPages:
+                    // Una foto por página: la primera va a la página actual si está
+                    // vacía; cada otra, a una página nueva.
+                    for (i, img) in images.enumerated() {
+                        if !(i == 0 && bookVM.editingVM.items.isEmpty && !bookVM.editingVM.hasPhotoBackground) { bookVM.addPage() }
+                        bookVM.editingVM.addPhoto(img, in: pageSize)
+                    }
                 }
                 refreshThumbs()
             }
@@ -560,6 +590,50 @@ struct TripCanvasEditorView: View {
         .alert("Aviso", isPresented: .constant(vm.errorMessage != nil)) {
             Button("Entendido") { vm.errorMessage = nil }
         } message: { Text(vm.errorMessage ?? "") }
+        .sheet(item: $pendingPhotos) { p in
+            UsarFotoSheet(images: p.images,
+                          pageNumber: bookVM.currentPageIndex + 1,
+                          nextPageNumber: bookVM.pages.count + 1) { choice in
+                pendingPhotos = nil
+                apply(choice, to: p.images)
+            }
+            .presentationDetents([.height(500)])
+            .presentationDragIndicator(.hidden)
+            .presentationCornerRadius(28)
+        }
+        .alert("Texto", isPresented: $showTextTool) {
+            TextField("Escribe aquí", text: $textDraft)
+            Button("Agregar") {
+                let t = textDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty, let img = BuddyTextSticker.render(t.uppercased()) {
+                    vm.addStickerImage(img, in: canvasSize)
+                }
+                textDraft = ""
+            }
+            Button("Cancelar", role: .cancel) { textDraft = "" }
+        } message: { Text("Se agrega como sticker sobre la página.") }
+    }
+
+    /// Lo elegido en «¿Cómo usar esta foto?».
+    private func apply(_ choice: UsarFotoSheet.Choice, to images: [UIImage]) {
+        switch choice {
+        case .sticker:
+            for img in images {
+                vm.addPhoto(img, in: .zero)
+                if let id = vm.items.last?.id { Task { await vm.makeSticker(id: id) } }
+            }
+        case .background:
+            vm.setBackgroundPhoto(images[0])
+            for img in images.dropFirst() { vm.addFramedPhoto(img, in: canvasSize) }
+        case .framed:
+            for img in images { vm.addFramedPhoto(img, in: canvasSize) }
+        case .newPage:
+            for img in images {
+                bookVM.addPage()
+                bookVM.editingVM.addPhoto(img, in: pageSize)
+            }
+        }
+        refreshThumbs()
     }
 
     // MARK: Right tool column
@@ -569,11 +643,20 @@ struct TripCanvasEditorView: View {
             if let selected = vm.selectedItem {
                 if let id = vm.selectedItemId {
                     IGToolBtn(icon: "plus.square.on.square", label: "Copiar") { vm.duplicateItem(id: id) }
+                    IGToolBtn(icon: selected.isSticker ? "photo" : "scissors",
+                              label: selected.isSticker ? "Foto" : "Silueta") {
+                        activePanel = .none
+                        if selected.isSticker { vm.revertToPhoto(id: id) } else { Task { await vm.makeSticker(id: id) } }
+                    }
                     if !selected.isSticker {
+                        IGToolBtn(icon: "crop", label: "Recortar") { activePanel = .none; showFreeCrop = true }
+                        IGToolBtn(icon: "square.dashed", label: "Marco", active: activePanel == .border) {
+                            withAnimation { activePanel = activePanel == .border ? .none : .border }
+                        }
                         IGToolBtn(icon: "photo.fill", label: "Fondo") {
                             vm.useAsBackground(id: id); activePanel = .none
                         }
-                        IGToolBtn(icon: "crop", label: "Bordes", active: activePanel == .edge) {
+                        IGToolBtn(icon: "circle.dashed", label: "Bordes", active: activePanel == .edge) {
                             withAnimation { activePanel = activePanel == .edge ? .none : .edge }
                         }
                     }
@@ -605,30 +688,51 @@ struct TripCanvasEditorView: View {
     private var thumbStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                Text("PÁGINAS").font(.system(size: 11, weight: .bold)).tracking(1)
+                    .foregroundStyle(Color(red: 0.66, green: 0.69, blue: 0.67))
                 ForEach(Array(thumbs.enumerated()), id: \.offset) { i, img in
                     let on = i == bookVM.currentPageIndex
                     Button { activePanel = .none; bookVM.goToPage(i) } label: {
                         Image(uiImage: img).resizable().scaledToFill()
-                            .frame(width: 50, height: 50).clipShape(RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? .white : .clear, lineWidth: 2))
-                            .opacity(on ? 1 : 0.6)
+                            .frame(width: 42, height: 56).clipShape(RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? .white : .clear, lineWidth: 2))
+                            .overlay(alignment: .topLeading) {
+                                Text("\(i + 1)").font(.system(size: 10, weight: .heavy))
+                                    .foregroundStyle(on ? Color.verde900 : .white)
+                                    .frame(width: 16, height: 16)
+                                    .background(on ? Color.white : Color.black.opacity(0.6), in: Circle())
+                                    .padding(3)
+                            }
+                            .opacity(on ? 1 : 0.7)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Foto \(i + 1)\(on ? ", seleccionada" : "")")
+                    .contextMenu {
+                        if thumbs.count > 1 || !vm.items.isEmpty {
+                            Button(role: .destructive) {
+                                bookVM.goToPage(i); confirmDeletePage = true
+                            } label: { Label("Quitar página", systemImage: "trash") }
+                        }
+                    }
+                    .accessibilityLabel("Página \(i + 1)\(on ? ", seleccionada" : "")")
+                    .accessibilityHint("Mantén presionado para quitarla")
                 }
-                Button { activePanel = .none; addToSamePage = false; showCamera = true } label: {
-                    Image(systemName: "plus").font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 50, height: 50)
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                Button { activePanel = .none; addMode = .newPages; showCamera = true } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus").font(.system(size: 13, weight: .bold))
+                        Text("Página").font(.system(size: 12, weight: .bold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12).frame(height: 56)
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Agregar más fotos")
+                .accessibilityLabel("Agregar una página")
             }
             .padding(.horizontal, 16)
         }
-        .frame(height: 50)
-        .confirmationDialog("¿Quitar esta foto?", isPresented: $confirmDeletePage, titleVisibility: .visible) {
-            Button("Quitar foto", role: .destructive) {
+        .frame(height: 56)
+        .confirmationDialog("¿Quitar esta página?", isPresented: $confirmDeletePage, titleVisibility: .visible) {
+            Button("Quitar página", role: .destructive) {
                 activePanel = .none
                 if bookVM.pages.count > 1 {
                     bookVM.deletePage(at: bookVM.currentPageIndex)
@@ -653,36 +757,28 @@ struct TripCanvasEditorView: View {
         return first
     }
 
+    /// Agregar a esta página (tablero «Editar página»): Fondo · Foto · Stickers · Texto · Collage.
+    /// Lo que se hace con UNA capa (silueta, recorte, marco) vive en la columna de la derecha.
     private var toolBar: some View {
-        let selected = vm.selectedItem ?? vm.items.first(where: { !$0.isSticker })
-        return HStack(spacing: 2) {
+        HStack(spacing: 2) {
+            toolTab("photo", "Fondo", on: false) {
+                activePanel = .none; addMode = .background; showCamera = true
+            }
+            toolTab("photo.badge.plus", "Foto", on: false) {
+                activePanel = .none; addMode = .ask; showCamera = true
+            }
             toolTab("face.smiling", "Stickers", on: activePanel == .stickers) {
                 withAnimation { activePanel = activePanel == .stickers ? .none : .stickers }
             }
-            toolTab("photo.badge.plus", "Foto", on: false) {
-                activePanel = .none; addToSamePage = true; showCamera = true
-            }
-            toolTab("square.dashed", "Marco", on: activePanel == .border) {
-                guard ensureSelection() != nil else { return }
-                withAnimation { activePanel = activePanel == .border ? .none : .border }
+            toolTab("textformat", "Texto", on: false) {
+                activePanel = .none; showTextTool = true
             }
             toolTab("rectangle.split.2x2", "Collage", on: activePanel == .layout) {
+                guard !vm.items.isEmpty else { return }
                 withAnimation { activePanel = activePanel == .layout ? .none : .layout }
-            }
-            toolTab("crop", "Recortar", on: false) {
-                guard let id = ensureSelection(), vm.items.first(where: { $0.id == id })?.isSticker == false else { return }
-                activePanel = .none; showFreeCrop = true
-            }
-            toolTab(selected?.isSticker == true ? "photo" : "scissors",
-                    selected?.isSticker == true ? "Foto" : "Silueta", on: false) {
-                guard let id = ensureSelection(), let item = vm.items.first(where: { $0.id == id }) else { return }
-                activePanel = .none
-                if item.isSticker { vm.revertToPhoto(id: id) } else { Task { await vm.makeSticker(id: id) } }
             }
         }
         .padding(.horizontal, 8)
-        .disabled(vm.items.isEmpty)
-        .opacity(vm.items.isEmpty ? 0.45 : 1)
     }
 
     private func toolTab(_ icon: String, _ label: String, on: Bool, action: @escaping () -> Void) -> some View {
@@ -1223,7 +1319,7 @@ struct BuddyTextSticker: View {
     let text: String
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "mappin.circle.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.terracotta)
+            Image(systemName: "mappin.and.ellipse").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.terracotta)
             Text(text).font(.system(size: 16, weight: .heavy)).tracking(0.5).foregroundStyle(Color.verde900)
         }
         .padding(.horizontal, 16).frame(height: 40)
