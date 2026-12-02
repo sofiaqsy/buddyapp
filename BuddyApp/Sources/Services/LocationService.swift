@@ -24,8 +24,14 @@ final class LocationService: NSObject, ObservableObject {
     /// La última ubicación que el sistema ya conoce, sin esperar un fix nuevo.
     /// Solo si es reciente: una vieja (otro barrio, otra ciudad) pediría los
     /// spots equivocados y luego habría que pedirlos otra vez.
+    ///
+    /// No lee `manager.location` aquí: esa propiedad pregunta al servicio de
+    /// ubicación del sistema y espera la respuesta. Inicio la llama desde
+    /// getters en el hilo principal y, cuando el servicio tardaba (2 Dic 2026,
+    /// al arrancar el simulador), la app entera se congelaba. Se lee una vez
+    /// en segundo plano al crear el servicio y luego la actualiza cada fix.
     func ubicacionConocida(maxEdad: TimeInterval) -> CLLocation? {
-        guard let loc = manager.location,
+        guard let loc = userLocation ?? lastKnown,
               Date().timeIntervalSince(loc.timestamp) < maxEdad else { return nil }
         return loc
     }
@@ -47,7 +53,19 @@ final class LocationService: NSObject, ObservableObject {
         // cards (buckets de 10 m, "Estás aquí" a 30/45 m) no necesitan más.
         manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
         manager.distanceFilter = 25
+        // Última ubicación del sistema, leída fuera del hilo principal (ver
+        // ubicacionConocida). Un manager aparte y sin delegate: solo se lee.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let loc = CLLocationManager().location
+            DispatchQueue.main.async {
+                guard let self, self.lastKnown == nil else { return }
+                self.lastKnown = loc
+            }
+        }
     }
+
+    /// Ver ubicacionConocida.
+    private var lastKnown: CLLocation?
 
     func requestPermission() {
         manager.requestWhenInUseAuthorization()

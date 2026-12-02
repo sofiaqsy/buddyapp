@@ -270,8 +270,12 @@ final class PublicationStandardUITests: XCTestCase {
         XCTAssertTrue(chip.waitForExistence(timeout: 10))
         chip.tap()
         sleep(2)
-        // Las fotos de viajeros no tienen nombre para VoiceOver (otro hallazgo): se toma la primera sin etiqueta.
-        guard let photo = firstHittable(app.scrollViews.buttons.matching(NSPredicate(format: "label == ''")), timeout: 5) else {
+        // Desde el 2 Dic 2026 cada foto de viajero se llama "Foto de <nombre>" (antes no tenía
+        // nombre y la prueba buscaba la etiqueta vacía; con el nombre nuevo se saltaba en
+        // silencio y escondía la falla). La portada también empieza con "Foto de": se excluye.
+        let travelerPhotos = app.scrollViews.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Foto de ' AND label != 'Foto de portada'"))
+        guard let photo = firstHittable(travelerPhotos, timeout: 5) else {
             throw XCTSkip("Tienda Rosal sin fotos de viajeros")
         }
         photo.tap()

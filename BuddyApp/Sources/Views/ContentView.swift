@@ -432,7 +432,20 @@ private struct TabPager<Page: View>: View {
     @State private var commit: Task<Void, Never>?
 
     private func move(to tab: AppTab) {
+        let wasBuilt = built.contains(tab)
         build(around: tab)
+        guard position != tab else { return }
+        // Si la página recién se arma, mover en la misma pasada se perdía: el
+        // salto a Yo desde Inicio o Comunidad no hacía nada (2 Dic 2026).
+        // Se mueve en la siguiente vuelta, ya con la página en el árbol.
+        if !wasBuilt {
+            DispatchQueue.main.async { scroll(to: tab) }
+        } else {
+            scroll(to: tab)
+        }
+    }
+
+    private func scroll(to tab: AppTab) {
         guard position != tab else { return }
         if reduceMotion { position = tab }
         // Sin rebote y sin arranque brusco: con la curva anterior el primer cuadro ya iba al 60 %.

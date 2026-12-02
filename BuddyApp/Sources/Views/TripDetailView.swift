@@ -1602,6 +1602,9 @@ struct PlaceGuideDetailSheet: View {
             Task { await loadProducts() }
         }
         .navigationDestination(item: $chatTarget) { t in BusinessChatView(target: t, pushed: true) }
+        .navigationDestination(item: $travelerPost) { r in
+            TripCommentsView(journey: r.journey, post: true, startAtComments: r.comments)
+        }
         .confirmationDialog("¿Quitar este producto?", isPresented: Binding(get: { productToRemove != nil }, set: { if !$0 { productToRemove = nil } }),
                             titleVisibility: .visible) {
             Button("Quitar producto", role: .destructive) {
@@ -1748,6 +1751,7 @@ struct PlaceGuideDetailSheet: View {
     }
 
     @State private var chatTarget: BusinessChatTarget? = nil
+    @State private var travelerPost: TripPostRoute? = nil
 
     /// Buscar en los productos de este negocio.
     private var productSearchField: some View {
@@ -2589,6 +2593,20 @@ struct PlaceGuideDetailSheet: View {
         }
     }
 
+    /// Foto de un viajero → la página Publicación de su trip, igual que desde
+    /// Comunidad o el perfil (Keyla, 2 Dic 2026; estándar de publicaciones).
+    /// La galería solo trae el id del trip: se pide antes de abrir. Si falla
+    /// (sin señal), se abre la foto como antes para no dejar el toque muerto.
+    private func openTravelerTrip(_ photo: GalleryPhoto) {
+        Task {
+            if let j = try? await APIClient.shared.fetchJourney(id: photo.journeyId) {
+                travelerPost = TripPostRoute(journey: j)
+            } else {
+                openPhoto(photo.url)
+            }
+        }
+    }
+
     private func travelerPhotosSection(width w: CGFloat) -> some View {
         let half = (w - 8) / 2
         return VStack(alignment: .leading, spacing: 12) {
@@ -2596,7 +2614,7 @@ struct PlaceGuideDetailSheet: View {
             LazyVGrid(columns: [GridItem(.fixed(half), spacing: 8), GridItem(.fixed(half))], alignment: .leading, spacing: 14) {
                 ForEach(travelerPhotos) { t in
                     VStack(alignment: .leading, spacing: 6) {
-                        Button { openPhoto(t.photo.url) } label: { photoTile(t.photo.url, width: half, height: 170) }
+                        Button { openTravelerTrip(t.photo) } label: { photoTile(t.photo.url, width: half, height: 170) }
                             .buttonStyle(.plain).id(t.photo.url)
                             .accessibilityLabel("Foto de \(t.name ?? "un viajero")")
                             .contextMenu {
