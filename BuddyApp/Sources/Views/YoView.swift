@@ -339,8 +339,9 @@ struct YoView: View {
                              onRecommend: { showRecomendarForm = true })
             }
             .navigationDestination(for: RecommendPlaceRoute.self) { route in
-                PlaceGuideMapSheet(place: route.card)
-                    .environment(\.recommendPhotosPlaceId, route.card.id)
+                // La misma ficha que Inicio, desde el perfil y desde «Ver N»
+                // (Keyla, 2 Dic 2026: reusar componentes).
+                PlaceDestination(card: route.card)
             }
             .sheet(isPresented: $showCompartirLugar, onDismiss: {
                 // El journey nace con trip_id=null y sin publicar; acá solo se
