@@ -1583,19 +1583,8 @@ struct ProductDetailView: View {
                 .padding(.horizontal, 16).padding(.top, 58)
             }
             .overlay(alignment: .bottomTrailing) {
-                if isService, !list.isEmpty {
-                    Button { viewer = PhotoSet(photos: list, start: photoIndex) } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 12, weight: .bold))
-                            Text("Ampliar").font(.system(size: 13, weight: .bold))
-                        }
-                        .foregroundStyle(Color.verde900)
-                        .padding(.horizontal, 12).frame(height: 34)
-                        .background(Color.white, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .padding(14)
-                } else if list.count > 1 {
+                // Sin botón «Ampliar» (Keyla, 2 Dic 2026): tocar la foto ya la abre en grande.
+                if list.count > 1 {
                     Text("\(photoIndex + 1) / \(list.count)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
                         .padding(.horizontal, 10).frame(height: 26)
                         .background(Color.black.opacity(0.45), in: Capsule())
