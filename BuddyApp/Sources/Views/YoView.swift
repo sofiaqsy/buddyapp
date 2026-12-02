@@ -784,7 +784,7 @@ struct YoView: View {
                     // Siempre primero: es la acción, no un elemento más de la
                     // colección. Al final habría que arrastrar toda la lista
                     // para encontrarla, y crece con cada lugar que se suma.
-                    if canRecommendPlaces { addPlaceCard.frame(maxHeight: .infinity) }
+                    if canRecommendPlaces { addPlaceCard }
 
                     // La misma tarjeta de "Cerca de ti" en Inicio (Keyla, 25 Nov 2026).
                     ForEach(shares, id: \.id) { place in
@@ -825,8 +825,9 @@ struct YoView: View {
             // Mismo ancho que la tarjeta de lugar; el alto lo iguala la fila. Con
             // alto mínimo de tarjeta: antes de que carguen los lugares se veía
             // chiquito un segundo (Keyla, 28 Nov 2026).
-            .frame(minHeight: 226, maxHeight: .infinity)
-            .frame(width: 118)
+            // Del alto de la foto de las tarjetas, no de la tarjeta entera
+            // (Keyla, 2 Dic 2026).
+            .frame(width: 168, height: 168)
             .background(Color.surface)
             .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             .overlay(
