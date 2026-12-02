@@ -2,18 +2,15 @@ import XCTest
 
 /// Deslizar a la derecha vuelve atrás en toda la app (Keyla, 21 Nov 2026).
 final class SwipeBackUITests: XCTestCase {
-    /// Abre el primer negocio de Inicio y devuelve su nombre ("" si no se abrió).
+    /// Abre Tienda Rosal por Buscar (rediseño 1 Dic 2026). Devuelve su nombre ("" si no se abrió).
+    /// Al tocar un resultado, Buscar se cierra e Inicio abre la ficha: volver lleva a Inicio.
     private func openPlace(_ app: XCUIApplication) -> String {
         app.launchArguments += ["-uiTesting"]
         app.launch()
-        let row = app.businessRows.firstMatch
-        guard row.waitForExistence(timeout: 25) else { return "" }
-        let name = row.label.components(separatedBy: ", ").first ?? ""
-        row.tap()
-        return app.buttons["Productos"].firstMatch.waitForExistence(timeout: 15) ? name : ""
+        return app.openPlace() ? XCUIApplication.testPlace : ""
     }
     private func backOnInicio(_ app: XCUIApplication) -> Bool {
-        app.inicioSearchButton.waitForExistence(timeout: 5) && !app.buttons["Productos"].firstMatch.exists
+        app.buttons["Productos"].firstMatch.waitForNonExistence(timeout: 5) && app.inicioSearchButton.exists
     }
 
     func test_swipeFromLeftEdge_onMap_goesBack() {

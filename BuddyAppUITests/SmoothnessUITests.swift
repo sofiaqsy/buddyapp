@@ -30,19 +30,9 @@ final class SmoothnessUITests: XCTestCase {
         sleep(2)   // deja terminar la primera carga de fotos
     }
 
-    /// Primer negocio que muestra Inicio, esté donde esté el teléfono
-    /// (Keyla prueba desde Lima; el simulador está en Villa Rica).
-    /// Desde el rediseño (1 Dic 2026) son filas "Nombre, Categoría, distancia".
-    private func firstPlaceName() -> String {
-        let row = app.businessRows.firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "Inicio no mostró negocios")
-        return row.label.components(separatedBy: ", ").first ?? row.label
-    }
-    private func openFirstPlace() {
-        let row = app.businessRows.firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "Inicio no mostró negocios")
-        row.tap()
-    }
+    /// El lugar de las pruebas: siempre Tienda Rosal por Buscar, con o sin ubicación
+    /// (rediseño 1 Dic 2026; antes era el primer lugar de Inicio).
+    private let place = XCUIApplication.testPlace
 
     /// Tiempo simple con reloj (para acciones que no se repiten solas).
     private func timed(_ label: String, _ block: () -> Void) {
@@ -93,12 +83,12 @@ final class SmoothnessUITests: XCTestCase {
     /// 4. Buscar: desde escribir hasta ver el resultado.
     func test_4_search() {
         launchReady()
-        let name = firstPlaceName()
+        let name = place
         let field = app.openSearch()
         measure(metrics: [XCTClockMetric()], options: options(manual: true)) {
             field.tap()
             field.typeText(name)
-            XCTAssertTrue(app.searchResult(name).waitForExistence(timeout: 15), "No apareció \(name)")
+            XCTAssertNotNil(app.searchResult(name), "No apareció \(name)")
             stopMeasuring()
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: name.count))
         }
@@ -109,8 +99,10 @@ final class SmoothnessUITests: XCTestCase {
     func test_5_openPlace() {
         for i in 1...3 {
             launchReady()
+            app.openSearch().typeText(place)
+            guard let result = app.searchResult(place) else { return XCTFail("Buscar no encontró \(place)") }
             timed("abrir lugar \(i)") {
-                openFirstPlace()
+                result.tap()
                 XCTAssertTrue(app.buttons["Productos"].firstMatch.waitForExistence(timeout: 15))
             }
             app.terminate()
@@ -120,8 +112,7 @@ final class SmoothnessUITests: XCTestCase {
     /// 6. Cambiar de pestaña en la ficha del lugar (Productos → Información → Fotos).
     func test_6_placeTabs() {
         launchReady()
-        openFirstPlace()
-        XCTAssertTrue(app.buttons["Productos"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.openPlace(named: place), "No se abrió la ficha del lugar")
         measure(metrics: [XCTClockMetric()], options: options()) {
             app.buttons["Información"].firstMatch.tap()
             app.buttons["Fotos"].firstMatch.tap()

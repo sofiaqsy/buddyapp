@@ -670,11 +670,11 @@ struct TripSelectorCard: View {
 extension TripDraftStore {
     /// «Nuevo trip» desde cualquier entrada (Yo y Comunidad, Keyla 1 Dic 2026): el trip
     /// en curso si hay uno; si no, el borrador en el teléfono, directo a la cámara.
+    /// «Nuevo trip» siempre empieza vacío (Keyla, 1 Dic 2026): no reabre el
+    /// borrador ni el trip en curso. Un borrador sin fotos se borra; uno con
+    /// fotos se conserva en el teléfono (no se borra nada del usuario sin avisar).
     @MainActor static func nuevoTripTarget() -> APIJourney {
-        if let trip = JourneysStore.shared.journeys.first(where: {
-            $0.tripId != nil && ["active", "planning"].contains($0.status ?? "")
-        }) { return trip }
-        return TripDraftStore.shared.currentOrNew()
+        TripDraftStore.shared.startNew()
     }
 }
 
@@ -700,6 +700,16 @@ final class TripDraftStore: ObservableObject {
         draftId = id
         UserDefaults.standard.set(id, forKey: Self.key)
         return Self.journey(id)
+    }
+
+    /// Borrador nuevo y vacío. El anterior se borra solo si no tenía fotos.
+    func startNew() -> APIJourney {
+        refresh()
+        if let id = draftId, !hasPhotos { MemoirPersistence.shared.deleteAll(journeyId: id) }
+        draftId = nil
+        hasPhotos = false
+        UserDefaults.standard.removeObject(forKey: Self.key)
+        return currentOrNew()
     }
 
     /// El borrador como trip en curso, solo si ya tiene fotos.

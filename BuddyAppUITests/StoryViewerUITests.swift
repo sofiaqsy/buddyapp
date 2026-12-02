@@ -70,10 +70,7 @@ final class PlacePhotoViewerUITests: XCTestCase {
     private func openPlacePhotos(_ app: XCUIApplication) -> Bool {
         app.launchArguments += ["-uiTesting"]
         app.launch()
-        app.openSearch().typeText("Tienda Rosal")
-        let result = app.searchResult("Tienda Rosal")
-        guard result.waitForExistence(timeout: 15) else { return false }
-        result.tap()
+        guard app.openPlace() else { return false }
         let fotos = app.buttons["Fotos"].firstMatch
         guard fotos.waitForExistence(timeout: 15) else { return false }
         fotos.tap()
@@ -169,10 +166,8 @@ final class PublicationStandardUITests: XCTestCase {
         app.launch()
     }
 
-    /// Primer elemento tocable de la consulta (lo que está detrás no cuenta).
     private func firstHittable(_ q: XCUIElementQuery, timeout: TimeInterval = 15) -> XCUIElement? {
-        _ = q.firstMatch.waitForExistence(timeout: timeout)
-        return q.allElementsBoundByIndex.first { $0.isHittable }
+        app.firstHittable(q, timeout: timeout)
     }
     private func trips(_ format: String = "label BEGINSWITH 'Trip de '") -> XCUIElementQuery {
         app.buttons.matching(NSPredicate(format: format))
@@ -267,10 +262,7 @@ final class PublicationStandardUITests: XCTestCase {
 
     /// E. Ficha de un negocio → Fotos → De viajeros.
     func test_E_fotosDeViajerosDeUnLugar() throws {
-        app.openSearch().typeText("Tienda Rosal")
-        let result = app.searchResult("Tienda Rosal")
-        XCTAssertTrue(result.waitForExistence(timeout: 15))
-        result.tap()
+        XCTAssertTrue(app.openPlace(), "No se abrió la ficha de Tienda Rosal")
         let fotos = app.buttons["Fotos"].firstMatch
         XCTAssertTrue(fotos.waitForExistence(timeout: 15))
         fotos.tap()

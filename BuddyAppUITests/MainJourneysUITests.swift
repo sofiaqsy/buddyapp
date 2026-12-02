@@ -3,16 +3,28 @@ import XCTest
 /// Ayudas comunes de las pruebas de pantalla tras el rediseño de Inicio (1 Dic 2026):
 /// - El buscador de Inicio ahora es un botón "Buscar" que abre la pantalla Buscar
 ///   (BuscarView); el campo de texto vive en esa pantalla.
-/// - Los negocios de Inicio son filas "Nombre, Categoría, distancia" y ya no llevan
-///   el identificador "placeCard".
 /// - Inicio sigue cargado detrás de Buscar y de las otras pestañas: sus textos
-///   (por ejemplo "Tienda Rosal") siguen en el árbol. Por eso los resultados se
-///   buscan por su propio formato ("Nombre, Categoría · distancia").
-/// Las filas llevan distancia cuando la app tiene ubicación: el simulador de
-/// pruebas está en Villa Rica con la ubicación permitida.
+///   (por ejemplo "Tienda Rosal") siguen en el árbol. Por eso solo cuenta lo que
+///   se puede tocar (isHittable).
+/// - Las etiquetas llevan la distancia ("· 692 m") solo si la app tiene ubicación:
+///   las pruebas no dependen de ella y funcionan con o sin ubicación.
+/// - Para abrir un lugar se usa siempre el mismo camino: Buscar → Tienda Rosal.
 extension XCUIApplication {
+    /// El lugar fijo de las pruebas: tiene productos, portada y varias fotos.
+    static let testPlace = "Tienda Rosal"
+
     /// El botón "Buscar" de Inicio: cuando aparece, Inicio está listo.
     var inicioSearchButton: XCUIElement { buttons["Buscar"].firstMatch }
+
+    /// Primer elemento de la consulta que se puede tocar, esperando hasta `timeout`.
+    func firstHittable(_ query: XCUIElementQuery, timeout: TimeInterval = 15) -> XCUIElement? {
+        let end = Date().addingTimeInterval(timeout)
+        repeat {
+            if let e = query.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) { return e }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        } while Date() < end
+        return nil
+    }
 
     /// Abre la pantalla Buscar desde Inicio y devuelve su campo de texto.
     @discardableResult
@@ -25,14 +37,17 @@ extension XCUIApplication {
         return field
     }
 
-    /// Un resultado de la pantalla Buscar: "Tienda Rosal, Productos locales · 692 m".
-    func searchResult(_ name: String) -> XCUIElement {
-        buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "\(name), ", " · ")).firstMatch
+    /// Resultado de Buscar ("Tienda Rosal, Productos locales[ · 692 m]") que se puede tocar.
+    func searchResult(_ name: String, timeout: TimeInterval = 15) -> XCUIElement? {
+        firstHittable(buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(name), ")), timeout: timeout)
     }
 
-    /// Filas de negocios de Inicio: "Tienda Rosal, Productos locales, 692 m".
-    var businessRows: XCUIElementQuery {
-        buttons.matching(NSPredicate(format: "label MATCHES %@", "^[^,]+, [^,]+, [0-9.,]+ k?m$"))
+    /// Abre la ficha de un lugar por Buscar. true si se ve la pestaña Productos.
+    func openPlace(named name: String = XCUIApplication.testPlace) -> Bool {
+        openSearch().typeText(name)
+        guard let result = searchResult(name) else { return false }
+        result.tap()
+        return buttons["Productos"].firstMatch.waitForExistence(timeout: 15)
     }
 }
 
@@ -68,14 +83,13 @@ final class MainJourneysUITests: XCTestCase {
     /// 1. Inicio carga y la búsqueda encuentra Tienda Rosal (sin tildes ni mayúsculas).
     func test_1_search_findsTiendaRosal() {
         search("TIENDA rosal")
-        XCTAssertTrue(app.searchResult("Tienda Rosal").waitForExistence(timeout: 15), "Buscar no encontró Tienda Rosal")
+        XCTAssertNotNil(app.searchResult("Tienda Rosal"), "Buscar no encontró Tienda Rosal")
     }
 
     /// 2. Al abrir un lugar, la pestaña Productos está elegida.
     func test_2_openPlace_productosSelectedByDefault() {
         search("tienda rosal")
-        let result = app.searchResult("Tienda Rosal")
-        XCTAssertTrue(result.waitForExistence(timeout: 15))
+        guard let result = app.searchResult("Tienda Rosal") else { return XCTFail("Buscar no encontró Tienda Rosal") }
         result.tap()
         let productos = app.buttons["Productos"].firstMatch
         XCTAssertTrue(productos.waitForExistence(timeout: 15), "No se abrió la ficha del lugar")
@@ -104,7 +118,7 @@ final class MainJourneysUITests: XCTestCase {
     func test_5_searchNoResults_staysUsable() {
         let field = search("zzqxw")
         sleep(2)
-        XCTAssertFalse(app.searchResult("Tienda Rosal").exists)
+        XCTAssertNil(app.searchResult("Tienda Rosal", timeout: 2))
         XCTAssertTrue(field.exists)
         let clear = app.buttons["Borrar búsqueda"].firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 5), "No hay botón para limpiar la búsqueda")
