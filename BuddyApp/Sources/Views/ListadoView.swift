@@ -74,11 +74,8 @@ struct ListadoView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
-                Button { dismiss() } label: {
-                    BuddyIcon(name: .atras, size: 22, duotone: false).frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Volver")
+                // Botón atrás estándar de la app (CircleBackButton, Keyla, 2 Dic 2026).
+                CircleBackButton { dismiss() }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(route.eyebrow.uppercased())
                         .font(.system(size: 11, weight: .bold)).tracking(1.1)

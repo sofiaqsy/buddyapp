@@ -51,8 +51,9 @@ struct YoGuardadosSection: View {
     /// Producto guardado abierto en su detalle (el mismo de Inicio, 2 Dic 2026).
     @State private var openSaved: SavedProduct? = nil
 
-    private var showPlaces: Bool { filter != "productos" }
-    private var showProducts: Bool { filter != "lugares" }
+    private var showPlaces: Bool { filter == "todo" || filter == "lugares" }
+    private var showProducts: Bool { filter == "todo" || filter == "productos" }
+    private var showPosts: Bool { filter == "todo" || filter == "publicaciones" }
 
     var body: some View {
         Group {
@@ -71,12 +72,18 @@ struct YoGuardadosSection: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 20) {
+            ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 FilterPill(title: "Todo", selected: filter == "todo") { filter = "todo" }
                 FilterPill(title: "Lugares · \(store.places.count)", selected: filter == "lugares") { filter = "lugares" }
                 FilterPill(title: "Productos · \(products.items.count)", selected: filter == "productos") { filter = "productos" }
+                // Las publicaciones guardadas también suman en «Guardados · N» (Keyla, 2 Dic 2026).
+                if !store.trips.isEmpty {
+                    FilterPill(title: "Publicaciones · \(store.trips.count)", selected: filter == "publicaciones") { filter = "publicaciones" }
+                }
             }
             .padding(.horizontal, Spacing.edge)
+            }
 
             // Sin mapa en Guardados (Keyla, 1 Dic 2026).
 
@@ -102,7 +109,7 @@ struct YoGuardadosSection: View {
                 }
             }
 
-            if filter == "todo", !store.trips.isEmpty {
+            if showPosts, !store.trips.isEmpty {
                 section("INSPIRACIÓN", "Fotos de la comunidad") {
                     PhotoGrid3(items: store.trips, onTap: onOpenTrip)
                 }
