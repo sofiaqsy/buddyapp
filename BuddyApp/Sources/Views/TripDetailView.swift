@@ -2023,6 +2023,7 @@ struct BusinessChatView: View {
         blockedByMe = thread.blockedByMe ?? false
         otherReadAt = thread.otherReadAt
         if thread.messages != messages { messages = thread.messages }
+        BizPending.shared.markOpened(id)
     }
 
     private func report(_ reason: String) async {

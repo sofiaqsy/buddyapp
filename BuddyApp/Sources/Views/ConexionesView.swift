@@ -1739,8 +1739,35 @@ final class BizPending: ObservableObject {
         items.filter { $0.lastSender == (asBusiness ? "traveler" : "business") }.count
     }
 
+    /// Conversaciones sin leer: el número del servidor (`unread`) cuando viene; si no,
+    /// la última palabra es del otro lado. Es lo mismo que «Sin leer» en la lista.
+    static func unreadConversations(_ items: [BizConversation], asBusiness: Bool) -> Int {
+        items.filter { c in
+            if let u = c.unread { return u > 0 }
+            return c.lastSender == (asBusiness ? "traveler" : "business")
+        }.count
+    }
+
+    private var items: [BizConversation] = []
+    private var asBusiness = false
+    /// Chats abiertos en esta sesión: ya se leyeron aunque la lista aún no se recargue.
+    private var opened: Set<String> = []
+
     func update(_ items: [BizConversation], asBusiness: Bool) {
-        count = Self.pending(items, asBusiness: asBusiness)
+        self.items = items; self.asBusiness = asBusiness
+        // Lo que el servidor ya da por leído deja de necesitar el ajuste local.
+        opened = opened.filter { id in items.contains { $0.id == id && ($0.unread ?? 1) > 0 } }
+        recount()
+    }
+
+    /// Al abrir un chat, el círculo de Conexiones baja enseguida (Keyla, 2 Dic 2026).
+    func markOpened(_ conversationId: String) {
+        opened.insert(conversationId)
+        recount()
+    }
+
+    private func recount() {
+        count = Self.unreadConversations(items.filter { !opened.contains($0.id) }, asBusiness: asBusiness)
     }
 
     func refresh() async {

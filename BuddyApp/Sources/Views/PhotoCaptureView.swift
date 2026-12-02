@@ -34,19 +34,32 @@ struct PhotoCaptureView: View {
             if camera.state == .running {
                 BuddyCameraPreview(session: camera.session).ignoresSafeArea()
             } else {
-                VStack(spacing: 10) {
+                VStack(spacing: 12) {
                     Image(systemName: "camera").font(.system(size: 34)).foregroundStyle(.white.opacity(0.8))
-                    Text(camera.state == .denied
-                         ? "Buddy no tiene permiso para usar la cámara. Actívalo en Ajustes, o elige una foto de tu galería."
-                         : camera.state == .unavailable ? "La cámara no está disponible. Elige una foto de tu galería." : "Abriendo la cámara…")
-                        .font(BT.footnote).foregroundStyle(.white.opacity(0.85))
-                        .multilineTextAlignment(.center).padding(.horizontal, 40)
-                    if camera.state == .denied {
-                        Button("Abrir Ajustes") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    if camera.state == .starting {
+                        Text("Abriendo la cámara…").font(BT.footnote).foregroundStyle(.white.opacity(0.85))
+                    } else {
+                        // Sin cámara o sin permiso: decirlo claro y dar la salida (Keyla, 2 Dic 2026).
+                        Text(camera.state == .denied ? "Permite la cámara en Ajustes" : "Cámara no disponible")
+                            .font(BT.footnoteBold).foregroundStyle(.white)
+                        Text(camera.state == .denied
+                             ? "Buddy necesita permiso para tomar fotos. También puedes elegir una de tu galería."
+                             : "Elige una foto de tu galería.")
+                            .font(BT.footnote).foregroundStyle(.white.opacity(0.85))
+                            .multilineTextAlignment(.center).padding(.horizontal, 40)
+                        HStack(spacing: 10) {
+                            if camera.state == .denied {
+                                Button("Abrir Ajustes") {
+                                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                                }
+                                .font(BT.footnoteBold).foregroundStyle(.white)
+                                .padding(.horizontal, 16).frame(height: 44).background(.white.opacity(0.18), in: Capsule())
+                            }
+                            Button("Elegir de Galería") { showGallery = true }
+                                .font(BT.footnoteBold).foregroundStyle(Color.verde900)
+                                .padding(.horizontal, 16).frame(height: 44).background(.white, in: Capsule())
                         }
-                        .font(BT.footnoteBold).foregroundStyle(.white)
-                        .padding(.horizontal, 16).frame(height: 40).background(.white.opacity(0.18), in: Capsule())
+                        .padding(.top, 4)
                     }
                 }
             }
