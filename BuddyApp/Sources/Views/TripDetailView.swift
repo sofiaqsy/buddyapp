@@ -16,6 +16,9 @@ struct TripDetailView: View {
     /// tarjeta que abrió este mapa. Sin esto, se entra al mapa completo del
     /// destino sin foco, y hay que buscar el pin entre todos los demás.
     var focusPlaceId: String? = nil
+    /// El lugar enfocado armado con lo que ya se sabe (tarjeta, nombre y coords):
+    /// si no aparece entre los lugares cargados, se abre igual su ficha (Keyla, 2 Dic 2026).
+    var focusFallback: Place? = nil
     /// Abierto desde una categoría de Inicio ("Productos locales"): el mapa y
     /// el carril muestran solo esos lugares. El usuario puede quitar el filtro.
     var categoryFilter: String? = nil
@@ -50,8 +53,9 @@ struct TripDetailView: View {
     /// de un área ya cargada no necesita red: los lugares ya están en memoria.
     @State private var fetchedBounds: SpotBounds? = nil
 
-    init(route: Route, match: APIMatch? = nil, journey: APIJourney? = nil, unreadCount: Int = 0, destinationId: String? = nil, focusPlaceId: String? = nil, categoryFilter: String? = nil) {
+    init(route: Route, match: APIMatch? = nil, journey: APIJourney? = nil, unreadCount: Int = 0, destinationId: String? = nil, focusPlaceId: String? = nil, categoryFilter: String? = nil, focusFallback: Place? = nil) {
         self.categoryFilter = categoryFilter
+        self.focusFallback = focusFallback
         self.route = route
         self.match = match
         self.journey = journey
@@ -125,7 +129,8 @@ struct TripDetailView: View {
         // Foco explícito (se abrió este mapa desde la tarjeta de UN lugar):
         // seleccionarlo y centrar ahí en vez de esperar el fitMap() genérico,
         // que encuadraría TODOS los pines del destino.
-        if let focusPlaceId, let match = livePlaces.first(where: { $0.id.uuidString.caseInsensitiveCompare(focusPlaceId) == .orderedSame }) {
+        if let focusPlaceId, selectedPlace == nil,
+           let match = livePlaces.first(where: { $0.id.uuidString.caseInsensitiveCompare(focusPlaceId) == .orderedSame }) ?? focusFallback {
             await MainActor.run {
                 withAnimation(.easeInOut) { selectedPlace = match }
                 focusCamera(on: match)
@@ -327,6 +332,16 @@ struct TripDetailView: View {
         .onAppear {
             tripStatus = journey?.status ?? "active"
             Task { await loadRouteContext() }
+        }
+        // Abierto para UN negocio que aún no estaba cargado: se elige en cuanto llega.
+        .onChange(of: livePlaces.count) { _, _ in
+            guard let focusPlaceId else { return }
+            if selectedPlace == nil, !focusHandled { Task { await loadRouteContext() }; return }
+            // Se abrió con los datos de la tarjeta: al llegar el lugar completo, se cambia por él.
+            if let sel = selectedPlace, sel.id.uuidString.caseInsensitiveCompare(focusPlaceId) == .orderedSame,
+               let real = livePlaces.first(where: { $0.id == sel.id }), sel.description.isEmpty, !real.description.isEmpty {
+                selectedPlace = real
+            }
         }
         .onChange(of: routeStore.route.id) { _, _ in
             // Nuevo destino cargado por RouteStore: resetear todo el estado dependiente
@@ -647,7 +662,11 @@ struct TripDetailView: View {
                         if let jid = journey?.id { routeStore.toggleFavorite(placeId: place.id, journeyId: jid) }
                     },
                     onNavigate: { navigationTarget = place },
-                    onClose: { withAnimation(.easeInOut(duration: 0.2)) { selectedPlace = nil; detailExpanded = false } },
+                    onClose: {
+                        // Abierto para UN negocio: ⌄ vuelve a donde estaba, no a «Lugares en esta zona».
+                        if focusPlaceId != nil { dismiss(); return }
+                        withAnimation(.easeInOut(duration: 0.2)) { selectedPlace = nil; detailExpanded = false }
+                    },
                     expanded: detailExpanded,
                     // Sin X (Keyla, 23 Nov 2026): la pantalla ya tiene su botón de
                     // volver arriba; un solo cierre. Tocar el pin de nuevo lo suelta.

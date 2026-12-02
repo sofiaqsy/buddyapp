@@ -2434,9 +2434,19 @@ struct PlaceGuideMapSheet: View {
                   muestraCerrar: muestraCerrar)
         // Sin local físico: el panel a pantalla completa, sin mapa (Keyla, 22 Nov 2026).
         if place.noPlace == true { noPlaceCard = place }
+        focusCategory = place.category; focusCover = place.coverUrl
     }
 
     private var noPlaceCard: APIPlaceCard? = nil
+    /// El negocio a enfocar armado con nombre y coords, por si no está en la guía cargada.
+    private var focusFallback: Place? {
+        guard let focusPlaceId, let id = UUID(uuidString: focusPlaceId), let lat, let lng else { return nil }
+        return Place(id: id, name: name, description: "", stickerSymbol: "mappin.circle.fill", stickerEmoji: "",
+                     category: .culture, categoryName: focusCategory, latitude: lat, longitude: lng,
+                     radiusMeters: 50, coverUrl: focusCover)
+    }
+    private var focusCategory: String? = nil
+    private var focusCover: String? = nil
 
     @StateObject private var routeStore: RouteStore
     @State private var loadState: MapLoadState = .loading
@@ -2461,7 +2471,7 @@ struct PlaceGuideMapSheet: View {
                 // TripDetailView ya trae su propio botón de volver (chevron
                 // flotante sobre el mapa) — no hace falta agregar otro.
                 TripDetailView(route: routeStore.route, destinationId: destinationId, focusPlaceId: focusPlaceId,
-                               categoryFilter: categoryFilter)
+                               categoryFilter: categoryFilter, focusFallback: focusFallback)
                     .environmentObject(routeStore)
             case .noGuide(let lat, let lng):
                 MapPinView(name: name, lat: lat, lng: lng, span: 0.003)
