@@ -599,6 +599,7 @@ struct ElegirLugarEnMapaView: View {
     private var selected: APIPlaceGuideSpot? { spots.first { $0.id == selectedId } }
     /// Lugar de Apple tocado en el mapa (Plaza de Armas, hospedajes, cafés…).
     @State private var mapFeature: BuddyMapPlace?
+    @State private var userTapToggle = false
 
     var body: some View {
         // VStack y no safeAreaInset: el pin se centra sobre ESTE marco, y el
@@ -770,9 +771,12 @@ struct ElegirLugarEnMapaView: View {
     /// Volver a donde está la persona (antes el botón de Apple, que a veces salía en blanco).
     private func goToUser() {
         guard let loc = LocationService.current?.userLocation else { return }
+        // Un valor distinto cada vez: tocar «Mi ubicación» de nuevo tras mover el mapa sí vuelve.
+        userTapToggle.toggle()
+        let d = 0.004 + (userTapToggle ? 0.000001 : 0)
         withAnimation {
             camera = .region(MKCoordinateRegion(center: loc.coordinate,
-                                                span: MKCoordinateSpan(latitudeDelta: 0.004, longitudeDelta: 0.004)))
+                                                span: MKCoordinateSpan(latitudeDelta: d, longitudeDelta: d)))
         }
     }
 

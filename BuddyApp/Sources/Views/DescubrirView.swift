@@ -55,7 +55,13 @@ struct DescubrirView: View {
                     VStack(spacing: 10) {
                         MapControlButton(symbol: "location.fill") {
                             Haptic.light()
-                            withAnimation { camera = .userLocation(fallback: .automatic) }
+                            if let me = LocationService.current?.userLocation?.coordinate {
+                                // Valor nuevo cada vez: vuelve aunque se haya movido el mapa.
+                                let d = 0.01 + Double.random(in: 0...0.000001)
+                                withAnimation { camera = .region(MKCoordinateRegion(center: me, span: MKCoordinateSpan(latitudeDelta: d, longitudeDelta: d))) }
+                            } else {
+                                withAnimation { camera = .userLocation(fallback: .automatic) }
+                            }
                         }
                         MapControlButton(symbol: "arrow.up.left.and.arrow.down.right") {
                             Haptic.light()

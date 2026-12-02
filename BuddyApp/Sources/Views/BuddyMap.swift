@@ -125,6 +125,7 @@ private struct GoogleBuddyMap: UIViewRepresentable {
         private var markers: [String: GMSMarker] = [:]
         private var drawn: [String: String] = [:]     // id → "seleccionado|revisión" dibujado
         private var lastCamera: MapCameraPosition?
+        private var lastPinIds: [String] = []
         private var styleShowsPlaces: Bool?
 
         init(_ map: BuddyMap) { self.map = map }
@@ -191,7 +192,11 @@ private struct GoogleBuddyMap: UIViewRepresentable {
         func applyCameraIfNeeded() {
             guard let view else { return }
             let target = map.camera
-            guard target != lastCamera else { return }
+            // .automatic encuadra los pines: si cambian (otro filtro) se vuelve a encuadrar.
+            let pinIds = map.pins.map(\.id)
+            let pinsChanged = target.region == nil && !target.followsUserLocation && pinIds != lastPinIds
+            lastPinIds = pinIds
+            guard target != lastCamera || pinsChanged else { return }
             let first = lastCamera == nil
             lastCamera = target
             let update: GMSCameraUpdate?
@@ -219,7 +224,11 @@ private struct GoogleBuddyMap: UIViewRepresentable {
         func mapView(_ mapView: GMSMapView, willMove gesture: Bool) {
             // Movido con el dedo: la próxima orden de cámara se aplica aunque sea la misma
             // de antes (p. ej. tocar "mi ubicación" dos veces).
-            if gesture { lastCamera = nil }
+            // Antes se ponía en nil y la siguiente actualización de la pantalla (p. ej.
+            // el pin que se levanta) volvía a aplicar la cámara vieja: el mapa
+            // regresaba solo mientras se arrastraba (Keyla, 2 Dic 2026). Ahora la
+            // cámara actual queda como ya aplicada; una orden nueva sí se aplica.
+            if gesture { lastCamera = map.camera }
             map.onMoveStart?(gesture)
         }
 
