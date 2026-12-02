@@ -614,9 +614,7 @@ struct ElegirLugarEnMapaView: View {
                             spotPin(label: spot.name, glyph: spot.placeCategory?.icon, isSelected: isSelected)
                         }
                     } + (mapFeature.map { [.marker(id: "lugar-del-mapa", coordinate: $0.coordinate, color: .terracotta, label: $0.title ?? "")] } ?? []),
-                    // El lugar de Buddy bajo el punto se marca como elegido: es «el pin» mientras
-                    // el nuestro se oculta para no tapar su nombre (Keyla, 2 Dic 2026).
-                    selectedId: selectedId ?? ((isMoving || fixedName != nil) ? nil : existingNearCenter?.id),
+                                        selectedId: selectedId,
                     // Se pueden tocar los lugares del mapa (Plaza, hospedajes, cafés…).
                     showsMapPlaces: true,
                     onTapPin: { id in
@@ -695,8 +693,8 @@ struct ElegirLugarEnMapaView: View {
                 }
 
                 // Con un lugar de Apple elegido se ve solo su marca, sin nuestro pin encima.
-                // Si el punto cae sobre un lugar de Buddy, se ve solo su pin (no tapamos su nombre).
-                if selected == nil && mapFeature == nil && (isMoving || fixedName != nil || existingNearCenter == nil) { centerPin }
+                // Pin fijo al centro, como en las apps de taxi: se mueve el mapa, no el pin (Keyla, 2 Dic 2026).
+                if selected == nil && mapFeature == nil { centerPin }
             }
             // Ubicación de un negocio: el panel va ENCIMA del mapa, como el mapa de
             // un lugar. Así al jalarlo hacia arriba tapa el mapa sin encogerlo.
@@ -1028,8 +1026,11 @@ struct ElegirLugarEnMapaView: View {
             .frame(width: 36, height: 36)
             .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
             .offset(y: -(16 + 18) - lift)
-            addressBubble
-                .offset(y: -(16 + 36 + 8 + 20) - lift)
+            // Sobre un lugar de Buddy la burbuja se oculta: el panel ya dice cuál es.
+            if isMoving || existingNearCenter == nil || fixedName != nil {
+                addressBubble
+                    .offset(y: -(16 + 36 + 8 + 20) - lift)
+            }
         }
         .animation(.easeOut(duration: 0.15), value: isMoving)
         .allowsHitTesting(false)
