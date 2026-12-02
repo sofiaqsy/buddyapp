@@ -17,6 +17,7 @@ struct YoView: View {
     @State private var journeys: [APIJourney] = []
     /// Lugares que recomienda — sección aparte de los viajes propios.
     @State private var shares: [APIPlaceCard] = []
+    @State private var showAllPhotos = false
     /// Trip en curso abierto en su editor (Keyla, 28 Nov 2026).
     @State private var tripEditorJourney: APIJourney?
     @State private var cancelTripTarget: APIJourney?
@@ -108,12 +109,9 @@ struct YoView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     // Mismo encabezado que Trips y Conexiones.
                                     // Como Instagram: el título abre "Tus cuentas".
-                                    if accounts.businesses.isEmpty {
-                                        Text("Tu perfil")
-                                            .font(.system(size: 32, weight: .heavy)).tracking(-0.8)
-                                            .foregroundStyle(Color.verde900)
-                                            .accessibilityAddTraits(.isHeader)
-                                    } else {
+                                    // La flecha siempre: «Cambiar de cuenta» también tiene «Crear o
+                                    // vincular negocio» (Keyla, 2 Dic 2026).
+                                    Group {
                                         NavigationLink(value: AccountsRoute()) {
                                             HStack(spacing: 6) {
                                                 Text("Tu perfil")
@@ -132,6 +130,16 @@ struct YoView: View {
                                 Spacer()
                                 // Ajustes en su propia pantalla (tablero «Yo · Ajustes», 1 Dic 2026):
                                 // lo que antes estaba en «⋯».
+                                // Compartir subió al encabezado (tablero «Yo · Tu perfil», 2 Dic 2026).
+                                ShareLink(item: URL(string: "https://www.buddyapp.biz")!,
+                                          message: Text("Mira mi perfil de viajes en Buddy: \(user?.fullName ?? "")")) {
+                                    Image(systemName: "square.and.arrow.up")
+                                        .font(.system(size: 18, weight: .medium))
+                                        .foregroundStyle(Color.verde900)
+                                        .frame(width: 44, height: 44)
+                                        .background(Color.white, in: Circle())
+                                }
+                                .accessibilityLabel("Compartir perfil")
                                 NavigationLink(value: YoSettingsRoute()) {
                                     Image(systemName: "gearshape")
                                         .font(.system(size: 19, weight: .medium))
@@ -326,6 +334,9 @@ struct YoView: View {
                 PlaceDestination(card: place)
             }
             // Recomendar: el mapa del lugar abre en Fotos con "Añadir foto".
+            .navigationDestination(for: MySharesRoute.self) { _ in
+                MySharesView(travelerId: user?.id) { navPath.append(RecommendPlaceRoute(card: $0)) }
+            }
             .navigationDestination(for: RecommendPlaceRoute.self) { route in
                 PlaceGuideMapSheet(place: route.card)
                     .environment(\.recommendPhotosPlaceId, route.card.id)
@@ -747,9 +758,17 @@ struct YoView: View {
                 }
                 Spacer(minLength: 8)
                 if shares.count > 1 {
-                    Text("\(shares.count) lugares").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.verde900)
+                    NavigationLink(value: MySharesRoute()) {
+                        HStack(spacing: 4) {
+                            Text("Ver \(shares.count)")
+                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                        }
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.verde900)
                         .padding(.horizontal, 12).frame(height: 34)
                         .background(Color.pildora, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Ver los \(shares.count) lugares que recomiendas")
                 }
             }
             .padding(.horizontal, Spacing.edge)
@@ -771,7 +790,7 @@ struct YoView: View {
                         Button {
                             navPath.append(RecommendPlaceRoute(card: place))
                         } label: {
-                            HomePlaceCard(card: place, large: false, tall: true, showsDistance: true, widthOverride: 120)
+                            RecommendedPlaceTile(card: place, width: 168)
                         }
                         .buttonStyle(.plain)
                     }
@@ -804,8 +823,8 @@ struct YoView: View {
             // Mismo ancho que la tarjeta de lugar; el alto lo iguala la fila. Con
             // alto mínimo de tarjeta: antes de que carguen los lugares se veía
             // chiquito un segundo (Keyla, 28 Nov 2026).
-            .frame(minHeight: 188, maxHeight: .infinity)
-            .frame(width: 120)
+            .frame(minHeight: 226, maxHeight: .infinity)
+            .frame(width: 118)
             .background(Color.surface)
             .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             .overlay(
@@ -819,25 +838,24 @@ struct YoView: View {
 
     // MARK: – Yo · Tu perfil (tablero del 1 Dic 2026)
 
+    /// Identidad abierta, sin tarjeta (tablero «Yo · Tu perfil», 2 Dic 2026):
+    /// foto con aro, nombre, desde cuándo viaja, seguidores, estado + Editar,
+    /// y «Lo que más recomiendas». Los contadores y los botones grandes ya no
+    /// están: Compartir subió al encabezado y Editar es una píldora.
     private var profileCard: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 16) {
                 Button { avatarCapture = true } label: {
-                    ZStack(alignment: .bottomTrailing) {
-                        CachedImage(urlString: user?.avatarUrl) { img in
-                            img.resizable().scaledToFill()
-                        } placeholder: {
-                            Image(systemName: "person.fill").font(.system(size: 34, weight: .light)).foregroundStyle(Color.brand)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.paleSage)
-                        }
-                        .frame(width: 88, height: 88).clipShape(Circle())
-                        .overlay { if isUploadingAvatar { Circle().fill(.black.opacity(0.4)); ProgressView().tint(.white) } }
-                        Image(systemName: "camera.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: 34, height: 34).background(Color.verde900, in: Circle())
-                            .overlay(Circle().stroke(Color.white, lineWidth: 3))
-                            .offset(x: 4, y: 4)
+                    CachedImage(urlString: user?.avatarUrl) { img in
+                        img.resizable().scaledToFill()
+                    } placeholder: {
+                        Image(systemName: "person.fill").font(.system(size: 34, weight: .light)).foregroundStyle(Color.brand)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.paleSage)
                     }
-                    .frame(width: 92, height: 92)
+                    .frame(width: 96, height: 96).clipShape(Circle())
+                    .overlay { if isUploadingAvatar { Circle().fill(.black.opacity(0.4)); ProgressView().tint(.white) } }
+                    .padding(4)
+                    .overlay(Circle().strokeBorder(Color(red: 0xE8/255, green: 0x89/255, blue: 0x4E/255), lineWidth: 3))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Cambiar foto de perfil")
@@ -845,63 +863,64 @@ struct YoView: View {
                     if let d = datas.first { Task { await uploadAvatar(data: d) } }
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(user?.fullName ?? "Tú").font(.system(size: 22, weight: .heavy)).tracking(-0.4)
+                    Text(user?.fullName ?? "Tú").font(.system(size: 24, weight: .heavy)).tracking(-0.5)
                         .foregroundStyle(Color.verde900).lineLimit(1).minimumScaleFactor(0.8)
                     if let since = user?.memberSince {
                         Text("Viajando desde \(memberSinceLabel(date: since))").font(.system(size: 13)).foregroundStyle(Color.inkMuted)
                     }
+                    let n = follows.followers ?? 0
+                    Text("\(n) \(n == 1 ? "seguidor" : "seguidores")")
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900)
                     if !editingBio {
-                        Button { bioText = user?.bio ?? ""; editingBio = true } label: {
-                            HStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            Button { bioText = user?.bio ?? ""; editingBio = true } label: {
                                 Text((user?.bio).flatMap { $0.isEmpty ? nil : $0 } ?? "Agrega tu estado")
                                     .lineLimit(1)
-                                Image(systemName: "pencil").font(.system(size: 11, weight: .semibold))
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(Color(red: 0x8A/255, green: 0x3F/255, blue: 0x14/255))
+                                    .padding(.horizontal, 11).frame(height: 28)
+                                    .background(Color(red: 0xFB/255, green: 0xE7/255, blue: 0xDA/255), in: Capsule())
                             }
-                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.verde900)
-                            .padding(.horizontal, 12).frame(height: 30)
-                            .background(Color.lienzo, in: Capsule())
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Editar estado")
+                            NavigationLink(value: EditProfileRoute()) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "pencil").font(.system(size: 11, weight: .bold))
+                                    Text("Editar")
+                                }
+                                .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900)
+                                .padding(.horizontal, 11).frame(height: 28)
+                                .background(Color.white, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Editar perfil")
                         }
-                        .buttonStyle(.plain)
                         .padding(.top, 2)
-                        .accessibilityLabel("Editar estado")
                     }
                 }
                 Spacer(minLength: 0)
             }
             if editingBio { bioSection }
-            HStack(spacing: 8) {
-                // Seguidores primero, sin Ciudades (Keyla, 1 Dic 2026).
-                counter(follows.followers ?? 0, "Seguidores")
-                counter(shares.count, "Recomendados")
-                counter(journeys.count, "Fotos")
-            }
-            HStack(spacing: 8) {
-                NavigationLink(value: EditProfileRoute()) {
-                    Text("Editar perfil").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                        .frame(maxWidth: .infinity).frame(height: 42).background(Color.verde900, in: Capsule())
-                }
-                .buttonStyle(.pressable)
-                ShareLink(item: URL(string: "https://www.buddyapp.biz")!,
-                          message: Text("Mira mi perfil de viajes en Buddy: \(user?.fullName ?? "")")) {
-                    Text("Compartir perfil").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.verde900)
-                        .frame(maxWidth: .infinity).frame(height: 42)
-                        .background(Color.white, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.verde900, lineWidth: 1))
+            if !topCategories.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Lo que más recomiendas").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.inkMuted)
+                    HStack(spacing: 8) {
+                        ForEach(topCategories, id: \.self) { c in
+                            Text(c).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.verde900)
+                                .padding(.horizontal, 12).frame(height: 32)
+                                .background(Color.white, in: Capsule())
+                        }
+                    }
                 }
             }
         }
-        .padding(20)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 26))
     }
 
-    private func counter(_ n: Int, _ label: String) -> some View {
-        VStack(spacing: 2) {
-            Text("\(n)").font(.system(size: 18, weight: .heavy)).foregroundStyle(Color.verde900)
-            Text(label).font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1).minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity).padding(.vertical, 10)
-        .background(Color.lienzo, in: RoundedRectangle(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
+    /// Las 3 categorías que más se repiten en sus recomendaciones.
+    private var topCategories: [String] {
+        var count: [String: Int] = [:]
+        for p in shares { if let c = p.category, !c.isEmpty { count[c, default: 0] += 1 } }
+        return count.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(3).map(\.key)
     }
 
     /// Mis fotos | Guardados.
@@ -959,7 +978,8 @@ struct YoView: View {
                         // (Keyla, 28 Nov 2026): Agregar fotos · Guardar · Publicar.
                         tripEditorJourney = TripDraftStore.nuevoTripTarget()
                     },
-                    onCancelTrip: { cancelTripTarget = $0 }
+                    onCancelTrip: { cancelTripTarget = $0 },
+                    limit: showAllPhotos ? nil : 5
                 )
                 .fullScreenCover(item: $tripEditorJourney) { trip in
                     TripEditorSheet(journey: trip, initialPage: -1, isTripWorkspace: true) {
@@ -985,6 +1005,14 @@ struct YoView: View {
                     }
                     Button("Volver", role: .cancel) {}
                 } message: { Text("Las fotos que no publicaste se pierden.") }
+                if !showAllPhotos && journeys.count > 5 {
+                    Button { showAllPhotos = true } label: {
+                        Text("Ver las \(journeys.count) fotos").font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color.verde900).underline()
+                            .frame(maxWidth: .infinity).frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                }
         }
     }
 
@@ -1562,7 +1590,7 @@ struct TripGridCell: View {
         // Celda cuadrada: Color.clear define el layout, la imagen solo rellena
         Color.clear
             // Más alargadas, 4:5 como las tarjetas de lugar (Keyla, 25 Nov 2026).
-            .aspectRatio(4.0 / 5.0, contentMode: .fit)
+            .aspectRatio(3.0 / 4.0, contentMode: .fit)
             .overlay {
                 if let img = localThumb {
                     Image(uiImage: img)
@@ -2108,6 +2136,9 @@ struct ProfileTripsGrid: View {
     var onAdd: (() -> Void)? = nil
     /// Mantener presionado "Editar trip" → "Cancelar trip" (Keyla, 28 Nov 2026).
     var onCancelTrip: ((APIJourney) -> Void)? = nil
+    /// Cuántas fotos mostrar (nil = todas). Yo muestra 5 y «Ver las N fotos»
+    /// (tablero «Yo · Tu perfil», 2 Dic 2026).
+    var limit: Int? = nil
     /// Con un trip en curso la celda muestra su vista previa y dice "Editar trip".
     @ObservedObject private var journeysStore = JourneysStore.shared
     @ObservedObject private var draftStore = TripDraftStore.shared
@@ -2147,15 +2178,15 @@ struct ProfileTripsGrid: View {
                 } else if let onAdd {
                     Button(action: onAdd) {
                         Color.clear
-                            .aspectRatio(4.0 / 5.0, contentMode: .fit)
+                            .aspectRatio(3.0 / 4.0, contentMode: .fit)
                             .overlay {
                                 VStack(spacing: 8) {
-                                    Image(systemName: "plus")
+                                    Image(systemName: "camera")
                                         .font(.system(size: 20, weight: .semibold))
                                         .foregroundStyle(Color.brand)
                                         .frame(width: 44, height: 44)
                                         .background(Color.sageTint, in: Circle())
-                                    Text("Nuevo trip")
+                                    Text("Subir foto")
                                         .font(BT.footnoteBold)
                                         .foregroundStyle(Color.brand)
                                 }
@@ -2167,9 +2198,9 @@ struct ProfileTripsGrid: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Nuevo trip")
+                    .accessibilityLabel("Subir foto")
                 }
-                ForEach(journeys, id: \.id) { journey in
+                ForEach(limit.map { Array(journeys.prefix($0)) } ?? journeys, id: \.id) { journey in
                     TripGridCell(journey: journey)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                         .modifier(OptionalZoomSource(id: journey.id, namespace: zoomNamespace))
@@ -2189,7 +2220,7 @@ struct ProfileTripsGrid: View {
                         }
                 }
             }
-            if hasMore, let onReachEnd {
+            if limit == nil, hasMore, let onReachEnd {
                 ProgressView()
                     .tint(Color.brand)
                     .frame(maxWidth: .infinity)
@@ -3009,136 +3040,121 @@ final class AccountStore: ObservableObject {
 struct AccountsRoute: Hashable {}
 struct RegisterBusinessRoute: Hashable {}
 
-/// "Tus cuentas": como Instagram, pero a pantalla completa.
+/// Yo · Cambiar de cuenta (tablero, 1 Dic 2026). A pantalla completa y no
+/// como hoja desde abajo (regla 1 de diseño; Keyla, 2 Dic 2026): filas como
+/// el tablero, la cuenta actual con check y «Crear o vincular negocio».
 struct AccountSwitcherView: View {
     let personName: String
     let personAvatar: String?
     var onDone: () -> Void
     @ObservedObject private var store = AccountStore.shared
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.lg) {
-                Text("Tus cuentas")
-                    .font(.system(.largeTitle).weight(.bold))
-                    .foregroundStyle(Color.brand)
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(spacing: 12) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
+                            .frame(width: 44, height: 44).background(Color.white, in: Circle())
+                    }
+                    .accessibilityLabel("Volver al perfil")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("TUS CUENTAS").font(.system(size: 11, weight: .bold)).tracking(1.2)
+                            .foregroundStyle(Color.terracota600)
+                        Text("Cambiar de cuenta").font(.system(size: 26, weight: .heavy)).tracking(-0.5)
+                            .foregroundStyle(Color.verde900)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                }
+
                 VStack(spacing: 0) {
-                    row(title: personName, subtitle: "Cuenta personal", avatar: personAvatar,
-                        icon: "person", selected: store.activeBusinessId == nil) {
+                    row(title: personName, subtitle: "Perfil personal", selected: store.activeBusinessId == nil) {
+                        avatar
+                    } action: {
                         store.activeBusinessId = nil; onDone()
                     }
-                }
-                .background(Color.surface)
-                .clipShape(RoundedRectangle(cornerRadius: Radius.lg))
-                .cardShadow()
-
-                // Negocios: la misma tarjeta de Inicio, con la misma foto que ve el
-                // visitante (Keyla, 21 Nov 2026). En revisión: apagada, con su chip.
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     ForEach(store.businesses) { b in
-                        Button { Haptic.select(); store.activeBusinessId = b.id; onDone() } label: {
-                            HomePlaceCard(card: card(for: b), large: false)
-                                .id(places[b.id]?.cover ?? b.id)
-                                .opacity(b.pending == true ? 0.5 : 1)
-                                .overlay(alignment: .topLeading) {
-                                    if b.pending == true {
-                                        Text("En revisión").font(BT.caption1.weight(.semibold)).foregroundStyle(Color.brand)
-                                            .padding(.horizontal, 10).padding(.vertical, 5)
-                                            .background(Color.sageTint, in: Capsule())
-                                            .padding(8)
-                                    }
-                                }
-                                .overlay(alignment: .topTrailing) {
-                                    Image(systemName: store.activeBusinessId == b.id ? "checkmark.circle.fill" : "circle")
-                                        .font(.system(size: 22))
-                                        .foregroundStyle(store.activeBusinessId == b.id ? Color.brand : Color.white)
-                                        .background(Circle().fill(store.activeBusinessId == b.id ? Color.white : Color.black.opacity(0.25)))
-                                        .padding(8)
-                                }
+                        Rectangle().fill(Color.lineaSuave).frame(height: 1)
+                        row(title: b.name, subtitle: subtitle(for: b), selected: store.activeBusinessId == b.id) {
+                            Image(systemName: "storefront")
+                                .font(.system(size: 18, weight: .medium)).foregroundStyle(Color.verde900)
+                                .frame(width: 48, height: 48)
+                                .background(Color.white, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.terracota600, lineWidth: 3))
+                        } action: {
+                            store.activeBusinessId = b.id; onDone()
                         }
-                        .buttonStyle(.pressable)
-                        .accessibilityLabel(b.name)
-                        .accessibilityAddTraits(store.activeBusinessId == b.id ? .isSelected : [])
+                        .opacity(b.pending == true ? 0.6 : 1)
                     }
                 }
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
 
-                // Sin "Crear o vincular negocio" aquí: las cuentas ya están en la lista
-                // y la opción vive en el menú "⋯" de Yo (Keyla, 20 Nov 2026).
-
+                NavigationLink(value: RegisterBusinessRoute()) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
+                            .frame(width: 48, height: 48).background(Color.paleSage, in: Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Crear o vincular negocio").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900)
+                            Text("Crea el perfil de tu negocio o únete a uno que ya está en Buddy")
+                                .font(.system(size: 13)).foregroundStyle(Color.inkMuted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.inkMuted)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 14)
+                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.border, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, Spacing.edge)
-            .padding(.top, Spacing.md)
-            .padding(.bottom, 100)
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 140)
         }
-        .background(Color.canvas)
-        .task {
-            await store.syncFromServer()
-            await loadCovers()
-        }
+        .background(Color.lienzo.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .task { await store.syncFromServer() }
     }
 
-    /// Lugar de cada negocio y su portada. La portada es la primera foto de la
-    /// visita más reciente: la misma regla del feed de Inicio (place_cards).
-    @State private var places: [String: (spotId: String, cover: String?)] = [:]
+    private var avatar: some View {
+        Circle().fill(Color.paleSage).frame(width: 48, height: 48)
+            .overlay {
+                CachedImage(urlString: personAvatar) { img in
+                    img.resizable().scaledToFill().frame(width: 48, height: 48).clipShape(Circle())
+                } placeholder: {
+                    Image(systemName: "person").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.brand)
+                }
+            }
+    }
 
-    private func card(for b: ProtoBusiness) -> APIPlaceCard {
-        let p = places[b.id]
-        // Solo una categoría real del catálogo; nunca "Cuenta negocio" ni el nombre del socio.
+    /// Solo una categoría real del catálogo; nunca "Cuenta negocio" ni el nombre del socio.
+    private func subtitle(for b: ProtoBusiness) -> String {
+        if b.pending == true { return "Negocio · En revisión" }
         let category = b.isLinkedAccount || b.category == "Cuenta negocio" ? nil : b.category
-        return APIPlaceCard(id: p?.spotId ?? b.id, name: b.name, destinationId: nil, destinationName: nil,
-                            lat: 0, lng: 0, distanceMeters: nil,
-                            coverUrl: p?.cover, coverUrls: nil, coverPhotos: nil,
-                            coverAuthorName: nil, coverAuthorAvatarUrl: nil,
-                            category: category, photoCount: 0, isNew: false, buddyCount: 0, buddies: [])
+        return ["Negocio", category].compactMap { $0 }.joined(separator: " · ")
     }
 
-    private func loadCovers() async {
-        await withTaskGroup(of: (String, String, String?)?.self) { group in
-            for b in store.businesses where places[b.id] == nil {
-                group.addTask {
-                    // Su ubicación principal; si no tiene, el lugar de Buddy con su mismo nombre.
-                    var spotId = (b.locations ?? []).first(where: \.isMain)?.spotId ?? (b.locations ?? []).first?.spotId
-                    if spotId == nil, let found = try? await APIClient.shared.searchCuratedSpots(query: b.name) {
-                        spotId = found.first { $0.name.compare(b.name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }?.id
-                    }
-                    guard let spotId else { return nil }
-                    if let owner = try? await APIClient.shared.fetchOwnerPhotos(spotId: spotId), let first = owner.first {
-                        return (b.id, spotId, first.url)
-                    }
-                    let gallery = try? await APIClient.shared.fetchSpotGallery(spotId: spotId, limit: 1)
-                    return (b.id, spotId, gallery?.visits.first?.coverPhoto)
-                }
-            }
-            for await r in group { if let r { places[r.0] = (r.1, r.2) } }
-        }
-    }
-
-    private func row(title: String, subtitle: String, avatar: String?, icon: String,
-                     selected: Bool, action: @escaping () -> Void) -> some View {
+    private func row<Icon: View>(title: String, subtitle: String, selected: Bool,
+                                 @ViewBuilder icon: () -> Icon, action: @escaping () -> Void) -> some View {
         Button { Haptic.select(); action() } label: {
             HStack(spacing: 12) {
-                Circle().fill(Color.paleSage).frame(width: 48, height: 48)
-                    .overlay {
-                        CachedImage(urlString: avatar) { img in
-                            img.resizable().scaledToFill().frame(width: 48, height: 48).clipShape(Circle())
-                        } placeholder: {
-                            Image(systemName: icon).font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(Color.brand)
-                        }
-                    }
+                icon()
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(BT.headline).foregroundStyle(Color.ink).lineLimit(1)
-                    Text(subtitle).font(BT.footnote).foregroundStyle(Color.inkMuted)
+                    Text(title).font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
+                    Text(subtitle).font(.system(size: 13)).foregroundStyle(Color.inkMuted).lineLimit(1)
                 }
-                Spacer()
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 22))
-                    .foregroundStyle(selected ? Color.brand : Color.border)
+                Spacer(minLength: 0)
+                if selected {
+                    Image(systemName: "checkmark").font(.system(size: 12, weight: .heavy)).foregroundStyle(.white)
+                        .frame(width: 26, height: 26).background(Color.verde900, in: Circle())
+                        .accessibilityHidden(true)
+                }
             }
-            .padding(14)
+            .padding(.horizontal, 16).padding(.vertical, 14)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -6314,7 +6330,7 @@ struct YoSettingsView: View {
                 }
                 group("TU CUENTA") {
                     row("person", "Datos personales", action: onPersonalData)
-                    if hasOtherAccounts { divider; row("arrow.left.arrow.right", "Cambiar de cuenta", action: onSwitchAccount) }
+                    divider; row("arrow.left.arrow.right", "Cambiar de cuenta", action: onSwitchAccount)
                     divider
                     row("bell", "Notificaciones") {
                         if let u = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(u) }
@@ -6446,6 +6462,89 @@ struct EditProfileView: View {
             dismiss()
         } catch {
             self.error = "No se pudo guardar. Revisa tu conexión e intenta de nuevo."
+        }
+    }
+}
+
+
+// MARK: – Lugares que recomiendas (tablero «Yo · Tu perfil», 2 Dic 2026)
+
+/// Tarjeta del tablero: foto cuadrada, nombre y categoría.
+struct RecommendedPlaceTile: View {
+    let card: APIPlaceCard
+    var width: CGFloat? = 168
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Color.paleSage
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    CachedImage(urlString: card.coverUrl) { img in
+                        img.resizable().scaledToFill()
+                    } placeholder: {
+                        Image(systemName: "mappin.and.ellipse").font(.system(size: 22)).foregroundStyle(Color.brand)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(card.name).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
+                if let c = card.category, !c.isEmpty {
+                    Text(c).font(.system(size: 13)).foregroundStyle(Color.inkMuted).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .frame(width: width)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct MySharesRoute: Hashable {}
+
+/// «Ver N»: todos los lugares que recomienda, en grilla de dos.
+struct MySharesView: View {
+    let travelerId: String?
+    var onOpen: (APIPlaceCard) -> Void
+    @State private var items: [APIPlaceCard] = []
+    @State private var loaded = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(spacing: 12) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
+                            .frame(width: 44, height: 44).background(Color.white, in: Circle())
+                    }
+                    .accessibilityLabel("Volver al perfil")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("TUS RECOMENDACIONES").font(.system(size: 11, weight: .bold)).tracking(1.2)
+                            .foregroundStyle(Color.terracota600)
+                        Text("Lugares que recomiendas").font(.system(size: 24, weight: .heavy)).tracking(-0.4)
+                            .foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
+                    }
+                }
+                if !loaded {
+                    ProgressView().tint(Color.inkMuted).frame(maxWidth: .infinity).padding(.top, 40)
+                } else {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], alignment: .leading, spacing: 18) {
+                        ForEach(items, id: \.id) { p in
+                            Button { onOpen(p) } label: { RecommendedPlaceTile(card: p, width: nil) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 140)
+        }
+        .background(Color.lienzo.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .task {
+            guard let travelerId else { loaded = true; return }
+            items = (try? await APIClient.shared.fetchUserShares(travelerId: travelerId, limit: 30)) ?? []
+            loaded = true
         }
     }
 }

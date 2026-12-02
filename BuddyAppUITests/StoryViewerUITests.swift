@@ -1,62 +1,73 @@
 import XCTest
 
-/// Desde el rediseño de Comunidad (1 Dic 2026) tocar un trip de "Recientes" abre
-/// la página Publicación, y su foto abre un visor con SOLO ese trip. El visor que
-/// pasa de una publicación a otra se abre desde "Ver todos en <destino>": estas
-/// pruebas entran por ahí. Devuelve el botón Cerrar del visor.
-private func openViewerFromFirstTrip(_ app: XCUIApplication) -> XCUIElement {
+/// Visor de pantalla completa de una publicación (Keyla, 2 Dic 2026: "Only trip
+/// photos"). Se abre desde la página Publicación (estándar del 1 Dic) y muestra
+/// SOLO las fotos de ese trip: deslizar nunca pasa a otra publicación ni a otro
+/// trip (eso reemplaza la regla del 21 Nov), y deslizar hacia abajo siempre cierra.
+/// Solo lectura.
+private struct OpenedViewer {
+    let close: XCUIElement
+    let author: String
+    let destination: String
+}
+
+/// Comunidad → primer trip de "Recientes" → Publicación → foto a pantalla completa.
+private func openViewerFromPublication(_ app: XCUIApplication) -> OpenedViewer? {
     let tab = app.buttons["Comunidad"].firstMatch
     XCTAssertTrue(tab.waitForExistence(timeout: 25))
     tab.tap()
-    let verTodos = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ver todos en '")).firstMatch
-    XCTAssertTrue(verTodos.waitForExistence(timeout: 25), "Comunidad sin 'Ver todos en <destino>'")
-    verTodos.tap()
-    XCTAssertTrue(app.buttons["Volver a Comunidad"].firstMatch.waitForExistence(timeout: 10), "No se abrió Ver todos")
-    // Comunidad sigue cargada detrás con sus propios "Trip de ...": se toma uno tocable.
-    let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Trip de '")).allElementsBoundByIndex
-        .first { $0.isHittable }
-    XCTAssertNotNil(card, "Ver todos sin publicaciones")
-    card?.tap()
+    // Recientes: "Trip de <autor> en <destino>".
+    guard let card = app.firstHittable(app.buttons.matching(
+        NSPredicate(format: "label BEGINSWITH 'Trip de ' AND label CONTAINS ' en '")), timeout: 25) else {
+        XCTFail("Recientes sin publicaciones"); return nil
+    }
+    let rest = String(card.label.dropFirst("Trip de ".count))
+    guard let r = rest.range(of: " en ", options: .backwards) else { XCTFail("Etiqueta inesperada: \(card.label)"); return nil }
+    let author = String(rest[..<r.lowerBound]), destination = String(rest[r.upperBound...])
+    card.tap()
+    let photo = app.buttons["Ver foto en pantalla completa"].firstMatch
+    XCTAssertTrue(photo.waitForExistence(timeout: 10), "No se abrió la página Publicación")
+    photo.tap()
     let close = app.buttons["Cerrar"].firstMatch
     XCTAssertTrue(close.waitForExistence(timeout: 10), "No se abrió el visor")
-    return close
+    return OpenedViewer(close: close, author: author, destination: destination)
 }
 
-/// Publicaciones seguidas (Keyla, 21 Nov 2026): en el visor, deslizar después
-/// de la última foto pasa a la siguiente publicación. Solo lectura.
+/// ¿El visor sigue mostrando el mismo trip? Cabecera: autor y "destino · hace X · n de m".
+/// La página Publicación queda detrás con los mismos textos: solo cuenta lo tocable.
+private func showsSameTrip(_ app: XCUIApplication, _ v: OpenedViewer) -> Bool {
+    let name = app.staticTexts.matching(NSPredicate(format: "label == %@", v.author))
+    let place = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "\(v.destination) · "))
+    return app.firstHittable(name, timeout: 2) != nil && app.firstHittable(place, timeout: 2) != nil
+}
+
 final class StoryViewerUITests: XCTestCase {
-    func test_swipePastLastPhoto_opensNextPublication() {
+    /// De lado solo cambia de foto dentro del trip; después de la última no pasa a otra publicación.
+    func test_swipeSideways_staysInSameTrip() throws {
         let app = XCUIApplication()
         app.launchArguments += ["-uiTesting"]
         app.launch()
-        let close = openViewerFromFirstTrip(app)
-        func header() -> String {
-            // Autor + "destino · n de m" de la publicación que se ve.
-            app.staticTexts.allElementsBoundByIndex.prefix(6).map(\.label).joined(separator: "|")
-        }
-        let first = header()
-        var changed = false
-        for _ in 0..<25 {
+        guard let v = openViewerFromPublication(app) else { return }
+        XCTAssertTrue(showsSameTrip(app, v), "El visor no muestra el trip tocado")
+        for _ in 0..<8 {
             app.swipeLeft()
-            if !close.exists { break }   // se cerró al final de la lista
-            if header() != first { changed = true; break }
+            sleep(1)
+            guard v.close.exists else { break }   // cerrar al final está bien; otro trip no
+            XCTAssertTrue(showsSameTrip(app, v), "Deslizar de lado pasó a otra publicación")
         }
-        let a = XCTAttachment(string: "inicio: \(first)"); a.lifetime = .keepAlways; add(a)
-        XCTAssertTrue(changed, "Deslizar no pasó a otra publicación")
     }
 
-    /// Deslizar hacia arriba salta al siguiente trip (idea de Keyla, 21 Nov 2026).
-    func test_swipeUp_jumpsToNextTrip() {
+    /// Hacia arriba no salta a otro trip (Keyla, 2 Dic 2026).
+    func test_swipeUp_doesNotJumpToAnotherTrip() {
         let app = XCUIApplication()
         app.launchArguments += ["-uiTesting"]
         app.launch()
-        let close = openViewerFromFirstTrip(app)
-        let before = app.staticTexts.allElementsBoundByIndex.prefix(2).map(\.label)
+        guard let v = openViewerFromPublication(app) else { return }
         app.swipeUp()
         sleep(1)
-        XCTAssertTrue(close.exists, "Deslizar hacia arriba no debe cerrar")
-        let after = app.staticTexts.allElementsBoundByIndex.prefix(2).map(\.label)
-        XCTAssertNotEqual(before, after, "Arriba no pasó al siguiente trip")
+        if v.close.exists {
+            XCTAssertTrue(showsSameTrip(app, v), "Deslizar hacia arriba pasó a otro trip")
+        }
     }
 }
 
@@ -106,19 +117,17 @@ final class PlacePhotoViewerUITests: XCTestCase {
     }
 }
 
-/// Abajo siempre cierra, también después de pasar a otra publicación (Keyla, 21 Nov 2026).
+/// Abajo siempre cierra el visor y vuelve a la página Publicación (Keyla, 21 Nov 2026).
 final class StoryViewerCloseUITests: XCTestCase {
-    func test_swipeDown_closes_evenOnALaterPublication() {
+    func test_swipeDown_closesViewer_backToPublication() {
         let app = XCUIApplication()
         app.launchArguments += ["-uiTesting"]
         app.launch()
-        let close = openViewerFromFirstTrip(app)
-        app.swipeUp()            // ahora en la segunda publicación
-        sleep(1)
-        XCTAssertTrue(close.exists)
+        guard let v = openViewerFromPublication(app) else { return }
         app.swipeDown()
-        sleep(1)
-        XCTAssertFalse(close.exists, "Deslizar hacia abajo debe cerrar el visor")
+        XCTAssertTrue(v.close.waitForNonExistence(timeout: 5), "Deslizar hacia abajo debe cerrar el visor")
+        XCTAssertNotNil(app.firstHittable(app.buttons.matching(NSPredicate(format: "label == 'Ver foto en pantalla completa'")), timeout: 5),
+                        "Al cerrar no volvió a la página Publicación")
     }
 }
 

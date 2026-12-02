@@ -447,7 +447,11 @@ private struct TabPager<Page: View>: View {
 
     private func scroll(to tab: AppTab) {
         guard position != tab else { return }
-        if reduceMotion { position = tab }
+        // Más de una página: sin animación. El paginado cancelaba el salto
+        // animado de Inicio o Comunidad a Yo y la pestaña no cambiaba
+        // (2 Dic 2026). Al instante, como las pestañas nativas.
+        let far = abs((position ?? selection).rawValue - tab.rawValue) > 1
+        if reduceMotion || far { position = tab }
         // Sin rebote y sin arranque brusco: con la curva anterior el primer cuadro ya iba al 60 %.
         else { withAnimation(.spring(duration: 0.34, bounce: 0)) { position = tab } }
     }
