@@ -144,8 +144,8 @@ struct DashedAddTile: View {
                 ProgressView().tint(Color.inkMuted)
             } else {
                 VStack(spacing: 6) {
-                    Image(systemName: "plus").font(.system(size: 20, weight: .light)).foregroundStyle(Color.brand)
-                    Text(title).font(.system(size: 11)).foregroundStyle(Color.inkMuted)
+                    Image(systemName: "plus").buddyFont(20, .light).foregroundStyle(Color.brand)
+                    Text(title).buddyFont(11).foregroundStyle(Color.inkMuted)
                 }
             }
         }
@@ -445,7 +445,7 @@ struct DestinationChipsPicker: View {
                         LocationPin(size: 13)
                         Text(d.name).font(BT.footnoteBold).foregroundStyle(Color.ink)
                         Spacer()
-                        Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.brand)
+                        Image(systemName: "plus").buddyFont(13, .semibold).foregroundStyle(Color.brand)
                     }
                     .padding(.vertical, 8)
                     .contentShape(Rectangle())
@@ -481,7 +481,7 @@ private struct FlowChips: View {
                     HStack(spacing: 6) {
                         Text(d.name ?? "").font(BT.footnote).foregroundStyle(Color.brand)
                         Button { onRemove(d) } label: {
-                            Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.brand)
+                            Image(systemName: "xmark").buddyFont(10, .bold).foregroundStyle(Color.brand)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Quitar \(d.name ?? "")")
@@ -553,6 +553,7 @@ struct NewProductFlow: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .keyboardDoneBar()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ProductBottomBar(hint: bottomHint,
                              title: step == .photo ? "Siguiente" : (existing == nil ? (isService ? "Publicar servicio" : "Publicar producto") : "Agregar presentación"),
@@ -566,8 +567,8 @@ struct NewProductFlow: View {
         }
         .background(Color.lienzo)
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { AppRouter.shared.hideTabBar += 1 }
-        .onDisappear { AppRouter.shared.hideTabBar = max(0, AppRouter.shared.hideTabBar - 1) }
+        .hidesBuddyTabBar()
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .task {
             isService = forceProduct ? false : await OfferUnits.businessIsService(farmId)
             // Un servicio empieza en "por persona" (si aún no se tocó la medida).
@@ -605,7 +606,7 @@ struct NewProductFlow: View {
             }
             .accessibilityElement()
             .accessibilityLabel("Paso \(step.rawValue) de 2")
-            Text("\(step.rawValue)/2").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.inkMuted)
+            Text("\(step.rawValue)/2").buddyFont(13, .bold).foregroundStyle(Color.inkMuted)
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
@@ -620,10 +621,10 @@ struct NewProductFlow: View {
         VStack(alignment: .leading, spacing: 4) {
             ProductEyebrow(text: "Nuevo \(noun) · Foto")
             Text(existing == nil ? "¿Qué vas a vender?" : "Foto de la presentación")
-                .font(.system(size: 28, weight: .heavy)).tracking(-0.7).foregroundStyle(Color.verde900)
+                .buddyFont(28, .heavy).tracking(-0.7).foregroundStyle(Color.verde900)
                 .accessibilityAddTraits(.isHeader)
             Text("Empieza con una foto. Es lo primero que ven los viajeros.")
-                .font(.system(size: 14)).foregroundStyle(Color.inkMuted)
+                .buddyFont(14).foregroundStyle(Color.inkMuted)
         }
         ZStack {
             if let photo {
@@ -637,14 +638,14 @@ struct NewProductFlow: View {
                     BuddyIcon(name: .fotos, size: 28)
                         .frame(width: 64, height: 64).background(Color.white, in: Circle())
                     // Una sola foto: el servidor guarda una por producto (Keyla, 2 Dic 2026).
-                    Text("Agrega una foto").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
+                    Text("Agrega una foto").buddyFont(15, .bold).foregroundStyle(Color.verde900)
                 }
                 Spacer(minLength: 0).frame(maxHeight: photo == nil ? 0 : .infinity)
                 HStack(spacing: 10) {
                     Button { showCapture = true } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: "camera").font(.system(size: 16, weight: .semibold))
-                            Text(photo == nil ? "Tomar foto" : "Otra foto").font(.system(size: 14, weight: .bold))
+                            Image(systemName: "camera").buddyFont(16, .semibold)
+                            Text(photo == nil ? "Tomar foto" : "Otra foto").buddyFont(14, .bold)
                         }
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 18).frame(height: 46)
@@ -654,7 +655,7 @@ struct NewProductFlow: View {
                     PhotosPicker(selection: $galleryItem, matching: .images) {
                         HStack(spacing: 8) {
                             BuddyIcon(name: .fotos, size: 18)
-                            Text("Galería").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
+                            Text("Galería").buddyFont(14, .bold).foregroundStyle(Color.verde900)
                         }
                         .padding(.horizontal, 18).frame(height: 46)
                         .background(Color.white, in: Capsule())
@@ -671,12 +672,12 @@ struct NewProductFlow: View {
             }
         }
         VStack(alignment: .leading, spacing: 10) {
-            Text("Para una buena foto").font(.system(size: 13, weight: .heavy)).foregroundStyle(Color.verde900)
+            Text("Para una buena foto").buddyFont(13, .heavy).foregroundStyle(Color.verde900)
             ForEach(["Con luz natural, cerca de una ventana", "El producto completo y con su etiqueta",
                      "Fondo simple: una mesa, madera o tela"], id: \.self) { t in
                 HStack(spacing: 8) {
                     BuddyIcon(name: .listo, size: 16, color: .success)
-                    Text(t).font(.system(size: 13)).foregroundStyle(Color.verde900)
+                    Text(t).buddyFont(13).foregroundStyle(Color.verde900)
                 }
             }
         }
@@ -691,7 +692,7 @@ struct NewProductFlow: View {
     private var detailsStep: some View {
         VStack(alignment: .leading, spacing: 4) {
             ProductEyebrow(text: "Nuevo \(noun) · Datos")
-            Text(title).font(.system(size: 28, weight: .heavy)).tracking(-0.7).foregroundStyle(Color.verde900)
+            Text(title).buddyFont(28, .heavy).tracking(-0.7).foregroundStyle(Color.verde900)
                 .accessibilityAddTraits(.isHeader)
         }
         // La foto elegida; tocarla vuelve al paso 1 para cambiarla.
@@ -702,7 +703,7 @@ struct NewProductFlow: View {
                     .accessibilityLabel("Foto elegida")
             }
             Button { focus = nil; step = .photo } label: {
-                Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 16, weight: .semibold))
+                Image(systemName: "arrow.triangle.2.circlepath").buddyFont(16, .semibold)
                     .foregroundStyle(Color.verde900)
                     .frame(width: 56, height: 56)
                     .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color(hex: "B9B7AE"), style: StrokeStyle(lineWidth: 2, dash: [5, 4])))
@@ -712,29 +713,29 @@ struct NewProductFlow: View {
         }
         if existing == nil {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Nombre").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+                Text("Nombre").buddyFont(14, .heavy).foregroundStyle(Color.verde900)
                 TextField(isService ? "Ej. Paseo en bote" : "Ej. Café tostado blend", text: $name)
                     .focused($focus, equals: .name)
-                    .font(.system(size: 15)).foregroundStyle(Color.verde900)
+                    .buddyFont(15).foregroundStyle(Color.verde900)
                     .productField(focused: focus == .name)
             }
         }
         // Sin «Categoría» ni «Tipo»: el servidor aún no los guarda (Keyla, 2 Dic 2026).
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(existing == nil ? "Primera presentación" : "Presentación").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+                Text(existing == nil ? "Primera presentación" : "Presentación").buddyFont(14, .heavy).foregroundStyle(Color.verde900)
                 Text(isService ? "Cómo cobras y cuánto cuesta. Luego puedes agregar otras opciones."
                                : "El tamaño y precio que más vendes. Luego puedes agregar otros (ej. 500 g, 1 kg).")
-                    .font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                    .buddyFont(12).foregroundStyle(Color.inkMuted)
             }
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(OfferUnits.isService(unit) ? "Cobro" : "Cantidad").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.inkMuted)
+                    Text(OfferUnits.isService(unit) ? "Cobro" : "Cantidad").buddyFont(12, .bold).foregroundStyle(Color.inkMuted)
                     HStack(spacing: 0) {
                         if !OfferUnits.isService(unit) {
                             TextField("250", text: $size).keyboardType(.decimalPad)
                                 .focused($focus, equals: .size)
-                                .font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900)
+                                .buddyFont(16, .bold).foregroundStyle(Color.verde900)
                                 .padding(.horizontal, 14)
                         }
                         Menu {
@@ -744,8 +745,8 @@ struct NewProductFlow: View {
                             }
                         } label: {
                             HStack(spacing: 4) {
-                                Text(unit).font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
-                                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.verde900)
+                                Text(unit).buddyFont(14, .bold).foregroundStyle(Color.verde900).lineLimit(1)
+                                Image(systemName: "chevron.down").buddyFont(10, .bold).foregroundStyle(Color.verde900)
                             }
                             .padding(.horizontal, 12).frame(maxHeight: .infinity)
                             .frame(maxWidth: OfferUnits.isService(unit) ? .infinity : nil)
@@ -759,12 +760,12 @@ struct NewProductFlow: View {
                 }
                 .frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Precio").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.inkMuted)
+                    Text("Precio").buddyFont(12, .bold).foregroundStyle(Color.inkMuted)
                     HStack(spacing: 6) {
-                        Text("S/").font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.inkMuted)
+                        Text("S/").buddyFont(15, .heavy).foregroundStyle(Color.inkMuted)
                         TextField("12.00", text: $price).keyboardType(.decimalPad)
                             .focused($focus, equals: .price)
-                            .font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.verde900)
+                            .buddyFont(16, .heavy).foregroundStyle(Color.verde900)
                     }
                     .padding(.horizontal, 14).frame(height: 50)
                     .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
@@ -799,14 +800,14 @@ struct NewProductFlow: View {
                 }
                 .frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 16))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(shownName).font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.verde900).lineLimit(2)
-                    if !label.isEmpty { Text(label).font(.system(size: 13)).foregroundStyle(Color.inkMuted) }
+                    Text(shownName).buddyFont(16, .heavy).foregroundStyle(Color.verde900).lineLimit(2)
+                    if !label.isEmpty { Text(label).buddyFont(13).foregroundStyle(Color.inkMuted) }
                     if let v = number(price) {
-                        Text("S/ " + String(format: "%.2f", v)).font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.verde900)
+                        Text(BuddyFormat.price(v)).buddyFont(15, .heavy).foregroundStyle(Color.verde900)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text("Pedir").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.white)
+                Text("Pedir").buddyFont(12, .bold).foregroundStyle(Color.white)
                     .padding(.horizontal, 12).frame(height: 34)
                     .background(Color.verde900, in: Capsule())
                     .accessibilityHidden(true)
@@ -838,7 +839,7 @@ struct NewProductFlow: View {
                 if busy { ProgressView().tint(Color.inkInverse) }
                 Text(step == .details ? (existing == nil ? "Crear producto" : "Crear presentación") : "Siguiente").font(BT.footnoteBold)
             }
-            .frame(maxWidth: .infinity).frame(height: 52)
+            .frame(maxWidth: .infinity).frame(minHeight: 52)
             .background(canGoOn ? Color.brand : Color.inkMuted.opacity(0.2), in: Capsule())
             .foregroundStyle(canGoOn ? Color.inkInverse : Color.inkMuted)
         }
@@ -955,17 +956,17 @@ struct ProductPresentationRow: View {
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .opacity(soldOut || hidden ? 0.5 : 1)
             VStack(alignment: .leading, spacing: 1) {
-                Text(label).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
-                if hidden { Text("Oculta").font(.system(size: 13)).foregroundStyle(Color.inkMuted) }
+                Text(label).buddyFont(15, .bold).foregroundStyle(Color.verde900)
+                if hidden { Text("Oculta").buddyFont(13).foregroundStyle(Color.inkMuted) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if soldOut { SoldOutChip() }
             if let price {
-                Text("S/ " + String(format: "%.2f", price)).font(.system(size: 15, weight: .heavy))
+                Text(BuddyFormat.price(price)).buddyFont(15, .heavy)
                     .foregroundStyle(Color.verde900).opacity(soldOut || hidden ? 0.5 : 1)
                     .lineLimit(1).fixedSize()
             }
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.inkMuted)
+            Image(systemName: "chevron.right").buddyFont(13, .semibold).foregroundStyle(Color.inkMuted)
         }
         .padding(.vertical, 10)
         .contentShape(Rectangle())
@@ -974,7 +975,7 @@ struct ProductPresentationRow: View {
 
 struct SoldOutChip: View {
     var body: some View {
-        Text("Agotado").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.terracota600)
+        Text("Agotado").buddyFont(11, .bold).foregroundStyle(Color.terracota600)
             .padding(.horizontal, 8).frame(height: 22)
             .background(Color.terracota50, in: Capsule())
     }
@@ -984,7 +985,7 @@ struct SoldOutChip: View {
 struct ProductEyebrow: View {
     let text: String
     var body: some View {
-        Text(text.uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Color.terracota600)
+        Text(text.uppercased()).buddyFont(11, .bold).tracking(1.2).foregroundStyle(Color.terracota600)
     }
 }
 
@@ -998,14 +999,14 @@ struct ProductBottomBar: View {
     var body: some View {
         VStack(spacing: 8) {
             if let hint {
-                Text(hint).font(.system(size: 12)).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
+                Text(hint).buddyFont(12).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
             }
             Button(action: action) {
                 HStack(spacing: 8) {
                     if busy { ProgressView().tint(.white) }
-                    Text(title).font(.system(size: 16, weight: .bold))
+                    Text(title).buddyFont(16, .bold)
                 }
-                .frame(maxWidth: .infinity).frame(height: 52)
+                .frame(maxWidth: .infinity).frame(minHeight: 52)
                 .background(enabled ? Color.verde900 : Color(hex: "E2E0D8"), in: Capsule())
                 .foregroundStyle(enabled ? Color.white : Color(hex: "8A8F8B"))
             }
@@ -1020,7 +1021,35 @@ struct ProductBottomBar: View {
                 .shadow(color: .black.opacity(0.06), radius: 8, y: -4)
                 .ignoresSafeArea(edges: .bottom)
         )
+        .liftAboveKeyboard()
     }
+}
+
+/// Sube la barra lo justo para que el teclado no la tape. Algunas pantallas
+/// (dentro del paginador de pestañas) no reciben el ajuste automático del
+/// teclado y «Guardar cambios» quedaba detrás (Keyla, 2 Dic 2026). Donde iOS
+/// ya la sube, el solape es 0 y no cambia nada.
+private struct LiftAboveKeyboard: ViewModifier {
+    @State private var keyboardTop: CGFloat = .infinity
+    @State private var barBottom: CGFloat = 0
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { barBottom = $0 }
+            .offset(y: -max(0, barBottom - keyboardTop))
+            .animation(.easeOut(duration: 0.25), value: keyboardTop)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
+                guard let end = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+                let screenH = UIScreen.main.bounds.height
+                keyboardTop = end.minY >= screenH ? .infinity : end.minY
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                keyboardTop = .infinity
+            }
+    }
+}
+
+extension View {
+    fileprivate func liftAboveKeyboard() -> some View { modifier(LiftAboveKeyboard()) }
 }
 
 /// Campo blanco con borde suave, como en los tableros (alto 50, esquinas 16).
@@ -1071,10 +1100,10 @@ struct OfferKindChoiceView: View {
                 HStack { CircleBackButton { dismiss() }; Spacer() }
                 VStack(alignment: .leading, spacing: 4) {
                     ProductEyebrow(text: "Agregar a tu ficha")
-                    Text("¿Qué vas a ofrecer?").font(.system(size: 28, weight: .heavy)).tracking(-0.7)
+                    Text("¿Qué vas a ofrecer?").buddyFont(28, .heavy).tracking(-0.7)
                         .foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
                     Text("Elige uno. Así te pedimos solo los datos que necesitas.")
-                        .font(.system(size: 14)).foregroundStyle(Color.inkMuted)
+                        .buddyFont(14).foregroundStyle(Color.inkMuted)
                 }
                 .padding(.top, 4)
                 card(.product, icon: .productos, title: "Producto", text: "Algo que el viajero compra y se lleva.",
@@ -1083,9 +1112,9 @@ struct OfferKindChoiceView: View {
                      text: "Una experiencia con fecha y hora. El viajero te pide una reserva.",
                      examples: ["Tour", "Cata", "Taller", "Hospedaje", "Transporte"])
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "info.circle").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.verde900)
+                    Image(systemName: "info.circle").buddyFont(16, .semibold).foregroundStyle(Color.verde900)
                     Text("En los dos casos, el viajero te escribe por chat y el pago lo coordinan directamente contigo.")
-                        .font(.system(size: 13)).foregroundStyle(Color.verde900)
+                        .buddyFont(13).foregroundStyle(Color.verde900)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 12)
@@ -1111,16 +1140,16 @@ struct OfferKindChoiceView: View {
                     BuddyIcon(name: icon, size: 28)
                         .frame(width: 56, height: 56).background(Color.paleSage, in: RoundedRectangle(cornerRadius: 18))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(title).font(.system(size: 18, weight: .heavy)).foregroundStyle(Color.verde900)
-                        Text(text).font(.system(size: 13)).foregroundStyle(Color.inkMuted)
+                        Text(title).buddyFont(18, .heavy).foregroundStyle(Color.verde900)
+                        Text(text).buddyFont(13).foregroundStyle(Color.inkMuted)
                             .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.inkMuted)
+                    Image(systemName: "chevron.right").buddyFont(14, .semibold).foregroundStyle(Color.inkMuted)
                 }
                 FlowLayout(spacing: 6) {
                     ForEach(examples, id: \.self) { e in
-                        Text(e).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.verde900)
+                        Text(e).buddyFont(12, .semibold).foregroundStyle(Color.verde900)
                             .padding(.horizontal, 10).frame(height: 26)
                             .background(Color.lienzo, in: Capsule())
                     }
@@ -1169,7 +1198,7 @@ struct NewServiceView: View {
                 CircleBackButton { dismiss() }
                 VStack(alignment: .leading, spacing: 1) {
                     ProductEyebrow(text: "Nuevo servicio")
-                    Text("Tour o experiencia").font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.verde900)
+                    Text("Tour o experiencia").buddyFont(16, .heavy).foregroundStyle(Color.verde900)
                 }
                 Spacer()
             }
@@ -1181,17 +1210,17 @@ struct NewServiceView: View {
                         label("Nombre")
                         TextField("Ej. Tour por la finca y cata de café", text: $name)
                             .focused($focus, equals: .name)
-                            .font(.system(size: 15)).foregroundStyle(Color.verde900)
+                            .buddyFont(15).foregroundStyle(Color.verde900)
                             .productField(focused: focus == .name)
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         label("Precio")
                         HStack(spacing: 10) {
                             HStack(spacing: 8) {
-                                Text("S/").font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.inkMuted)
+                                Text("S/").buddyFont(16, .heavy).foregroundStyle(Color.inkMuted)
                                 TextField("35.00", text: $price).keyboardType(.decimalPad)
                                     .focused($focus, equals: .price)
-                                    .font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.verde900)
+                                    .buddyFont(17, .heavy).foregroundStyle(Color.verde900)
                                     .accessibilityLabel("Precio")
                             }
                             .productField(focused: focus == .price)
@@ -1210,7 +1239,7 @@ struct NewServiceView: View {
                         TextField("Qué van a vivir, qué incluye y dónde se encuentran.", text: $desc, axis: .vertical)
                             .focused($focus, equals: .desc)
                             .lineLimit(3...6)
-                            .font(.system(size: 15)).foregroundStyle(Color.verde900)
+                            .buddyFont(15).foregroundStyle(Color.verde900)
                             .padding(.horizontal, 16).padding(.vertical, 14)
                             .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
                             .overlay(RoundedRectangle(cornerRadius: 16).stroke(focus == .desc ? Color.verde900 : Color(hex: "DAD8CF"), lineWidth: focus == .desc ? 2 : 1))
@@ -1223,6 +1252,7 @@ struct NewServiceView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .keyboardDoneBar()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ProductBottomBar(title: "Publicar servicio", enabled: canPublish, busy: busy) {
                 focus = nil
@@ -1231,8 +1261,8 @@ struct NewServiceView: View {
         }
         .background(Color.lienzo)
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { AppRouter.shared.hideTabBar += 1 }
-        .onDisappear { AppRouter.shared.hideTabBar = max(0, AppRouter.shared.hideTabBar - 1) }
+        .hidesBuddyTabBar()
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .photoCapture(isPresented: $showCapture) { datas in
             if let d = datas.first, let img = UIImage(data: d) { photo = img }
         }
@@ -1246,7 +1276,7 @@ struct NewServiceView: View {
     }
 
     private func label(_ t: String) -> some View {
-        Text(t).font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+        Text(t).buddyFont(14, .heavy).foregroundStyle(Color.verde900)
     }
 
     // Una sola foto: el servidor guarda una por servicio (2 Dic 2026).
@@ -1259,7 +1289,7 @@ struct NewServiceView: View {
                     if let photo {
                         Image(uiImage: photo).resizable().scaledToFill()
                             .overlay(alignment: .bottomLeading) {
-                                Text("PORTADA").font(.system(size: 11, weight: .heavy)).foregroundStyle(Color.verde900)
+                                Text("PORTADA").buddyFont(11, .heavy).foregroundStyle(Color.verde900)
                                     .padding(.horizontal, 8).frame(height: 22)
                                     .background(Color.white, in: Capsule()).padding(8)
                             }
@@ -1275,8 +1305,8 @@ struct NewServiceView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Button { showCapture = true } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: "camera").font(.system(size: 15, weight: .semibold))
-                            Text("Tomar foto").font(.system(size: 14, weight: .bold))
+                            Image(systemName: "camera").buddyFont(15, .semibold)
+                            Text("Tomar foto").buddyFont(14, .bold)
                         }
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 16).frame(height: 44)
@@ -1286,7 +1316,7 @@ struct NewServiceView: View {
                     PhotosPicker(selection: $galleryItem, matching: .images) {
                         HStack(spacing: 8) {
                             BuddyIcon(name: .fotos, size: 18)
-                            Text("Galería").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
+                            Text("Galería").buddyFont(14, .bold).foregroundStyle(Color.verde900)
                         }
                         .padding(.horizontal, 16).frame(height: 44)
                         .background(Color.white, in: Capsule())
@@ -1306,17 +1336,17 @@ struct NewServiceView: View {
                 }
                 .frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 16))
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(shown.isEmpty ? "Nombre del servicio" : shown).font(.system(size: 16, weight: .heavy))
+                    Text(shown.isEmpty ? "Nombre del servicio" : shown).buddyFont(16, .heavy)
                         .foregroundStyle(Color.verde900).lineLimit(2)
                     HStack(alignment: .bottom) {
                         VStack(alignment: .leading, spacing: 0) {
                             if let v = priceValue {
-                                Text("S/ " + String(format: "%.2f", v)).font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.verde900)
+                                Text(BuddyFormat.price(v)).buddyFont(15, .heavy).foregroundStyle(Color.verde900)
                             }
-                            Text(unit).font(.system(size: 11)).foregroundStyle(Color.inkMuted)
+                            Text(unit).buddyFont(11).foregroundStyle(Color.inkMuted)
                         }
                         Spacer(minLength: 4)
-                        Text("Pedir reserva").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.white)
+                        Text("Pedir reserva").buddyFont(12, .bold).foregroundStyle(Color.white)
                             .padding(.horizontal, 12).frame(height: 34)
                             .background(Color.verde900, in: Capsule())
                             .accessibilityHidden(true)
@@ -1438,8 +1468,9 @@ struct ProductDetailView: View {
                     if !isService && shown.count > 1 { presentationPicker }
                     if let d = product.description?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Descripción").font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.verde900)
-                            Text(d).font(.system(size: 15)).foregroundStyle(Color.verde900).lineSpacing(3)
+                            Text("Descripción").buddyFont(17, .heavy).foregroundStyle(Color.verde900)
+                                .accessibilityAddTraits(.isHeader)
+                            Text(d).buddyFont(15).foregroundStyle(Color.verde900).lineSpacing(3)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -1448,9 +1479,10 @@ struct ProductDetailView: View {
                     sellerRow
                     if isService {
                         HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "info.circle").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.verde900)
+                            Image(systemName: "info.circle").buddyFont(16, .semibold).foregroundStyle(Color.verde900)
+                                .accessibilityHidden(true)
                             Text("Pides la reserva y el negocio la confirma por chat. Pagas directamente al negocio.")
-                                .font(.system(size: 13)).foregroundStyle(Color.verde900).fixedSize(horizontal: false, vertical: true)
+                                .buddyFont(13).foregroundStyle(Color.verde900).fixedSize(horizontal: false, vertical: true)
                         }
                         .padding(.horizontal, 14).padding(.vertical, 12)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1471,11 +1503,9 @@ struct ProductDetailView: View {
         .background(Color.lienzo.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear {
-            AppRouter.shared.hideTabBar += 1
-            if presId == nil { presId = route.presId ?? shown.first?.id }
-        }
-        .onDisappear { AppRouter.shared.hideTabBar = max(0, AppRouter.shared.hideTabBar - 1) }
+        .hidesBuddyTabBar()
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .onAppear { if presId == nil { presId = route.presId ?? shown.first?.id } }
         .task { await loadOthers() }
         .onChange(of: presId) { _, _ in photoIndex = 0 }
         .fullScreenCover(item: $viewer) { v in PlacePhotoViewer(photos: v.photos, inicial: v.start) }
@@ -1500,7 +1530,7 @@ struct ProductDetailView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.paleSage)
                 } else {
                     TabView(selection: $photoIndex) {
-                        ForEach(Array(list.enumerated()), id: \.offset) { i, u in
+                        ForEach(Array(list.enumerated()), id: \.element) { i, u in
                             // Foto entera, con sus proporciones reales, sobre el gris del tablero (Keyla, 2 Dic 2026).
                             CachedImage(urlString: u) { img in img.resizable().scaledToFit() } placeholder: { Color.paleSage }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1508,6 +1538,10 @@ struct ProductDetailView: View {
                                 .background(Color(red: 0xED/255, green: 0xED/255, blue: 0xEA/255))
                                 .contentShape(Rectangle())
                                 .onTapGesture { viewer = PhotoSet(photos: list, start: i) }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("Foto \(i + 1) de \(list.count)")
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityAction { viewer = PhotoSet(photos: list, start: i) }
                                 .tag(i)
                         }
                     }
@@ -1535,16 +1569,18 @@ struct ProductDetailView: View {
             .overlay(alignment: .bottomTrailing) {
                 // Sin botón «Ampliar» (Keyla, 2 Dic 2026): tocar la foto ya la abre en grande.
                 if list.count > 1 {
-                    Text("\(photoIndex + 1) / \(list.count)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                    Text("\(photoIndex + 1) / \(list.count)").buddyFont(12, .bold).foregroundStyle(.white)
                         .padding(.horizontal, 10).frame(height: 26)
                         .background(Color.black.opacity(0.45), in: Capsule())
                         .padding(14)
+                        // VoiceOver ya lo dice en cada foto («Foto 2 de 5»).
+                        .accessibilityHidden(true)
                 }
             }
             if !isService && list.count > 1 {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
-                        ForEach(Array(list.prefix(5).enumerated()), id: \.offset) { i, u in
+                        ForEach(Array(list.prefix(5).enumerated()), id: \.element) { i, u in
                             Button { withAnimation { photoIndex = i } } label: {
                                 CachedImage(urlString: u) { img in img.resizable().scaledToFill() } placeholder: { Color.paleSage }
                                     .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 12))
@@ -1555,7 +1591,7 @@ struct ProductDetailView: View {
                         }
                         if list.count > 5 {
                             Button { viewer = PhotoSet(photos: list, start: 5) } label: {
-                                Text("+\(list.count - 5)").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
+                                Text("+\(list.count - 5)").buddyFont(14, .bold).foregroundStyle(Color.verde900)
                                     .frame(width: 56, height: 56).background(Color.white, in: RoundedRectangle(cornerRadius: 12))
                             }
                             .buttonStyle(.plain)
@@ -1577,7 +1613,7 @@ struct ProductDetailView: View {
         } label: {
             DetailCircle {
                 // Mismo icono de guardar que el resto de la app (marcador), lleno cuando está guardado.
-                Image(systemName: on ? "bookmark.fill" : "bookmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.verde900)
+                Image(systemName: on ? "bookmark.fill" : "bookmark").buddyFont(16, .semibold).foregroundStyle(Color.verde900)
             }
         }
         .buttonStyle(.plain)
@@ -1592,14 +1628,15 @@ struct ProductDetailView: View {
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 6) {
             ProductEyebrow(text: eyebrow)
-            Text(product.name).font(.system(size: 26, weight: .heavy)).tracking(-0.6).foregroundStyle(Color.verde900)
+            Text(product.name).buddyFont(26, .heavy).tracking(-0.6).foregroundStyle(Color.verde900)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
             if let s = selected {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if let p = s.price {
-                        Text(PlaceGuideDetailSheet.soles(p)).font(.system(size: 26, weight: .heavy)).foregroundStyle(Color.verde900)
+                        Text(PlaceGuideDetailSheet.soles(p)).buddyFont(26, .heavy).foregroundStyle(Color.verde900)
                     }
-                    if !s.label.isEmpty { Text(priceUnit(s.label)).font(.system(size: 15)).foregroundStyle(Color.inkMuted) }
+                    if !s.label.isEmpty { Text(priceUnit(s.label)).buddyFont(15).foregroundStyle(Color.inkMuted) }
                 }
                 .padding(.top, 2)
             }
@@ -1610,8 +1647,9 @@ struct ProductDetailView: View {
     private var presentationPicker: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Elige una presentación").font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.verde900)
-                Text("Cantidad y precio, tal como los cargó el negocio.").font(.system(size: 13)).foregroundStyle(Color.inkMuted)
+                Text("Elige una presentación").buddyFont(17, .heavy).foregroundStyle(Color.verde900)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Cantidad y precio, tal como los cargó el negocio.").buddyFont(13).foregroundStyle(Color.inkMuted)
             }
             ForEach(shown) { pr in
                 let on = pr.id == selected?.id
@@ -1626,13 +1664,14 @@ struct ProductDetailView: View {
                             img.resizable().scaledToFill()
                         } placeholder: { Color.paleSage }
                         .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 8))
-                        Text(pr.label.isEmpty ? "Presentación" : pr.label).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
+                        .accessibilityHidden(true)
+                        Text(pr.label.isEmpty ? "Presentación" : pr.label).buddyFont(15, .bold).foregroundStyle(Color.verde900)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if let p = pr.price {
-                            Text("S/ " + String(format: "%.2f", p)).font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.verde900)
+                            Text(BuddyFormat.price(p)).buddyFont(15, .heavy).foregroundStyle(Color.verde900)
                         }
                     }
-                    .padding(.horizontal, 16).frame(height: 64)
+                    .padding(.horizontal, 16).frame(minHeight: 64)
                     .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(on ? Color.verde900 : Color.clear, lineWidth: 2))
                 }
@@ -1652,16 +1691,17 @@ struct ProductDetailView: View {
                 }
                 .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 16))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(isService ? "Lo ofrece" : "Lo vende").font(.system(size: 12)).foregroundStyle(Color.inkMuted)
-                    Text(readableBusinessName(card.name)).font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.verde900).lineLimit(1)
+                    Text(isService ? "Lo ofrece" : "Lo vende").buddyFont(12).foregroundStyle(Color.inkMuted)
+                    Text(readableBusinessName(card.name)).buddyFont(16, .heavy).foregroundStyle(Color.verde900).lineLimit(1)
                     // «<categoría> · <ciudad>» con lo que ya trae la tarjeta (Keyla, 2 Dic 2026).
                     let sub = [card.category, card.destinationName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                     if !sub.isEmpty {
-                        Text(sub).font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
+                        Text(sub).buddyFont(12).foregroundStyle(Color.inkMuted).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.inkMuted)
+                Image(systemName: "chevron.right").buddyFont(14, .semibold).foregroundStyle(Color.inkMuted)
+                    .accessibilityHidden(true)
             }
             .padding(12)
             .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
@@ -1671,7 +1711,8 @@ struct ProductDetailView: View {
 
     private var moreRow: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Más de \(readableBusinessName(card.name))").font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.verde900)
+            Text("Más de \(readableBusinessName(card.name))").buddyFont(17, .heavy).foregroundStyle(Color.verde900)
+                .accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(others) { p in
@@ -1701,17 +1742,17 @@ struct ProductDetailView: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 0) {
                         if let p = selected?.price {
-                            Text(PlaceGuideDetailSheet.soles(p)).font(.system(size: 20, weight: .heavy)).foregroundStyle(Color.verde900)
+                            Text(PlaceGuideDetailSheet.soles(p)).buddyFont(20, .heavy).foregroundStyle(Color.verde900)
                         }
                         if let u = selected?.label, !u.isEmpty {
-                            Text(priceUnit(u)).font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                            Text(priceUnit(u)).buddyFont(12).foregroundStyle(Color.inkMuted)
                         }
                     }
                     Button {
                         if let s = selected { reserve = ServiceReserveRoute(card: card, product: product, pres: s) }
                     } label: {
-                        Text("Pedir reserva").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
-                            .frame(maxWidth: .infinity).frame(height: 52)
+                        Text("Pedir reserva").buddyFont(16, .bold).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).frame(minHeight: 52)
                             .background(Color.verde900, in: Capsule())
                     }
                     .buttonStyle(.plain)
@@ -1721,27 +1762,38 @@ struct ProductDetailView: View {
                 HStack(spacing: 12) {
                     HStack(spacing: 0) {
                         Button { if qty > 1 { qty -= 1 } } label: {
-                            Image(systemName: "minus").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 52)
+                            Image(systemName: "minus").buddyFont(14, .bold).frame(width: 44, height: 52)
                         }
                         .accessibilityLabel("Menos")
-                        Text("\(qty)").font(.system(size: 16, weight: .heavy)).frame(minWidth: 22)
+                        Text("\(qty)").buddyFont(16, .heavy).frame(minWidth: 22)
                         Button { if qty < 99 { qty += 1 } } label: {
-                            Image(systemName: "plus").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 52)
+                            Image(systemName: "plus").buddyFont(14, .bold).frame(width: 44, height: 52)
                         }
                         .accessibilityLabel("Más")
                     }
                     .foregroundStyle(Color.verde900)
                     .background(Color.lienzo, in: Capsule())
+                    // Un solo elemento para VoiceOver: desliza arriba o abajo para cambiar la cantidad.
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Cantidad")
+                    .accessibilityValue("\(qty)")
+                    .accessibilityAdjustableAction { dir in
+                        switch dir {
+                        case .increment: if qty < 99 { qty += 1 }
+                        case .decrement: if qty > 1 { qty -= 1 }
+                        @unknown default: break
+                        }
+                    }
                     Button { openChat() } label: {
-                        Text("Pedir por chat" + (total.map { " · S/ " + String(format: "%.2f", $0) } ?? ""))
-                            .font(.system(size: 15, weight: .bold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
-                            .frame(maxWidth: .infinity).frame(height: 52)
+                        Text("Pedir por chat" + (total.map { " · " + BuddyFormat.price($0) } ?? ""))
+                            .buddyFont(15, .bold).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity).frame(minHeight: 52)
                             .background(Color.verde900, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
                 Text([selected?.label, "Coordinas el pago y la entrega por chat."].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.system(size: 12)).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
+                    .buddyFont(12).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
             }
         }
         .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
@@ -1757,11 +1809,11 @@ struct ProductDetailView: View {
     /// El mismo chat de «Preguntar», con la tarjeta del producto y un texto listo para enviar.
     private func openChat() {
         let s = selected
-        let price = s?.price.map { String(format: "S/ %.2f", $0) }
+        let price = s?.price.map(BuddyFormat.price)
         let label = s?.label ?? ""
         var msg = "Hola, quiero \(qty) de \(product.name)"
         if !label.isEmpty { msg += " (\(label))" }
-        if let t = total { msg += ". Total S/ " + String(format: "%.2f", t) }
+        if let t = total { msg += ". Total " + BuddyFormat.price(t) }
         msg += "."
         let cover = s.flatMap { $0.photos?.first?.url ?? $0.photoUrl } ?? product.coverUrl
         chatTarget = BusinessChatTarget(
@@ -1798,13 +1850,18 @@ struct ServiceReserveView: View {
     private var qtyText: String {
         perPerson ? (people == 1 ? "1 persona" : "\(people) personas") : "cantidad \(people)"
     }
-    private var days: [Date] {
+    /// Desde mañana, como el tablero: el mismo día suele ser tarde para confirmar.
+    /// Se calcula una vez al abrir la pantalla, no en cada render.
+    @State private var days: [Date] = {
         let today = Calendar.current.startOfDay(for: Date())
-        // Desde mañana, como el tablero: el mismo día suele ser tarde para confirmar.
         return (1...14).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: today) }
-    }
+    }()
+    /// Un DateFormatter por patrón, creado una sola vez (crear uno es caro).
+    private static var formatters: [String: DateFormatter] = [:]
     private func fmt(_ d: Date, _ f: String) -> String {
+        if let df = Self.formatters[f] { return df.string(from: d) }
         let df = DateFormatter(); df.locale = Locale(identifier: "es_PE"); df.dateFormat = f
+        Self.formatters[f] = df
         return df.string(from: d)
     }
     private func dayName(_ d: Date) -> String {
@@ -1826,23 +1883,24 @@ struct ServiceReserveView: View {
                     CircleBackButton { dismiss() }
                     VStack(alignment: .leading, spacing: 2) {
                         ProductEyebrow(text: [route.card.name, route.card.category].compactMap { $0 }.joined(separator: " · "))
-                        Text("Pedir reserva").font(.system(size: 26, weight: .heavy)).tracking(-0.6).foregroundStyle(Color.verde900)
+                        Text("Pedir reserva").buddyFont(26, .heavy).tracking(-0.6).foregroundStyle(Color.verde900)
                             .accessibilityAddTraits(.isHeader)
                     }
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Fecha").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+                    Text("Fecha").buddyFont(14, .heavy).foregroundStyle(Color.verde900)
+                        .accessibilityAddTraits(.isHeader)
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
-                            ForEach(Array(days.enumerated()), id: \.offset) { i, d in
+                            ForEach(Array(days.enumerated()), id: \.element) { i, d in
                                 let on = i == day
                                 Button { Haptic.select(); day = i } label: {
                                     VStack(spacing: 2) {
-                                        Text(dayName(d)).font(.system(size: 12, weight: .semibold))
-                                        Text(fmt(d, "d")).font(.system(size: 18, weight: .heavy))
+                                        Text(dayName(d)).buddyFont(12, .semibold)
+                                        Text(fmt(d, "d")).buddyFont(18, .heavy)
                                     }
                                     .foregroundStyle(on ? Color.white : Color.verde900)
-                                    .frame(width: 56, height: 64)
+                                    .frame(width: 56).frame(minHeight: 64)
                                     .background(on ? Color.verde900 : Color.white, in: RoundedRectangle(cornerRadius: 16))
                                     .overlay { if !on { RoundedRectangle(cornerRadius: 16).stroke(Color(hex: "DAD8CF"), lineWidth: 1) } }
                                 }
@@ -1858,7 +1916,8 @@ struct ServiceReserveView: View {
                 }
                 // Hora libre: aún no hay horarios por servicio.
                 HStack {
-                    Text("Hora").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+                    Text("Hora").buddyFont(14, .heavy).foregroundStyle(Color.verde900)
+                        .accessibilityAddTraits(.isHeader)
                     Spacer()
                     DatePicker("Hora", selection: $time, displayedComponents: .hourAndMinute)
                         .labelsHidden().tint(Color.verde900)
@@ -1869,23 +1928,34 @@ struct ServiceReserveView: View {
                 Group {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(qtyLabel).font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
-                            Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(perPerson ? "por persona" : "c/u")").font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                            Text(qtyLabel).buddyFont(14, .heavy).foregroundStyle(Color.verde900)
+                            Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(perPerson ? "por persona" : "c/u")").buddyFont(12).foregroundStyle(Color.inkMuted)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         HStack(spacing: 0) {
                             Button { if people > 1 { people -= 1 } } label: {
-                                Image(systemName: "minus").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 44)
+                                Image(systemName: "minus").buddyFont(14, .bold).frame(width: 44, height: 44)
                             }
                             .accessibilityLabel(perPerson ? "Menos personas" : "Menos cantidad")
-                            Text("\(people)").font(.system(size: 16, weight: .heavy)).frame(minWidth: 24)
+                            Text("\(people)").buddyFont(16, .heavy).frame(minWidth: 24)
                             Button { if people < 50 { people += 1 } } label: {
-                                Image(systemName: "plus").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 44)
+                                Image(systemName: "plus").buddyFont(14, .bold).frame(width: 44, height: 44)
                             }
                             .accessibilityLabel(perPerson ? "Más personas" : "Más cantidad")
                         }
                         .foregroundStyle(Color.verde900)
                         .background(Color.lienzo, in: Capsule())
+                        // Un solo elemento para VoiceOver: desliza arriba o abajo para cambiar.
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(qtyLabel)
+                        .accessibilityValue("\(people)")
+                        .accessibilityAdjustableAction { dir in
+                            switch dir {
+                            case .increment: if people < 50 { people += 1 }
+                            case .decrement: if people > 1 { people -= 1 }
+                            @unknown default: break
+                            }
+                        }
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
@@ -1900,12 +1970,12 @@ struct ServiceReserveView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
                 HStack {
-                    Text(summary).font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
+                    Text(summary).buddyFont(14, .bold).foregroundStyle(Color.verde900)
                     Spacer()
-                    Text("S/ " + String(format: "%.2f", total)).font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.verde900)
+                    Text(BuddyFormat.price(total)).buddyFont(16, .heavy).foregroundStyle(Color.verde900)
                 }
                 Text("Aún no pagas nada. \(readableBusinessName(route.card.name)) confirma por chat y le pagas directamente.")
-                    .font(.system(size: 12)).foregroundStyle(Color.inkMuted).frame(maxWidth: .infinity, alignment: .leading)
+                    .buddyFont(12).foregroundStyle(Color.inkMuted).frame(maxWidth: .infinity, alignment: .leading)
                 ProductBottomBarButton(title: "Enviar solicitud") { send() }
             }
             .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 8)
@@ -1916,8 +1986,8 @@ struct ServiceReserveView: View {
             )
         }
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { AppRouter.shared.hideTabBar += 1 }
-        .onDisappear { AppRouter.shared.hideTabBar = max(0, AppRouter.shared.hideTabBar - 1) }
+        .hidesBuddyTabBar()
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .navigationDestination(item: $chatTarget) { t in BusinessChatView(target: t, pushed: true) }
     }
 
@@ -1925,12 +1995,12 @@ struct ServiceReserveView: View {
     private func send() {
         var msg = "Hola, quiero reservar \(route.product.name) para el \(dayText.lowercased()) a las \(timeText)"
         msg += ", " + qtyText
-        msg += ". Total S/ " + String(format: "%.2f", total) + "."
+        msg += ". Total " + BuddyFormat.price(total) + "."
         let cover = route.pres.photos?.first?.url ?? route.pres.photoUrl ?? route.product.coverUrl
         chatTarget = BusinessChatTarget(
             spotId: route.card.id.lowercased(), title: route.card.name,
             card: BizCard(kind: "product", title: route.product.name, subtitle: route.pres.label,
-                          price: route.pres.price.map { String(format: "S/ %.2f", $0) }, imageUrl: cover,
+                          price: route.pres.price.map(BuddyFormat.price), imageUrl: cover,
                           productId: route.product.id),
             photoUrl: route.card.coverUrl, category: route.card.category, draft: msg, autoSend: true)
     }
@@ -1942,8 +2012,8 @@ struct ProductBottomBarButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Text(title).font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
-                .frame(maxWidth: .infinity).frame(height: 52)
+            Text(title).buddyFont(16, .bold).foregroundStyle(.white)
+                .frame(maxWidth: .infinity).frame(minHeight: 52)
                 .background(Color.verde900, in: Capsule())
         }
         .buttonStyle(.plain)
@@ -1973,7 +2043,7 @@ struct SavedProductDetailLoader: View {
                     HStack { CircleBackButton { dismiss() }; Spacer() }
                     Spacer()
                     if failed {
-                        Text("Este producto ya no está disponible.").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
+                        Text("Este producto ya no está disponible.").buddyFont(15, .bold).foregroundStyle(Color.verde900)
                     } else {
                         ProgressView().tint(Color.verde900)
                     }

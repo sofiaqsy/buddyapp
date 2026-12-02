@@ -248,7 +248,9 @@ final class ChatStore: ObservableObject {
                             }
                         }
                     }
-                } catch { }
+                } catch {
+                    dlog("⚠️ [SSE] stream cerrado con error: \(error)")
+                }
                 // Conexión cerrada → reintentar con backoff
                 await backoff(&attempt)
             }
@@ -1236,12 +1238,7 @@ struct OfferCard: View {
     }
 
     private func relativeArrival(_ date: Date) -> String {
-        let days = Calendar.current.dateComponents([.day], from: Date(), to: date).day ?? 0
-        switch days {
-        case 0:  return "Llega hoy"
-        case 1:  return "Llega mañana"
-        default: return "En \(days) días"
-        }
+        BuddyFormat.arrival(date)
     }
 }
 
@@ -1780,10 +1777,7 @@ enum ConexionesStyle {
 
     static func parse(_ s: String?) -> Date? {
         guard let s else { return nil }
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f.date(from: s) { return d }
-        f.formatOptions = [.withInternetDateTime]
-        return f.date(from: s)
+        return BuddyFormat.parseISO(s)
     }
 
     static func isRead(lastAt: String?, readAt: String?) -> Bool {
@@ -1795,10 +1789,9 @@ enum ConexionesStyle {
     static func when(_ s: String?) -> String {
         guard let d = parse(s) else { return "" }
         let cal = Calendar.current
-        let f = DateFormatter(); f.locale = Locale(identifier: "es_PE")
-        if cal.isDateInToday(d) { f.dateFormat = "HH:mm"; return f.string(from: d) }
+        if cal.isDateInToday(d) { return BuddyFormat.hourMinuteES.string(from: d) }
         if cal.isDateInYesterday(d) { return "Ayer" }
-        if let days = cal.dateComponents([.day], from: d, to: Date()).day, days < 7 { f.dateFormat = "EEEE"; return f.string(from: d).capitalized }
-        f.dateFormat = "d MMM"; return f.string(from: d)
+        if let days = cal.dateComponents([.day], from: d, to: Date()).day, days < 7 { return BuddyFormat.weekday.string(from: d).capitalized }
+        return BuddyFormat.dayShortMonth.string(from: d)
     }
 }

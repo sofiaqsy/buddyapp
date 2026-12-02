@@ -285,7 +285,11 @@ struct InicioView: View {
                     // Usuario canceló sin aceptar buddy → cancelar el journey
                     let jid = journey.id
                     Task {
-                        try? await APIClient.shared.updateJourneyStatus(journeyId: jid, status: "cancelled")
+                        do {
+                            try await APIClient.shared.updateJourneyStatus(journeyId: jid, status: "cancelled")
+                        } catch {
+                            dlog("⚠️ [onCancelled] updateJourneyStatus(cancelled) falló: \(error)")
+                        }
                     }
                     activeJourney  = nil
                     pendingJourney = nil
@@ -1374,7 +1378,11 @@ struct InicioView: View {
         do {
             // 1. Cancel active buddy match
             if let match = activeMatch {
-                _ = try? await APIClient.shared.updateMatchStatus(matchId: match.id, status: "cancelled")
+                do {
+                    _ = try await APIClient.shared.updateMatchStatus(matchId: match.id, status: "cancelled")
+                } catch {
+                    dlog("⚠️ [activateNextTrip] updateMatchStatus(cancelled) falló: \(error)")
+                }
             }
             // 2. Complete current trip
             try await APIClient.shared.updateJourneyStatus(journeyId: current.id, status: "completed")
@@ -1437,6 +1445,26 @@ struct InicioView: View {
         guard !Task.isCancelled else { return }
         let t0 = Date()
         defer { dlog("⏱️ [tiempo] loadData completo \(Cronometro.ms(desde: t0))ms (desde el arranque \(Cronometro.desdeArranque())ms)") }
+        await pintarDesdeCache()
+        await cargarContenidoPublico()
+
+        // Sin ninguna sesión (ni guest ni verified): solo contenido público.
+        let tid = Session.travelerId
+        dlog("🏠 [loadData] hasSession=\(Session.hasSession) travelerId=\(tid?.prefix(8) ?? "nil") isVerified=\(Session.isVerified)")
+        guard Session.hasSession else {
+            dlog("🏠 [loadData] sin sesión — solo contenido público")
+            await MainActor.run {
+            terminarEsqueleto()
+        }
+            await refreshHomeCommunityContext()
+                return
+        }
+        guard await cargarContenidoPrivado(force: force) else { return }
+        await terminarCarga()
+    }
+
+    /// Pista inicial + cache: dibuja el Home sin esperar la red cuando se puede.
+    private func pintarDesdeCache() async {
         await MainActor.run {
             loadDataFailed = false
             // Pista "general" y spots en cache: el Home se dibuja ya, sin
@@ -1466,6 +1494,10 @@ struct InicioView: View {
                 }
             }
         }
+    }
+
+    /// Spots, bootstrap y destinos: lo público, que carga con o sin sesión.
+    private func cargarContenidoPublico() async {
         // ── Contenido PÚBLICO: siempre carga, sin importar la sesión ──
         // exploreCards va en paralelo con destinations, ANTES de que
         // isLoadingData pase a false — si se carga después (como antes),
@@ -1511,18 +1543,12 @@ struct InicioView: View {
                 ImagePrefetcher.prefetch(destinations.compactMap { $0.coverUrl })
             }
         }
+    }
 
-        // Sin ninguna sesión (ni guest ni verified): solo contenido público.
-        let tid = Session.travelerId
-        dlog("🏠 [loadData] hasSession=\(Session.hasSession) travelerId=\(tid?.prefix(8) ?? "nil") isVerified=\(Session.isVerified)")
-        guard Session.hasSession else {
-            dlog("🏠 [loadData] sin sesión — solo contenido público")
-            await MainActor.run {
-            terminarEsqueleto()
-        }
-            await refreshHomeCommunityContext()
-                return
-        }
+    /// Journeys, ruta, matches y chat del viajero con sesión.
+    /// Devuelve false cuando la carga debe cortarse ahí (cancelada o cambió la
+    /// identidad a mitad de camino), igual que los `return` de antes.
+    private func cargarContenidoPrivado(force: Bool) async -> Bool {
         // ── Contenido PRIVADO: guest y verified cargan sus journeys ──
 
         do {
@@ -1536,7 +1562,7 @@ struct InicioView: View {
             } else {
                 journeys = try await store.load(trigger: "inicio:loadData")
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return false }
             dlog("🏠 [loadData] \(journeys.count) journey(s) recibidos: \(journeys.map { "\($0.destination?.name ?? "?"):\($0.status ?? "nil")" })")
             // Anti cross-account guard: if identity was hydrated mid-flight (cold launch
             // where validate() forces a refresh after loadData already started with nil),
@@ -1548,7 +1574,7 @@ struct InicioView: View {
             terminarEsqueleto()
         }
                 Task { await loadData() }
-                return
+                return false
             }
             let active   = journeys.first(where: { $0.status == "active" })
             let planning = journeys.first(where: { $0.status == "planning" })
@@ -1588,7 +1614,7 @@ struct InicioView: View {
             let shouldFetchMatch = await MainActor.run { activeJourney != nil }
             if shouldFetchMatch {
                 let matches = try await MatchingStore.shared.load(trigger: "inicio:loadData")
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else { return false }
                 dlog("🏠 [loadData] \(matches.count) match(es): \(matches.map { "\($0.status ?? "?")" })")
                 // Must filter by travelerId: user may simultaneously be a buddy for
                 // another traveler, and fetchMatches() returns matches in both roles.
@@ -1616,6 +1642,11 @@ struct InicioView: View {
                 await MainActor.run { loadDataFailed = true }
             }
         }
+        return true
+    }
+
+    /// Cierre: quita el esqueleto, navega si venía de «Ya llegué» y refresca Comunidad.
+    private func terminarCarga() async {
         await MainActor.run {
             terminarEsqueleto()
         }
@@ -1663,7 +1694,11 @@ struct InicioView: View {
 
 
     private func activatePendingJourney(_ journey: APIJourney) async {
-        try? await APIClient.shared.updateJourneyStatus(journeyId: journey.id, status: "active")
+        do {
+            try await APIClient.shared.updateJourneyStatus(journeyId: journey.id, status: "active")
+        } catch {
+            dlog("⚠️ [activatePendingJourney] updateJourneyStatus(active) falló: \(error)")
+        }
         await MainActor.run {
             pendingJourney = nil
             activeJourney = journey
@@ -1673,10 +1708,7 @@ struct InicioView: View {
     }
 
     private var dateLabel: String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "es_PE")
-        f.dateFormat = "EEEE · d 'de' MMMM"
-        return f.string(from: Date()).uppercased()
+        BuddyFormat.weekdayDotDayDeMonth.string(from: Date()).uppercased()
     }
 
     // MARK: Comunidad viva — ayudas recién terminadas en tu destino
@@ -1754,12 +1786,7 @@ struct InicioView: View {
     }
 
     private func timeAgo(_ date: Date?) -> String {
-        guard let d = date else { return "recién" }
-        let s = max(0, Date().timeIntervalSince(d))
-        if s < 90    { return "hace un momento" }
-        if s < 3600  { return "hace \(Int(s / 60)) min" }
-        if s < 86400 { return "hace \(Int(s / 3600)) h" }
-        return "hace \(Int(s / 86400)) d"
+        BuddyFormat.timeAgo(date)
     }
 }
 
@@ -3065,10 +3092,7 @@ func tripArrivalLine(_ date: Date?) -> String {
     let cal = Calendar.current
     if cal.isDateInToday(date)    { return "Llegas hoy" }
     if cal.isDateInTomorrow(date) { return "Llegas mañana" }
-    let f = DateFormatter()
-    f.locale = Locale(identifier: "es_PE")
-    f.dateFormat = "d 'de' MMM"
-    return "Llegas el \(f.string(from: date))"
+    return "Llegas el \(BuddyFormat.dayDeShortMonth.string(from: date))"
 }
 
 // MARK: – TRIP HERO BANNER (compartido: Home + Tu trip)

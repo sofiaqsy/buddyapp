@@ -536,9 +536,7 @@ struct TripCommentsView: View {
     }
 
     private static func ago(_ iso: String) -> String {
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let d = f.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
-        return RelativeAgo.text(d) ?? ""
+        BuddyFormat.isoAgo(iso)
     }
 }
 

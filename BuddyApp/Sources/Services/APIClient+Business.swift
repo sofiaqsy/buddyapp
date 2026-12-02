@@ -1,0 +1,394 @@
+import Foundation
+import CoreLocation
+
+// MARK: – Vínculo con fincas (buddy-core /v1/integrations/fincas, ADR-001)
+struct FincasLinkAnswer: Decodable {
+    struct Link: Decodable { let farmId: String; let businessId: String?; let name: String; let role: String }
+    let status: String
+    let links: [Link]?
+}
+extension APIClient {
+    func linkFincasBusinesses(firebaseToken: String) async throws -> FincasLinkAnswer {
+        try await request(path: "/integrations/fincas/link", method: "POST", body: ["firebaseToken": firebaseToken])
+    }
+
+    /// Lugares cuyos productos coinciden con la búsqueda (sin tildes).
+    func searchProducts(_ q: String) async throws -> [ProductSearchHit] {
+        struct R: Decodable { let results: [ProductSearchHit] }
+        let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let r: R = try await request(path: "/integrations/fincas/product-search?q=\(enc)")
+        return r.results
+    }
+
+    // MARK: Preguntar al negocio (chat viajero ↔ negocio)
+    func startBusinessChat(spotId: String) async throws -> BizConversationRef {
+        try await request(path: "/integrations/business-chat/start", method: "POST", body: ["spotId": spotId])
+    }
+    func businessChatMessages(conversationId: String) async throws -> BizThread {
+        try await request(path: "/integrations/business-chat/\(conversationId)/messages")
+    }
+    func sendBusinessChat(conversationId: String, body: String, card: BizCard?) async throws -> BizMessage {
+        var payload: [String: Any] = ["body": body]
+        if let card { payload["card"] = card.asDictionary }
+        return try await request(path: "/integrations/business-chat/\(conversationId)/messages", method: "POST", body: payload)
+    }
+    /// Motivos que acepta el servidor, con su texto en español.
+    static let bizReportReasons: [(code: String, label: String)] = [
+        ("spam", "Spam o publicidad"),
+        ("harassment", "Acoso o insultos"),
+        ("inappropriate_content", "Contenido inapropiado"),
+        ("fake_profile", "Negocio o persona falsa"),
+        ("safety_concern", "Me preocupa mi seguridad"),
+        ("other", "Otro motivo"),
+    ]
+    func reportBusinessChat(conversationId: String, reason: String) async throws {
+        struct R: Decodable { let ok: Bool }
+        let _: R = try await request(path: "/integrations/business-chat/\(conversationId)/report", method: "POST", body: ["reason": reason])
+    }
+    func blockBusinessChat(conversationId: String) async throws {
+        struct R: Decodable { let ok: Bool }
+        let _: R = try await request(path: "/integrations/business-chat/\(conversationId)/block", method: "POST", body: [:])
+    }
+    func businessConversations(farmId: String?) async throws -> [BizConversation] {
+        struct R: Decodable { let conversations: [BizConversation] }
+        let q = farmId.map { "?farmId=\($0)" } ?? ""
+        let r: R = try await request(path: "/integrations/business-chat/conversations\(q)")
+        return r.conversations
+    }
+
+    /// El dueño reclama un lugar de Buddy como sede de su negocio de Apartalo.
+    func claimFincasSpot(spotId: String, farmId: String) async throws {
+        struct Ok: Decodable { let claimed: Bool? }
+        let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/claim", method: "POST", body: ["farmId": farmId])
+    }
+
+    func releaseFincasSpot(spotId: String, farmId: String) async throws {
+        struct Ok: Decodable { let released: Bool? }
+        let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/claim/\(farmId)", method: "DELETE")
+    }
+
+    // MARK: Categorías del negocio (principal + hasta 2)
+
+    struct FarmCategories: Decodable { let main: String?; let secondary: [String] }
+
+    struct FarmSpot: Decodable { let id: String; let name: String; let lat: Double; let lng: Double; let noPlace: Bool? }
+    private struct FarmSpotsResponse: Decodable { let spots: [FarmSpot] }
+    /// Los lugares del negocio en el servidor: la misma lista en todos los teléfonos.
+    func fetchFarmSpots(farmId: String) async throws -> [FarmSpot] {
+        let r: FarmSpotsResponse = try await request(path: "/integrations/fincas/farms/\(farmId)/spots")
+        return r.spots
+    }
+
+    func fetchFarmCategories(farmId: String) async throws -> FarmCategories {
+        try await request(path: "/integrations/fincas/farms/\(farmId)/categories")
+    }
+
+    func setFarmCategories(farmId: String, main: String, secondary: [String]) async throws {
+        struct Ok: Decodable { let main: String? }
+        let _: Ok = try await request(path: "/integrations/fincas/farms/\(farmId)/categories", method: "PUT",
+                                      body: ["main": main, "secondary": secondary])
+    }
+
+    // MARK: Perfil del negocio y horario por sede (servidor, 26 Nov 2026)
+
+    struct FarmProfile: Decodable {
+        let about: String?; let contact: String?; let hours: [String: [DayHours]]?
+        // Migración 043 (1 Dic 2026)
+        var paymentMethods: [String]? = nil
+        var tags: [String]? = nil
+        var attendantName: String? = nil
+        var attendantNote: String? = nil
+    }
+    /// Público: lo que muestra la pestaña Información. Nunca trae el WhatsApp.
+    struct SpotInfo: Decodable, Equatable {
+        let about: String?; let hours: [DayHours]?
+        var paymentMethods: [String]? = nil
+        var tags: [String]? = nil
+        var attendant: Attendant? = nil
+        var savedByMe: Bool? = nil
+        struct Attendant: Decodable, Equatable { let name: String?; let note: String?; let replyTime: String? }
+    }
+
+    /// Formas de pago, etiquetas y quién atiende (Mi negocio, 1 Dic 2026). Solo los campos enviados cambian.
+    func saveFarmDetails(farmId: String, paymentMethods: [String], tags: [String],
+                         attendantName: String?, attendantNote: String?) async throws {
+        struct Ok: Decodable { let tags: [String]? }
+        let _: Ok = try await request(path: "/integrations/fincas/farms/\(farmId)/profile", method: "PUT",
+                                      body: ["payment_methods": paymentMethods, "tags": tags,
+                                             "attendant_name": attendantName ?? NSNull(),
+                                             "attendant_note": attendantNote ?? NSNull()])
+    }
+
+    /// Ficha completa de un lugar turístico (migración 044). nil si Buddy aún no la llenó.
+    struct VisitInfo: Decodable, Equatable {
+        struct Step: Decodable, Equatable { let title: String; let detail: String? }
+        let entryFee: String?
+        let walkMinutes: Int?
+        let difficulty: String?
+        let bestTime: String?
+        let steps: [Step]
+        let bring: [String]
+        let safetyNote: String?
+        let hasSignal: Bool?
+        let reviewedAt: String?
+        /// Horario de 7 días (migración 045); alwaysOpen = abierto todo el día.
+        var hours: [DayHours]? = nil
+        var alwaysOpen: Bool? = nil
+        var hasFacts: Bool { entryFee != nil || walkMinutes != nil || difficulty != nil || bestTime != nil }
+        static func label(difficulty d: String) -> String {
+            switch d { case "facil": return "Fácil"; case "moderada": return "Moderada"; case "dificil": return "Difícil"; default: return d.capitalized }
+        }
+    }
+
+    func fetchVisitInfo(spotId: String) async throws -> VisitInfo? {
+        struct R: Decodable { let info: VisitInfo? }
+        let r: R = try await request(path: "/places/\(spotId)/visit-info")
+        return r.info
+    }
+
+    // MARK: Comentarios en trips (migración 047)
+
+    struct TripComment: Decodable, Identifiable, Equatable {
+        struct Author: Decodable, Equatable { let id: String; let fullName: String?; let avatarUrl: String? }
+        let id: String
+        let parentId: String?
+        let body: String
+        let createdAt: String
+        let author: Author
+        let isTripAuthor: Bool
+        let canDelete: Bool
+    }
+
+    func fetchTripComments(tripId: String) async throws -> [TripComment] {
+        struct R: Decodable { let items: [TripComment] }
+        let r: R = try await request(path: "/trips/\(tripId)/comments")
+        return r.items
+    }
+
+    func postTripComment(tripId: String, body: String, parentId: String?) async throws {
+        struct R: Decodable { let id: String }
+        var b: [String: Any] = ["body": body]
+        if let parentId { b["parent_id"] = parentId }
+        let _: R = try await request(path: "/trips/\(tripId)/comments", method: "POST", body: b)
+    }
+
+    func deleteTripComment(id: String) async throws {
+        try await requestVoid(path: "/trips/comments/\(id)", method: "DELETE")
+    }
+
+    func reportTripComment(id: String, reason: String) async throws {
+        struct R: Decodable { let reported: Bool }
+        let _: R = try await request(path: "/trips/comments/\(id)/report", method: "POST", body: ["reason": reason])
+    }
+
+    func blockTraveler(id: String) async throws {
+        struct R: Decodable { let blocked: Bool }
+        let _: R = try await request(path: "/trips/block/\(id)", method: "PUT", body: [:])
+    }
+
+    // MARK: Seguir a viajeros (migración 046)
+
+    func fetchFollowing() async throws -> [String] {
+        try await fetchFollowingAndFollowers().ids
+    }
+
+    /// Quién sigo y cuántos me siguen (este número solo se ve en mi perfil).
+    func fetchFollowingAndFollowers() async throws -> (ids: [String], followers: Int?) {
+        struct R: Decodable { let ids: [String]; var followers: Int? = nil }
+        let r: R = try await request(path: "/travelers/me/following")
+        return (r.ids, r.followers)
+    }
+
+    func setFollow(travelerId: String, on: Bool) async throws {
+        struct R: Decodable { let following: Bool }
+        let _: R = try await request(path: "/travelers/\(travelerId)/follow", method: on ? "PUT" : "DELETE")
+    }
+
+    /// Guardar / quitar un lugar (botón Guardar de la ficha).
+    func setSpotSaved(spotId: String, saved: Bool) async throws {
+        struct Ok: Decodable { let savedByMe: Bool }
+        let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/save", method: saved ? "PUT" : "DELETE")
+    }
+
+    func fetchFarmProfile(farmId: String) async throws -> FarmProfile {
+        try await request(path: "/integrations/fincas/farms/\(farmId)/profile")
+    }
+
+    func saveFarmProfile(farmId: String, about: String?, contact: String?) async throws {
+        struct Ok: Decodable { let about: String? }
+        let _: Ok = try await request(path: "/integrations/fincas/farms/\(farmId)/profile", method: "PUT",
+                                      body: ["about": about ?? NSNull(), "contact": contact ?? NSNull()])
+    }
+
+    func saveSpotHours(spotId: String, farmId: String, hours: [DayHours]) async throws {
+        struct Ok: Decodable { let hours: [DayHours] }
+        let body: [String: Any] = ["farmId": farmId,
+                                   "hours": hours.map { ["day": $0.day, "open": $0.open, "from": $0.from, "to": $0.to] }]
+        let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/hours", method: "PUT", body: body)
+    }
+
+    func fetchSpotInfo(spotId: String) async throws -> SpotInfo {
+        try await request(path: "/integrations/fincas/spots/\(spotId)/info")
+    }
+
+    // MARK: Negocio sin local físico
+
+    struct AreaSpot: Decodable { let id: String; let name: String; let lat: Double; let lng: Double; let destinationId: String? }
+
+    func createAreaSpot(farmId: String, name: String, destinationIds: [String]) async throws -> AreaSpot {
+        struct R: Decodable { let spot: AreaSpot }
+        let r: R = try await request(path: "/integrations/fincas/area-spots", method: "POST",
+                                     body: ["farmId": farmId, "name": name, "destinationIds": destinationIds])
+        return r.spot
+    }
+
+    // MARK: Cobertura de entrega por destino ("A domicilio")
+
+    func fetchCoverage(spotId: String) async throws -> [CoverageDestination] {
+        struct R: Decodable { let destinations: [CoverageDestination] }
+        let r: R = try await request(path: "/integrations/fincas/spots/\(spotId)/coverage")
+        return r.destinations
+    }
+
+    func setCoverage(spotId: String, farmId: String, destinationIds: [String]) async throws -> [CoverageDestination] {
+        struct R: Decodable { let destinations: [CoverageDestination] }
+        let r: R = try await request(path: "/integrations/fincas/spots/\(spotId)/coverage", method: "PUT",
+                                     body: ["farmId": farmId, "destinationIds": destinationIds])
+        return r.destinations
+    }
+
+    // MARK: Fotos del dueño (la primera es la portada del lugar en Inicio)
+
+    func fetchOwnerPhotos(spotId: String) async throws -> [OwnerPhoto] {
+        struct R: Decodable { let photos: [OwnerPhoto] }
+        let r: R = try await request(path: "/integrations/fincas/spots/\(spotId)/photos")
+        return r.photos
+    }
+
+    func uploadOwnerPhoto(spotId: String, farmId: String, imageData: Data) async throws -> OwnerPhoto {
+        let boundary = "BuddyBoundary.\(UUID().uuidString)"
+        var body = Data()
+        body.append("--\(boundary)\r\n")
+        body.append("Content-Disposition: form-data; name=\"farmId\"\r\n\r\n")
+        body.append(farmId)
+        body.append("\r\n")
+        body.appendMultipart(boundary: boundary, name: "photo", filename: "photo.jpg", mime: "image/jpeg", data: imageData)
+        body.append("--\(boundary)--\r\n")
+        let token = TravelerService.shared.token ?? anonKey
+        guard let url = URL(string: baseURL + "/integrations/fincas/spots/\(spotId)/photos") else { throw APIError.invalidURL }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.httpBody = body
+        let (data, response) = try await APIClient.session.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw APIError.unknown }
+        dlog("🏪 [APIClient] POST owner photo spot=\(spotId.prefix(8)) → HTTP \(http.statusCode)")
+        guard (200..<300).contains(http.statusCode) else {
+            let msg = (try? JSONDecoder().decode(APIErrorResponse.self, from: data))?.error
+            throw APIError.server(http.statusCode, msg ?? "No pudimos subir la foto")
+        }
+        struct R: Decodable { let photo: OwnerPhoto }
+        return try JSONDecoder.buddy.decode(R.self, from: data).photo
+    }
+
+    func deleteOwnerPhoto(spotId: String, farmId: String, photoId: String) async throws {
+        struct Ok: Decodable { let deleted: Bool? }
+        let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/photos/\(photoId)?farmId=\(farmId)", method: "DELETE")
+    }
+
+    func setOwnerCover(spotId: String, farmId: String, photoId: String) async throws {
+        struct Ok: Decodable { let cover: String? }
+        let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/photos/\(photoId)/cover", method: "POST", body: ["farmId": farmId])
+    }
+
+    /// Productos de un lugar vinculado a un negocio de Apartalo (solo lectura).
+    /// linked=false: el lugar aún no tiene dueño en Apartalo.
+    func fetchSpotProducts(spotId: String, offset: Int = 0) async throws -> SpotProductsPage {
+        try await request(path: "/integrations/fincas/spots/\(spotId)/products?offset=\(offset)&limit=20")
+    }
+}
+
+
+struct SpotProductsPage: Decodable {
+    let items: [FincasProduct]
+    let total: Int?
+    let hasMore: Bool?
+    let linked: Bool?
+}
+
+
+// MARK: – Chat viajero ↔ negocio
+struct BizConversationRef: Decodable, Hashable { let id: String; let businessName: String? }
+struct BizCard: Codable, Hashable {
+    var kind: String          // "place" | "product"
+    var title: String
+    var subtitle: String? = nil
+    var price: String? = nil
+    var imageUrl: String? = nil
+    var productId: String? = nil
+    var spotId: String? = nil
+    var asDictionary: [String: Any] {
+        var d: [String: Any] = ["kind": kind, "title": title]
+        if let subtitle { d["subtitle"] = subtitle }
+        if let price { d["price"] = price }
+        if let imageUrl { d["imageUrl"] = imageUrl }
+        if let productId { d["productId"] = productId }
+        if let spotId { d["spotId"] = spotId }
+        return d
+    }
+}
+struct BizMessage: Decodable, Identifiable, Hashable {
+    let id: String
+    let senderRole: String
+    let body: String
+    let card: BizCard?
+    let createdAt: String?
+}
+struct BizThread: Decodable {
+    let side: String
+    let messages: [BizMessage]
+    /// Para abrir el perfil del visitante desde el chat del negocio.
+    struct Conv: Decodable { let travelerId: String? }
+    var conversation: Conv? = nil
+    /// Reportar y bloquear (App Store 1.2): nil en servidores viejos.
+    var blocked: Bool? = nil
+    var blockedByMe: Bool? = nil
+    /// Hasta cuándo leyó el otro lado (048): doble check en mis mensajes.
+    var otherReadAt: String? = nil
+}
+struct BizConversation: Decodable, Identifiable, Hashable {
+    let id: String
+    let farmId: String?
+    let spotId: String?
+    let businessName: String?
+    let travelerName: String?
+    let lastMessage: String?
+    let lastSender: String?
+    let lastAt: String?
+    /// Rediseño de Conexiones (1 Dic 2026, migración 048). nil en servidores viejos.
+    var unread: Int? = nil
+    var about: String? = nil
+    var otherReadAt: String? = nil
+    var photoUrl: String? = nil
+    var category: String? = nil
+}
+
+struct ProductSearchHit: Decodable, Hashable {
+    struct P: Decodable, Hashable { let id: String; let name: String; let price: Double? }
+    let spotId: String
+    let products: [P]
+}
+
+/// Foto que el dueño subió a su lugar. La de menor posición es la portada.
+struct OwnerPhoto: Decodable, Identifiable, Hashable {
+    let id: String
+    let url: String
+    let position: Int
+}
+
+/// Destino (distrito) donde un negocio entrega.
+struct CoverageDestination: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String?
+}

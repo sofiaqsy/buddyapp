@@ -58,3 +58,46 @@ final class AppRouter: ObservableObject {
         switchTo(.yo)
     }
 }
+
+// MARK: – Esconder la barra de pestañas
+// Una sola forma de esconder la barra flotante en pantallas de detalle (antes cada
+// pantalla repetía su par onAppear/onDisappear). Cuenta una sola vez por pantalla,
+// aunque onAppear llegue dos veces, y devuelve su parte al irse.
+private struct HidesBuddyTabBar: ViewModifier {
+    @State private var counted = false
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard !counted else { return }
+                counted = true
+                AppRouter.shared.hideTabBar += 1
+            }
+            .onDisappear {
+                guard counted else { return }
+                counted = false
+                AppRouter.shared.hideTabBar = max(0, AppRouter.shared.hideTabBar - 1)
+            }
+    }
+}
+
+extension View {
+    /// Esconde la barra de pestañas mientras esta pantalla está abierta.
+    func hidesBuddyTabBar() -> some View { modifier(HidesBuddyTabBar()) }
+}
+
+// MARK: – «Listo» sobre el teclado
+// El teclado numérico (precio, tamaño, stock) no trae tecla para cerrarse.
+extension View {
+    /// Pone «Listo» encima del teclado para cerrarlo.
+    func keyboardDoneBar() -> some View {
+        toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Listo") {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+                .fontWeight(.semibold)
+            }
+        }
+    }
+}

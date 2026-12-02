@@ -861,19 +861,9 @@ struct RegisterTripView: View {
         Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
     }
 
-    private static let longDateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "es_PE")
-        f.dateFormat = "EEEE, d 'de' MMMM"
-        return f
-    }()
+    private static let longDateFormatter = BuddyFormat.weekdayCommaDayDeMonth
 
-    private static let shortDateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "es_PE")
-        f.dateFormat = "d MMM"
-        return f
-    }()
+    private static let shortDateFormatter = BuddyFormat.dayShortMonth
 
     private func formattedDate(_ date: Date) -> String {
         let s = Self.longDateFormatter.string(from: date)

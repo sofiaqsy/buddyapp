@@ -129,10 +129,7 @@ struct TravelerProfileView: View {
             return parts.joined(separator: " · ")
         }
         if let since = user?.memberSince {
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "es_PE")
-            f.dateFormat = "MMMM yyyy"
-            return "Viaja con Buddy desde \(f.string(from: since))"
+            return "Viaja con Buddy desde \(BuddyFormat.monthYear.string(from: since))"
         }
         return nil
     }

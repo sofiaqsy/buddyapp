@@ -157,8 +157,7 @@ enum RelativeAgo {
         case 7..<14: return "Hace 1 semana"
         case 14..<31: return "Hace \(days / 7) semanas"
         default:
-            let f = DateFormatter(); f.locale = Locale(identifier: "es_PE"); f.dateFormat = "d MMM yyyy"
-            return f.string(from: date)
+            return BuddyFormat.dayMonthYear.string(from: date)
         }
     }
 }

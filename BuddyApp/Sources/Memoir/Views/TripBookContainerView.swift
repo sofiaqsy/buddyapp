@@ -520,8 +520,7 @@ struct TripCanvasEditorView: View {
     }
 
     private static var todayText: String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "es_PE"); f.dateFormat = "d MMM yyyy"
-        return f.string(from: Date()).uppercased()
+        BuddyFormat.dayMonthYear.string(from: Date()).uppercased()
     }
 
     // MARK: Sub panels

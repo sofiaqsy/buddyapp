@@ -355,10 +355,8 @@ struct TouristPlaceView: View {
     }
 
     private static func prettyDate(_ iso: String) -> String {
-        let p = DateFormatter(); p.dateFormat = "yyyy-MM-dd"
-        guard let d = p.date(from: iso) else { return iso }
-        let f = DateFormatter(); f.locale = Locale(identifier: "es_PE"); f.dateFormat = "MMMM yyyy"
-        return f.string(from: d)
+        guard let d = BuddyFormat.isoDay.date(from: iso) else { return iso }
+        return BuddyFormat.monthYear.string(from: d)
     }
 
     // MARK: Acciones y carga

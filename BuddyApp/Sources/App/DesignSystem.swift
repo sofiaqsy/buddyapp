@@ -285,3 +285,53 @@ struct SectionTitle: View {
         }
     }
 }
+
+// MARK: - Letra que crece con el tamaño de texto del sistema (Dynamic Type)
+// Mismos puntos que `.font(.system(size:weight:))` con el tamaño de texto normal
+// (UIFontMetrics no cambia nada en «Grande», el valor por defecto) y crece con
+// los tamaños mayores, con tope en xxxLarge para que el diseño no se rompa.
+private struct BuddyScaledFont: ViewModifier {
+    let size: CGFloat
+    let weight: Font.Weight
+    @Environment(\.dynamicTypeSize) private var dts
+
+    private static func style(for size: CGFloat) -> UIFont.TextStyle {
+        switch size {
+        case ..<12.5: return .caption1
+        case ..<13.5: return .footnote
+        case ..<15.5: return .subheadline
+        case ..<17.5: return .body
+        case ..<20.5: return .title3
+        case ..<24.5: return .title2
+        case ..<30.5: return .title1
+        default: return .largeTitle
+        }
+    }
+
+    static func category(_ d: DynamicTypeSize) -> UIContentSizeCategory {
+        switch min(d, .xxxLarge) {
+        case .xSmall: return .extraSmall
+        case .small: return .small
+        case .medium: return .medium
+        case .large: return .large
+        case .xLarge: return .extraLarge
+        case .xxLarge: return .extraExtraLarge
+        default: return .extraExtraExtraLarge
+        }
+    }
+
+    func body(content: Content) -> some View {
+        let category = Self.category(dts)
+        let scaled = category == .large ? size
+            : UIFontMetrics(forTextStyle: Self.style(for: size))
+                .scaledValue(for: size, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+        return content.font(.system(size: scaled, weight: weight))
+    }
+}
+
+extension View {
+    /// Como `.font(.system(size:weight:))`, pero sigue el tamaño de texto del sistema (tope xxxLarge).
+    func buddyFont(_ size: CGFloat, _ weight: Font.Weight = .regular) -> some View {
+        modifier(BuddyScaledFont(size: size, weight: weight))
+    }
+}

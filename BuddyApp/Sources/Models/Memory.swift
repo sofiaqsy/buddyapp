@@ -13,10 +13,7 @@ struct Memory: Identifiable, Codable {
     let gradientEnd: String
 
     var formattedDate: String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "es_PE")
-        f.dateFormat = "MMMM yyyy"
-        return f.string(from: date).capitalized
+        BuddyFormat.monthYear.string(from: date).capitalized
     }
 }
 

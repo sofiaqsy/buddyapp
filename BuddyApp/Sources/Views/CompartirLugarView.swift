@@ -676,7 +676,7 @@ struct ElegirLugarEnMapaView: View {
 
     // MARK: – Búsqueda por texto
 
-    private var topBar: some View { searchBlock(inline: false) }
+    private var topBar: some View { searchBlock(.top) }
 
     private func closeKeyboard() {
         guard searchFocused else {
@@ -744,10 +744,18 @@ struct ElegirLugarEnMapaView: View {
             .accessibilityLabel(label)
     }
 
-    /// Búsqueda. inline = dentro del panel de abajo, encima de "Nuevo lugar"
-    /// (Keyla, 25 Nov 2026): el mapa queda libre arriba.
-    private func searchBlock(inline: Bool) -> some View {
-        VStack(spacing: 8) {
+    /// Dónde va la búsqueda.
+    private enum SearchPlacement {
+        /// Barra flotante arriba del mapa.
+        case top
+        /// Dentro del panel de abajo, encima de "Nuevo lugar"
+        /// (Keyla, 25 Nov 2026): el mapa queda libre arriba.
+        case inPanel
+    }
+
+    private func searchBlock(_ placement: SearchPlacement) -> some View {
+        let inline = placement == .inPanel
+        return VStack(spacing: 8) {
             HStack(spacing: Spacing.sm) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Color.inkMuted).font(.system(size: 15))
                 TextField("Buscar un lugar o dirección", text: $searchText)
@@ -1150,7 +1158,7 @@ struct ElegirLugarEnMapaView: View {
         } else {
             VStack(alignment: .leading, spacing: Spacing.sm) {
                 // Mismo diseño en Compartir un lugar y en la ubicación del negocio (Keyla, 25 Nov 2026).
-                searchBlock(inline: true).padding(.bottom, Spacing.xs)
+                searchBlock(.inPanel).padding(.bottom, Spacing.xs)
                 // El punto cae sobre un lugar que ya está en Buddy: se ofrece elegirlo
                 // en vez de crear uno repetido (Keyla, 1 Dic 2026).
                 if fixedName == nil, !isMoving, let near = existingNearCenter {
@@ -1826,9 +1834,15 @@ struct RecomendarLugarView: View {
             if spotId == nil, let name = d.newName {
                 spotId = try? await APIClient.shared.proposeSpot(name: name, lat: d.lat, lng: d.lng, categoryId: d.categoryId).id
             }
-            guard let spotId,
-                  let j = try? await APIClient.shared.createJourney(spotId: spotId, description: text.isEmpty ? nil : text,
-                                                                    attachToTrip: false) else { return }
+            guard let spotId else { return }
+            let j: APIJourney
+            do {
+                j = try await APIClient.shared.createJourney(spotId: spotId, description: text.isEmpty ? nil : text,
+                                                             attachToTrip: false)
+            } catch {
+                dlog("⚠️ [CompartirLugar] createJourney falló: \(error)")
+                return
+            }
             let pages = imgs.compactMap { MemoirPersistence.shared.photoPage($0, journeyId: j.id) }
             guard !pages.isEmpty else { return }
             MemoirPersistence.shared.save(pages, journeyId: j.id)
