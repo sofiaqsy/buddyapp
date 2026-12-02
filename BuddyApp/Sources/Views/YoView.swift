@@ -317,7 +317,9 @@ struct YoView: View {
                 BusinessLocationPicker(businessId: route.businessId)
             }
             .navigationDestination(for: FincasProductRoute.self) { route in
-                if route.product == nil { NewProductFlow(farmId: route.farmId) }
+                // «Agregar producto o servicio» abre primero «¿Qué vas a ofrecer?»
+                // (tablero «1. ¿Producto o servicio?», 2 Dic 2026).
+                if route.product == nil { OfferKindChoiceView(farmId: route.farmId) }
                 // «Agregar presentación» es una sola pantalla en el editor
                 // (tablero «Agregar presentación», 2 Dic 2026).
                 else { FincasProductEditView(route: route) }
@@ -3465,7 +3467,7 @@ struct BusinessHomeView: View {
                     }
                 if !isLinked { Color.clear.frame(height: 0).task { await checkApproval() } }  // el chip "En revisión" ya lo dice; se consulta solo (Keyla, 21 Nov 2026)
                 SegmentedTabs(options: [.init(id: "1", label: "Mi negocio"),
-                                        .init(id: "0", label: offersServices ? "Servicios" : "Productos")],
+                                        .init(id: "0", label: "Productos y servicios")],
                               selection: Binding(get: { String(section) }, set: { section = Int($0) ?? 1 }))
                 // Las dos secciones quedan vivas; solo se oculta la otra. Así cambiar
                 // entre Mi negocio y Productos no vuelve a cargar (Keyla, 26 Nov 2026).
@@ -3869,7 +3871,8 @@ struct BusinessHomeView: View {
             // título con su número y una línea de para qué sirve.
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(offersServices ? "Servicios" : "Productos")
+                    // Tablero «Productos y servicios · Lista» (2 Dic 2026).
+                    Text("Productos y servicios")
                         .font(.system(size: 26, weight: .heavy)).tracking(-0.6).foregroundStyle(Color.verde900)
                         .accessibilityAddTraits(.isHeader)
                     if remoteTotal > 0 {
@@ -3878,14 +3881,14 @@ struct BusinessHomeView: View {
                             .background(Color.paleSage, in: Capsule())
                     }
                 }
-                Text("Los viajeros los ven en tu ficha y te los piden por chat.")
+                Text("Lo que vendes y las experiencias que ofreces. Los viajeros te los piden por chat.")
                     .font(.system(size: 13)).foregroundStyle(Color.inkMuted)
             }
             .padding(.top, 4)
             NavigationLink(value: FincasProductRoute(farmId: business.id, product: nil)) {
                 HStack(spacing: 8) {
                     Image(systemName: "plus").font(.system(size: 17, weight: .bold))
-                    Text(offersServices ? "Nuevo servicio" : "Nuevo producto").font(.system(size: 16, weight: .bold))
+                    Text("Agregar producto o servicio").font(.system(size: 16, weight: .bold))
                 }
                 .foregroundStyle(Color.white)
                 .frame(maxWidth: .infinity).frame(height: 52)
@@ -3916,25 +3919,40 @@ struct BusinessHomeView: View {
                     }
                 }
             } else if remote.isEmpty {
-                Text(offersServices ? "Este negocio aún no tiene servicios." : "Este negocio aún no tiene productos.").font(BT.footnote).foregroundStyle(Color.inkMuted)
+                Text("Aún no tienes productos ni servicios.").font(BT.footnote).foregroundStyle(Color.inkMuted)
             } else {
                 if let remoteError {
                     Text(remoteError).font(BT.footnote).foregroundStyle(Color.errorRed)
                 }
-                VStack(spacing: 16) {
-                    ForEach(remote) { p in
-                        remoteCard(p)
-                        .opacity(archivingId == p.id ? 0.5 : 1)
-                        .overlay { if archivingId == p.id { ProgressView().tint(Color.brand) } }
-                        .allowsHitTesting(archivingId != p.id)
+                // Dos grupos: productos y servicios. Un servicio es el que cobra «por persona»,
+                // «por noche»… (OfferUnits.isService), igual que en el resto de la app (2 Dic 2026).
+                let services = remote.filter(Self.isServiceOffer)
+                let goods = remote.filter { !Self.isServiceOffer($0) }
+                VStack(alignment: .leading, spacing: 16) {
+                    if !goods.isEmpty {
+                        ProductEyebrow(text: "Productos · \(goods.count)").padding(.bottom, -6)
+                        ForEach(goods) { p in
+                            remoteCard(p)
+                            .opacity(archivingId == p.id ? 0.5 : 1)
+                            .overlay { if archivingId == p.id { ProgressView().tint(Color.brand) } }
+                            .allowsHitTesting(archivingId != p.id)
+                        }
+                    }
+                    if !services.isEmpty {
+                        ProductEyebrow(text: "Servicios · \(services.count)").padding(.bottom, -6).padding(.top, goods.isEmpty ? 0 : 8)
+                        ForEach(services) { p in
+                            serviceCard(p)
+                            .opacity(archivingId == p.id ? 0.5 : 1)
+                            .overlay { if archivingId == p.id { ProgressView().tint(Color.brand) } }
+                            .allowsHitTesting(archivingId != p.id)
+                        }
                     }
                     if remoteHasMore {
                         ProgressView().tint(Color.brand).frame(maxWidth: .infinity).frame(height: 44)
                             .onAppear { Task { await loadRemote(reset: false) } }
                     }
                 }
-                Text(offersServices ? "Toca un servicio para editarlo. Usa ⋯ para ocultarlo, duplicarlo o eliminarlo."
-                                    : "Toca un producto para editarlo. Usa ⋯ para ocultarlo, duplicarlo o eliminarlo.")
+                Text("Toca uno para editarlo. Usa ⋯ para ocultarlo, duplicarlo o eliminarlo.")
                     .font(.system(size: 12)).foregroundStyle(Color.inkMuted)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
@@ -4014,12 +4032,113 @@ struct BusinessHomeView: View {
         }
     }
 
+    static func isServiceOffer(_ p: FincasProduct) -> Bool {
+        let pres = p.presentations ?? []
+        return !pres.isEmpty && pres.allSatisfy { OfferUnits.isService($0.unit ?? "") }
+    }
+
+    /// Menú ⋯ de una tarjeta: Ocultar/Mostrar, Duplicar, Eliminar.
+    private func offerMenu(_ p: FincasProduct) -> some View {
+        let visible = p.status == "active"
+        return Menu {
+            if visible {
+                Button { Task { await setVisible(p, false) } } label: { Label("Ocultar", systemImage: "eye.slash") }
+            } else {
+                Button { Task { await setVisible(p, true) } } label: { Label("Mostrar", systemImage: "eye") }
+            }
+            Button { Task { await duplicate(p) } } label: { Label("Duplicar", systemImage: "plus.square.on.square") }
+            Button(role: .destructive) { productToArchive = p } label: { Label("Eliminar", systemImage: "trash") }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900)
+                .frame(width: 36, height: 36)
+                .background(Color.lienzo, in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Opciones de \(p.name)")
+    }
+
+    private func visibleSwitch(_ p: FincasProduct) -> some View {
+        Toggle(isOn: Binding(get: { p.status == "active" }, set: { on in Task { await setVisible(p, on) } })) {
+            Text("Visible").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.inkMuted)
+        }
+        .tint(Color.success)
+        .fixedSize()
+        .accessibilityLabel("Mostrar \(p.name) en tu ficha")
+    }
+
+    /// Tarjeta de servicio (tablero «Productos y servicios · Lista», 2 Dic 2026): solo lo que
+    /// hoy se guarda (foto, nombre, precio con su unidad, visible). Duración, grupo, horarios y
+    /// solicitudes esperan el plan de reservas (docs/plan-reservas-servicios.md).
+    private func serviceCard(_ p: FincasProduct) -> some View {
+        let pres = p.presentations ?? []
+        let visible = p.status == "active"
+        let first = pres.first { $0.visible != false } ?? pres.first
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                NavigationLink(value: FincasProductRoute(farmId: business.id, product: p)) {
+                    HStack(alignment: .top, spacing: 12) {
+                        CachedImage(urlString: p.coverUrl) { img in img.resizable().scaledToFill() } placeholder: {
+                            BuddyIcon(name: .eventos, size: 26)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.paleSage)
+                        }
+                        .frame(width: 64, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                        .opacity(visible ? 1 : 0.5)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(p.name).font(.system(size: 17, weight: .heavy)).tracking(-0.2)
+                                .foregroundStyle(Color.verde900).lineLimit(2).multilineTextAlignment(.leading)
+                            HStack(spacing: 6) {
+                                Text("Servicio").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.terracota600)
+                                    .padding(.horizontal, 8).frame(height: 24)
+                                    .background(Color.terracota50, in: Capsule())
+                                if !visible {
+                                    Text(p.status == "archived" ? "Eliminado" : "Oculto")
+                                        .font(.system(size: 11, weight: .bold)).foregroundStyle(Color.inkMuted)
+                                        .padding(.horizontal, 8).frame(height: 24)
+                                        .background(Color.lienzo, in: Capsule())
+                                }
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                offerMenu(p)
+            }
+            if let first {
+                HStack {
+                    if pres.count > 1 {
+                        Text("\(pres.count) opciones").font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 0) {
+                        if let price = first.price {
+                            Text("S/ " + String(format: "%.2f", price)).font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.verde900)
+                        }
+                        Text(first.unit ?? "").font(.system(size: 11)).foregroundStyle(Color.inkMuted)
+                    }
+                }
+                .padding(.top, 10)
+                .overlay(alignment: .top) { Rectangle().fill(Color.lineaSuave).frame(height: 1) }
+            }
+            HStack {
+                Spacer(minLength: 0)
+                visibleSwitch(p)
+            }
+        }
+        .padding(16)
+        .background(Color.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+    }
+
     private func remoteCard(_ p: FincasProduct) -> some View {
         let photo = p.coverUrl
         let pres = p.presentations ?? []
         let visible = p.status == "active"
-        let unitWord = pres.count == 1 ? (offersServices ? "opción" : "presentación")
-                                       : (offersServices ? "opciones" : "presentaciones")
+        let unitWord = pres.count == 1 ? (false ? "opción" : "presentación")
+                                       : (false ? "opciones" : "presentaciones")
         // Tarjeta del tablero «Productos · 1. Lista de productos» (2 Dic 2026): foto, nombre,
         // cuántas presentaciones, menú ⋯; abajo cada presentación, «Otra presentación» y «Visible».
         // Sin categoría ni forma de entrega: el servidor aún no las guarda (docs/apartalo-requisitos-productos.md).
@@ -4053,22 +4172,7 @@ struct BusinessHomeView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.pressable)
-                Menu {
-                    if visible {
-                        Button { Task { await setVisible(p, false) } } label: { Label("Ocultar", systemImage: "eye.slash") }
-                    } else {
-                        Button { Task { await setVisible(p, true) } } label: { Label("Mostrar", systemImage: "eye") }
-                    }
-                    Button { Task { await duplicate(p) } } label: { Label("Duplicar", systemImage: "plus.square.on.square") }
-                    Button(role: .destructive) { productToArchive = p } label: { Label("Eliminar", systemImage: "trash") }
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900)
-                        .frame(width: 36, height: 36)
-                        .background(Color.lienzo, in: Circle())
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Opciones de \(p.name)")
+                offerMenu(p)
             }
             if !pres.isEmpty {
                 VStack(spacing: 0) {
@@ -4088,7 +4192,7 @@ struct BusinessHomeView: View {
                 NavigationLink(value: FincasProductRoute(farmId: business.id, product: p, addPresentation: true)) {
                     HStack(spacing: 6) {
                         Image(systemName: "plus").font(.system(size: 15, weight: .bold))
-                        Text(offersServices ? "Otra opción" : "Otra presentación").font(.system(size: 13, weight: .bold))
+                        Text(false ? "Otra opción" : "Otra presentación").font(.system(size: 13, weight: .bold))
                     }
                     .foregroundStyle(Color.verde900)
                     .padding(.horizontal, 14).frame(height: 38)

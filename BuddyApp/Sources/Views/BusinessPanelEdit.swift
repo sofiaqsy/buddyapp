@@ -527,6 +527,10 @@ struct NewProductFlow: View {
     let farmId: String
     /// Producto ya creado: el flujo agrega solo una presentación (sin nombre).
     var existing: FincasProduct? = nil
+    /// Elegido «Producto» en «¿Qué vas a ofrecer?»: no cambia a unidades de servicio (2 Dic 2026).
+    var forceProduct = false
+    /// Al publicar: vuelve a la lista (cierra también la pantalla de elegir).
+    var onDone: (() -> Void)? = nil
 
     enum Step: Int { case photo = 1, details }
     @Environment(\.dismiss) private var dismiss
@@ -588,7 +592,7 @@ struct NewProductFlow: View {
         .onAppear { AppRouter.shared.hideTabBar += 1 }
         .onDisappear { AppRouter.shared.hideTabBar = max(0, AppRouter.shared.hideTabBar - 1) }
         .task {
-            isService = await OfferUnits.businessIsService(farmId)
+            isService = forceProduct ? false : await OfferUnits.businessIsService(farmId)
             // Un servicio empieza en "por persona" (si aún no se tocó la medida).
             if isService, unit == "g", size == "250" { unit = "por persona"; size = "1" }
         }
@@ -910,7 +914,7 @@ struct NewProductFlow: View {
             Haptic.success()
             NotificationCenter.default.post(name: .fincasProductsChanged, object: farmId)
             refreshInicioAfterOwnerChange("producto nuevo")
-            dismiss()
+            if let onDone { onDone() } else { dismiss() }
         } catch {
             errorText = error.localizedDescription
         }
@@ -950,7 +954,7 @@ struct PresentationHelpButton: View {
 /// La unidad se guarda tal cual ("por noche"); con cantidad 1 la etiqueta es solo la unidad.
 enum OfferUnits {
     static let product = ["g", "kg", "ml", "L", "unidad"]
-    static let service = ["por persona", "por noche", "por día", "por hora", "por recorrido", "por viaje"]
+    static let service = ["por persona", "por grupo", "por noche", "por día", "por hora", "por recorrido", "por viaje"]
     static func isService(_ unit: String) -> Bool { unit.hasPrefix("por ") }
 
     @MainActor private static var cache: [String: Bool] = [:]
@@ -1099,5 +1103,320 @@ struct ProductChoiceChip: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+// MARK: - ¿Qué vas a ofrecer? (tablero «1. ¿Producto o servicio?», 2 Dic 2026)
+
+/// Primera pantalla de «Agregar producto o servicio»: elige y pide solo los datos de ese tipo.
+struct OfferKindChoiceView: View {
+    let farmId: String
+    enum Kind: String, Hashable { case product, service }
+    @Environment(\.dismiss) private var dismiss
+    @State private var kind: Kind? = nil
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack { CircleBackButton { dismiss() }; Spacer() }
+                VStack(alignment: .leading, spacing: 4) {
+                    ProductEyebrow(text: "Agregar a tu ficha")
+                    Text("¿Qué vas a ofrecer?").font(.system(size: 28, weight: .heavy)).tracking(-0.7)
+                        .foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
+                    Text("Elige uno. Así te pedimos solo los datos que necesitas.")
+                        .font(.system(size: 14)).foregroundStyle(Color.inkMuted)
+                }
+                .padding(.top, 4)
+                card(.product, icon: .productos, title: "Producto", text: "Algo que el viajero compra y se lleva.",
+                     examples: ["Café", "Miel", "Artesanía", "Ropa"])
+                card(.service, icon: .eventos, title: "Servicio",
+                     text: "Una experiencia con fecha y hora. El viajero te pide una reserva.",
+                     examples: ["Tour", "Cata", "Taller", "Hospedaje", "Transporte"])
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "info.circle").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.verde900)
+                    Text("En los dos casos, el viajero te escribe por chat y el pago lo coordinan directamente contigo.")
+                        .font(.system(size: 13)).foregroundStyle(Color.verde900)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.paleSage, in: RoundedRectangle(cornerRadius: 16))
+            }
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 120)
+        }
+        .background(Color.lienzo)
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(item: $kind) { k in
+            switch k {
+            case .product: NewProductFlow(farmId: farmId, forceProduct: true, onDone: { dismiss() })
+            case .service: NewServiceView(farmId: farmId, onDone: { dismiss() })
+            }
+        }
+    }
+
+    private func card(_ k: Kind, icon: BuddyIconName, title: String, text: String, examples: [String]) -> some View {
+        Button { kind = k } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 14) {
+                    BuddyIcon(name: icon, size: 28)
+                        .frame(width: 56, height: 56).background(Color.paleSage, in: RoundedRectangle(cornerRadius: 18))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title).font(.system(size: 18, weight: .heavy)).foregroundStyle(Color.verde900)
+                        Text(text).font(.system(size: 13)).foregroundStyle(Color.inkMuted)
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.inkMuted)
+                }
+                FlowLayout(spacing: 6) {
+                    ForEach(examples, id: \.self) { e in
+                        Text(e).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.verde900)
+                            .padding(.horizontal, 10).frame(height: 26)
+                            .background(Color.lienzo, in: Capsule())
+                    }
+                }
+            }
+            .padding(20)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 24))
+        }
+        .buttonStyle(.pressable)
+    }
+}
+
+// MARK: - Nuevo servicio (tablero «Servicio · 2. Nuevo servicio», 2 Dic 2026)
+
+/// Guarda solo lo que hoy cabe: un producto con una presentación de unidad «por persona» o
+/// «por grupo» (precio), su foto y una descripción. Tipo, duración, grupo, horarios,
+/// anticipación, qué incluye y punto de encuentro esperan el plan de reservas.
+struct NewServiceView: View {
+    let farmId: String
+    var onDone: (() -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
+    @State private var photo: UIImage?
+    @State private var showCapture = false
+    @State private var galleryItem: PhotosPickerItem?
+    @State private var name = ""
+    @State private var price = ""
+    @State private var unit = "por persona"
+    @State private var desc = ""
+    @State private var busy = false
+    @State private var errorText: String?
+    // Llaves fijas: reintentar «Publicar servicio» no duplica nada.
+    @State private var productKey = UUID().uuidString
+    @State private var presKey = UUID().uuidString
+    @State private var photoKey = UUID().uuidString
+    @State private var createdProductId: String?
+    @State private var createdPresId: String?
+    @FocusState private var focus: Field?
+    enum Field { case name, price, desc }
+
+    private var priceValue: Double? { Double(price.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) }
+    private var canPublish: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && (priceValue ?? -1) >= 0 }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                CircleBackButton { dismiss() }
+                VStack(alignment: .leading, spacing: 1) {
+                    ProductEyebrow(text: "Nuevo servicio")
+                    Text("Tour o experiencia").font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.verde900)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 20).padding(.top, 8)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    photoSection
+                    VStack(alignment: .leading, spacing: 8) {
+                        label("Nombre")
+                        TextField("Ej. Tour por la finca y cata de café", text: $name)
+                            .focused($focus, equals: .name)
+                            .font(.system(size: 15)).foregroundStyle(Color.verde900)
+                            .productField(focused: focus == .name)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        label("Precio")
+                        HStack(spacing: 10) {
+                            HStack(spacing: 8) {
+                                Text("S/").font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.inkMuted)
+                                TextField("35.00", text: $price).keyboardType(.decimalPad)
+                                    .focused($focus, equals: .price)
+                                    .font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.verde900)
+                                    .accessibilityLabel("Precio")
+                            }
+                            .productField(focused: focus == .price)
+                            .onTapGesture { focus = .price }
+                            HStack(spacing: 6) {
+                                ProductChoiceChip(title: "Por persona", selected: unit == "por persona", height: 50) { unit = "por persona" }
+                                ProductChoiceChip(title: "Por grupo", selected: unit == "por grupo", height: 50) { unit = "por grupo" }
+                            }
+                            .fixedSize()
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        (Text("Descripción").font(.system(size: 14, weight: .heavy))
+                         + Text(" (opcional)").font(.system(size: 14, weight: .medium)).foregroundColor(Color.inkMuted))
+                            .foregroundStyle(Color.verde900)
+                        TextField("Qué van a vivir, qué incluye y dónde se encuentran.", text: $desc, axis: .vertical)
+                            .focused($focus, equals: .desc)
+                            .lineLimit(3...6)
+                            .font(.system(size: 15)).foregroundStyle(Color.verde900)
+                            .padding(.horizontal, 16).padding(.vertical, 14)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(focus == .desc ? Color.verde900 : Color(hex: "DAD8CF"), lineWidth: focus == .desc ? 2 : 1))
+                            .onChange(of: desc) { _, v in if v.count > 300 { desc = String(v.prefix(300)) } }
+                    }
+                    preview
+                    if let errorText { Text(errorText).font(BT.footnote).foregroundStyle(Color.errorRed) }
+                }
+                .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 24)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ProductBottomBar(title: "Publicar servicio", enabled: canPublish, busy: busy) {
+                focus = nil
+                Task { await publish() }
+            }
+        }
+        .background(Color.lienzo)
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear { AppRouter.shared.hideTabBar += 1 }
+        .onDisappear { AppRouter.shared.hideTabBar = max(0, AppRouter.shared.hideTabBar - 1) }
+        .photoCapture(isPresented: $showCapture) { datas in
+            if let d = datas.first, let img = UIImage(data: d) { photo = img }
+        }
+        .onChange(of: galleryItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { photo = img }
+                galleryItem = nil
+            }
+        }
+    }
+
+    private func label(_ t: String) -> some View {
+        Text(t).font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+    }
+
+    // Una sola foto: el servidor guarda una por servicio (2 Dic 2026).
+    @ViewBuilder
+    private var photoSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            label("Foto")
+            HStack(alignment: .center, spacing: 10) {
+                Group {
+                    if let photo {
+                        Image(uiImage: photo).resizable().scaledToFill()
+                            .overlay(alignment: .bottomLeading) {
+                                Text("PORTADA").font(.system(size: 11, weight: .heavy)).foregroundStyle(Color.verde900)
+                                    .padding(.horizontal, 8).frame(height: 22)
+                                    .background(Color.white, in: Capsule()).padding(8)
+                            }
+                    } else {
+                        BuddyIcon(name: .fotos, size: 28)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color(hex: "E9EDE6"))
+                            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color(hex: "B9B7AE"), style: StrokeStyle(lineWidth: 2, dash: [6, 5])))
+                    }
+                }
+                .frame(width: 140, height: 140)
+                .clipShape(RoundedRectangle(cornerRadius: 20))
+                VStack(alignment: .leading, spacing: 8) {
+                    Button { showCapture = true } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "camera").font(.system(size: 15, weight: .semibold))
+                            Text("Tomar foto").font(.system(size: 14, weight: .bold))
+                        }
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 16).frame(height: 44)
+                        .background(Color.verde900, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    PhotosPicker(selection: $galleryItem, matching: .images) {
+                        HStack(spacing: 8) {
+                            BuddyIcon(name: .fotos, size: 18)
+                            Text("Galería").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
+                        }
+                        .padding(.horizontal, 16).frame(height: 44)
+                        .background(Color.white, in: Capsule())
+                    }
+                }
+            }
+        }
+    }
+
+    private var preview: some View {
+        let shown = name.trimmingCharacters(in: .whitespaces)
+        return VStack(alignment: .leading, spacing: 10) {
+            ProductEyebrow(text: "Así lo verán en tu ficha")
+            HStack(spacing: 12) {
+                Group {
+                    if let photo { Image(uiImage: photo).resizable().scaledToFill() } else { Color.paleSage }
+                }
+                .frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 16))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(shown.isEmpty ? "Nombre del servicio" : shown).font(.system(size: 16, weight: .heavy))
+                        .foregroundStyle(Color.verde900).lineLimit(2)
+                    HStack(alignment: .bottom) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            if let v = priceValue {
+                                Text("S/ " + String(format: "%.2f", v)).font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.verde900)
+                            }
+                            Text(unit).font(.system(size: 11)).foregroundStyle(Color.inkMuted)
+                        }
+                        Spacer(minLength: 4)
+                        Text("Pedir reserva").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.white)
+                            .padding(.horizontal, 12).frame(height: 34)
+                            .background(Color.verde900, in: Capsule())
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(12)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+            .shadow(color: .black.opacity(0.05), radius: 5, y: 2)
+        }
+    }
+
+    /// Igual que «Nuevo producto»: producto activo, una presentación (1 «por persona»/«por grupo»)
+    /// y la foto en esa presentación.
+    private func publish() async {
+        guard let p = priceValue else { return }
+        errorText = nil
+        busy = true
+        defer { busy = false }
+        do {
+            let productId: String
+            if let id = createdProductId { productId = id } else {
+                productId = try await FincasAuth.createProduct(farmId: farmId, name: name.trimmingCharacters(in: .whitespaces),
+                                                               description: desc.trimmingCharacters(in: .whitespacesAndNewlines), key: productKey)
+                createdProductId = productId
+                try await FincasAuth.updateProduct(farmId: farmId, productId: productId, fields: ["status": "active"])
+            }
+            let presId: String
+            if let id = createdPresId { presId = id } else {
+                guard let id = try await FincasAuth.createPresentation(
+                    farmId: farmId, productId: productId,
+                    fields: ["packSize": 1, "unit": unit, "price": (p * 100).rounded() / 100, "visible": true],
+                    key: presKey) else {
+                    errorText = "No recibimos el precio del servicio. Revisa tu lista."
+                    return
+                }
+                presId = id
+                createdPresId = id
+            }
+            if let img = photo, let jpg = img.limitedToMaxDimension(1600).jpegData(compressionQuality: 0.8) {
+                _ = try await FincasAuth.uploadPresentationPhoto(farmId: farmId, productId: productId, presentationId: presId,
+                                                                  jpeg: jpg, key: photoKey)
+            }
+            Haptic.success()
+            NotificationCenter.default.post(name: .fincasProductsChanged, object: farmId)
+            refreshInicioAfterOwnerChange("servicio nuevo")
+            if let onDone { onDone() } else { dismiss() }
+        } catch {
+            errorText = error.localizedDescription
+        }
     }
 }
