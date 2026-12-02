@@ -1840,17 +1840,23 @@ struct ServiceReserveRoute: Hashable {
 struct ServiceReserveView: View {
     let route: ServiceReserveRoute
     @Environment(\.dismiss) private var dismiss
-    @State private var day = 1
+    @State private var day = 0
     @State private var time = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date()
     @State private var people = 1
     @State private var chatTarget: BusinessChatTarget?
 
     private var perPerson: Bool { route.pres.unit == "por persona" }
     private var unitPrice: Double { route.pres.price ?? 0 }
-    private var total: Double { unitPrice * Double(perPerson ? people : 1) }
+    private var total: Double { unitPrice * Double(people) }
+    /// «Personas» si el precio es por persona; si no, «Cantidad» (siempre se puede pedir más de uno).
+    private var qtyLabel: String { perPerson ? "Personas" : "Cantidad" }
+    private var qtyText: String {
+        perPerson ? (people == 1 ? "1 persona" : "\(people) personas") : "cantidad \(people)"
+    }
     private var days: [Date] {
         let today = Calendar.current.startOfDay(for: Date())
-        return (0..<14).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: today) }
+        // Desde mañana, como el tablero: el mismo día suele ser tarde para confirmar.
+        return (1...14).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: today) }
     }
     private func fmt(_ d: Date, _ f: String) -> String {
         let df = DateFormatter(); df.locale = Locale(identifier: "es_PE"); df.dateFormat = f
@@ -1864,7 +1870,7 @@ struct ServiceReserveView: View {
     private var dayText: String { "\(dayName(days[day])) \(fmt(days[day], "d"))" }
     private var summary: String {
         var parts = [dayText, timeText]
-        if perPerson { parts.append(people == 1 ? "1 persona" : "\(people) personas") }
+        parts.append(qtyText)
         return parts.joined(separator: " · ")
     }
 
@@ -1879,7 +1885,6 @@ struct ServiceReserveView: View {
                             .accessibilityAddTraits(.isHeader)
                     }
                 }
-                Text(route.product.name).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.inkMuted)
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Fecha").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
                     ScrollView(.horizontal) {
@@ -1912,26 +1917,27 @@ struct ServiceReserveView: View {
                     Spacer()
                     DatePicker("Hora", selection: $time, displayedComponents: .hourAndMinute)
                         .labelsHidden().tint(Color.verde900)
+                        .environment(\.locale, Locale(identifier: "es_PE_POSIX@hours=h23"))
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
-                if perPerson {
+                Group {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Personas").font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
-                            Text("\(PlaceGuideDetailSheet.soles(unitPrice)) por persona").font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                            Text(qtyLabel).font(.system(size: 14, weight: .heavy)).foregroundStyle(Color.verde900)
+                            Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(perPerson ? "por persona" : "c/u")").font(.system(size: 12)).foregroundStyle(Color.inkMuted)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         HStack(spacing: 0) {
                             Button { if people > 1 { people -= 1 } } label: {
                                 Image(systemName: "minus").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 44)
                             }
-                            .accessibilityLabel("Menos personas")
+                            .accessibilityLabel(perPerson ? "Menos personas" : "Menos cantidad")
                             Text("\(people)").font(.system(size: 16, weight: .heavy)).frame(minWidth: 24)
                             Button { if people < 50 { people += 1 } } label: {
                                 Image(systemName: "plus").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 44)
                             }
-                            .accessibilityLabel("Más personas")
+                            .accessibilityLabel(perPerson ? "Más personas" : "Más cantidad")
                         }
                         .foregroundStyle(Color.verde900)
                         .background(Color.lienzo, in: Capsule())
@@ -1973,7 +1979,7 @@ struct ServiceReserveView: View {
     /// Abre el chat del negocio con el servicio y envía un solo mensaje con la solicitud.
     private func send() {
         var msg = "Hola, quiero reservar \(route.product.name) para el \(dayText.lowercased()) a las \(timeText)"
-        if perPerson { msg += ", " + (people == 1 ? "1 persona" : "\(people) personas") }
+        msg += ", " + qtyText
         msg += ". Total S/ " + String(format: "%.2f", total) + "."
         let cover = route.pres.photos?.first?.url ?? route.pres.photoUrl ?? route.product.coverUrl
         chatTarget = BusinessChatTarget(
