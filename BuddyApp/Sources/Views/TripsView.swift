@@ -2606,6 +2606,7 @@ struct CommunityView: View {
                     }
                 }
                 .background(Color.canvas)
+                .statusBarScrim(Color.canvas)
                 .toolbar(.hidden, for: .navigationBar)
                 .refreshable { reloadToken += 1 }
                 .onChange(of: navPath.count) { _, c in AppRouter.shared.tabDepth[.trips] = c }

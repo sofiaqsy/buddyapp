@@ -1792,7 +1792,7 @@ struct ProductDetailView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Text([selected?.label, "Coordinas el pago y la entrega por chat."].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                Text([selected?.label, "Coordinas la entrega por chat. Pagas directamente al negocio."].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .buddyFont(12).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
             }
         }

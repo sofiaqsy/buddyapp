@@ -182,6 +182,7 @@ struct YoView: View {
                     }
                     .refreshable { await loadProfile(forceRefresh: true); if profileTab == "guardados" { await saved.load() } }
                     .background(Color.lienzo.ignoresSafeArea())
+                    .statusBarScrim(Color.lienzo)
                 }
             }
             .navigationTitle("")

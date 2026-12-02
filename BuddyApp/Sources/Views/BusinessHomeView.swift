@@ -72,6 +72,8 @@ struct BusinessHomeView: View {
         .keyboardDoneBar()
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .background(Color.lienzo)
+        // Al desplazar, el contenido pasaba bajo la hora y la isla: franja del fondo arriba.
+        .statusBarScrim(Color.lienzo)
         // La carga va en un Task propio: si SwiftUI cancela la tarea de la vista
         // (cambio de pestaña o de cuenta), la petición no muere a medias
         // (antes salía "cancelled", Keyla 20 Nov 2026).
@@ -879,5 +881,20 @@ struct BusinessHomeView: View {
     private func replace(_ p: ProtoProduct) {
         var b = live
         if let i = b.products.firstIndex(where: { $0.id == p.id }) { b.products[i] = p; store.update(b) }
+    }
+}
+
+
+extension View {
+    /// Pinta el área de la barra de estado con el fondo de la pantalla, para que el
+    /// contenido que se desplaza no quede bajo la hora ni la isla (Keyla, 2 Dic 2026).
+    func statusBarScrim(_ color: Color) -> some View {
+        overlay(alignment: .top) {
+            GeometryReader { g in
+                color.frame(height: g.safeAreaInsets.top).ignoresSafeArea(edges: .top)
+            }
+            .frame(height: 0)
+            .allowsHitTesting(false)
+        }
     }
 }
