@@ -1757,7 +1757,7 @@ struct PlaceGuideDetailSheet: View {
     private var productSearchField: some View {
         HStack(spacing: 10) {
             BuddyIcon(name: .buscar, size: 18, color: .inkMuted, duotone: false)
-            TextField("Buscar en \(place.name)", text: $productQuery)
+            TextField("Buscar en \(readableBusinessName(place.name))", text: $productQuery)
                 .font(.system(size: 15)).autocorrectionDisabled()
             if !productQuery.isEmpty {
                 Button { productQuery = "" } label: {
@@ -2235,7 +2235,7 @@ struct PlaceGuideDetailSheet: View {
         HStack(alignment: .top, spacing: 8) {
             // La categoría va justo bajo el nombre (Keyla, 23 Nov 2026).
             VStack(alignment: .leading, spacing: 2) {
-                Text(place.name)
+                Text(readableBusinessName(place.name))
                     .font(.system(.title3).weight(.bold))
                     .foregroundStyle(Color.ink)
                     .lineLimit(2)
