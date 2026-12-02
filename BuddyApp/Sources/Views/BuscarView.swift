@@ -61,7 +61,13 @@ struct BuscarView: View {
             .background(alignment: .bottom) { Color.white.frame(height: 60).offset(y: 40).ignoresSafeArea() }
         }
         .background(Color.hueso.ignoresSafeArea())
-        .onAppear { focused = true }
+        // El foco se pide al terminar la animación de entrada: pedido en onAppear,
+        // iOS lo soltaba al acabar el empuje y lo primero que se escribía se perdía
+        // (2 Dic 2026).
+        .task {
+            try? await Task.sleep(for: .milliseconds(450))
+            focused = true
+        }
     }
 
     // MARK: encabezado
