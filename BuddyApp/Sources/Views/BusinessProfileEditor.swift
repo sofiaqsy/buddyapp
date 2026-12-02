@@ -204,10 +204,15 @@ struct BusinessProfileEditor: View {
                 .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 200)
             }
             VStack(spacing: 8) {
-                Text(hoursSavedNote ? "Horario guardado." : "Los viajeros verán «Abierto» o «Cerrado» según este horario.")
-                    .buddyFont(12).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
+                // Sin horario guardado se muestra una sugerencia: decirlo, para que no
+                // parezca guardado (Keyla, 2 Dic 2026).
+                Text(hoursSavedNote ? "Horario guardado."
+                     : savedHours == nil ? "Es una sugerencia: aún no tienes horario. Revísalo y toca «Guardar cambios»."
+                     : "Los viajeros verán «Abierto» o «Cerrado» según este horario.")
+                    .buddyFont(12).foregroundStyle(savedHours == nil && !hoursSavedNote ? Color.terracota600 : Color.inkMuted)
+                    .multilineTextAlignment(.center)
                 Button(action: saveHours) {
-                    Text("Guardar horario").buddyFont(16, .bold).foregroundStyle(.white)
+                    Text("Guardar cambios").buddyFont(16, .bold).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).frame(height: 52)
                         .background(Color.verde900, in: Capsule())
                 }
@@ -1656,7 +1661,7 @@ struct BusinessProfileEditor: View {
                     Haptic.success()
                     withAnimation { hoursEditing = false }
                 } label: {
-                    Text("Guardar horario").font(BT.footnoteBold).foregroundStyle(Color.inkInverse)
+                    Text("Guardar cambios").font(BT.footnoteBold).foregroundStyle(Color.inkInverse)
                         .frame(maxWidth: .infinity).frame(height: 44).background(Color.brand, in: Capsule())
                 }
             }

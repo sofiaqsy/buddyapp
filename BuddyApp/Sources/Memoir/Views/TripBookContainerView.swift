@@ -202,7 +202,7 @@ struct TripCanvasEditorView: View {
                     onPublishDraft?(created)
                 })
         }
-        .alert("¿Publicar este trip?", isPresented: $showPublishConfirm) {
+        .alert("¿Publicar ahora?", isPresented: $showPublishConfirm) {
             Button("Publicar") {
                 if onPublishDraft != nil { showPlacePicker = true; return }
                 bookVM.exitEdit(canvasSize: canvasSize)

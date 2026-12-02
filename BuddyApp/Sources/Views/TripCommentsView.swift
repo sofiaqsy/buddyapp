@@ -187,7 +187,7 @@ struct TripCommentsView: View {
             .buttonStyle(.plain)
             .disabled(!Session.isVerified)
             .accessibilityLabel(s.saved ? "Quitar de guardados" : "Guardar")
-            ShareLink(item: "Trip de \(author) en \(place) — en Buddy") {
+            ShareLink(item: "Publicación de \(author) en \(place) — en Buddy") {
                 Image(systemName: "square.and.arrow.up").font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(Color.verde900).frame(width: 44, height: 44)
             }
@@ -302,7 +302,7 @@ struct TripCommentsView: View {
                             isPresented: Binding(get: { view.blocking != nil }, set: { if !$0 { view.blocking = nil } }),
                             titleVisibility: .visible) {
             Button("Bloquear", role: .destructive) { if let c = view.blocking { Task { await view.block(c) } } }
-        } message: { Text("No verás sus comentarios y no podrá comentar tus trips.") }
+        } message: { Text("No verás sus comentarios y no podrá comentar tus publicaciones.") }
         }
     }
 

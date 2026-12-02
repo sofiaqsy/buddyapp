@@ -202,14 +202,14 @@ struct BuscarView: View {
         let dist = card.delivers == true ? "A domicilio" : HomePlaceCard.realDistance(card)?.replacingOccurrences(of: "A ", with: "")
         let sub = [card.category, dist].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return row(icon: AnyView(BuddyIcon(name: .distancia, size: 22, color: .verde900, duotone: false)),
-                   title: highlighted(card.name), subtitle: sub.isEmpty ? nil : sub, fill: card.name) {
+                   title: highlighted(readableBusinessName(card.name)), subtitle: sub.isEmpty ? nil : sub, fill: card.name) {
             open { onOpenPlace(card) }
         }
     }
 
     private func productSubtitle(_ t: LocalProductTile) -> String {
         let price = t.pres?.price ?? (t.product.presentations ?? []).filter { $0.visible != false }.compactMap(\.price).min()
-        return [price.map { PlaceGuideDetailSheet.soles($0) }, t.pres?.label, "de \(t.card.name)"]
+        return [price.map { PlaceGuideDetailSheet.soles($0) }, t.pres?.label, "de \(readableBusinessName(t.card.name))"]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 

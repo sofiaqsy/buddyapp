@@ -1838,7 +1838,7 @@ struct PlacePickerSheet: View {
                 }
             }
             .background(Color.canvas)
-            .navigationTitle("Locaciones del trip")
+            .navigationTitle("Locaciones de la publicación")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

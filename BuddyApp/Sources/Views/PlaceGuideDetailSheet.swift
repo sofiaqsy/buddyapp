@@ -66,6 +66,8 @@ struct PlaceGuideDetailSheet: View {
     }
     @State private var tab: Tab = .info
     @State private var userPickedTab = false
+    /// Lugar para el que ya se eligió la pestaña inicial.
+    @State private var tabPlaceId: UUID? = nil
     /// Mismo orden para todos los negocios, como en el rediseño (Keyla, 1 Dic 2026):
     /// Ahora Información · Fotos · Productos, abre en Información (Keyla, 2 Dic 2026).
     private var noProducts: Bool { (productsState == .loaded || productsState == .notLinked || productsState == .failed) && products.isEmpty }
@@ -315,8 +317,16 @@ struct PlaceGuideDetailSheet: View {
         // vez por instancia de vista, y bottomSection reusa la misma vista al
         // cambiar selectedPlace, así que nunca volvía a pedir la galería.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .task(id: place.id) { userPickedTab = false; tab = (startOnPhotos || isRecommending) ? .fotos : .info; await loadProducts() }
+        .task(id: place.id) {
+            // Al volver del detalle de un producto la vista reaparece: se queda en su pestaña.
+            if tabPlaceId != place.id {
+                tabPlaceId = place.id
+                userPickedTab = false; tab = (startOnPhotos || isRecommending) ? .fotos : .info
+            }
+            await loadProducts()
+        }
         .navigationDestination(item: $ownerEditRoute) { r in FincasProductEditView(route: r) }
+        .navigationDestination(item: $productRoute) { r in ProductDetailView(route: r) }
         // Al guardar en el editor, las tarjetas muestran la foto y el precio nuevos.
         .onReceive(NotificationCenter.default.publisher(for: .fincasProductsChanged)) { _ in
             Task { await loadProducts() }
@@ -454,7 +464,9 @@ struct PlaceGuideDetailSheet: View {
                         .modifier(FollowProductViewer(shownId: productShownId, active: productViewer != nil))
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "info.circle").buddyFont(14).foregroundStyle(Color.inkMuted)
-                            Text("Pide por el chat y recoge en el negocio. Los precios los actualiza el negocio.")
+                            Text(isServiceBusiness
+                                 ? "Pides la reserva y el negocio la confirma por chat. Pagas directamente al negocio."
+                                 : "Pide por el chat y recoge en el negocio. Pagas directamente al negocio.")
                                 .buddyFont(13).foregroundStyle(Color.inkMuted)
                         }
                         .padding(14)
@@ -728,6 +740,19 @@ struct PlaceGuideDetailSheet: View {
     /// nombre y precio: así el panel no deja espacio vacío en Fotos.
     private var photoRowHeight: CGFloat { 160 }
 
+    /// La tarjeta del negocio para ProductDetailView: la de memoria o una mínima.
+    private var detailCard: APIPlaceCard? {
+        let id = place.id.uuidString.lowercased()
+        if let c = SpotsStore.shared.spots.first(where: { $0.id.lowercased() == id })
+            ?? SavedStore.shared.places.first(where: { $0.id.lowercased() == id }) { return c }
+        var json: [String: Any] = ["id": id, "name": place.name, "photoCount": 0, "isNew": false, "buddyCount": 0, "buddies": []]
+        if let c = place.categoryName { json["category"] = c }
+        guard let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
+        return try? JSONDecoder().decode(APIPlaceCard.self, from: data)
+    }
+
+    private var isServiceBusiness: Bool { HomeRowsView.isServiceCategory(place.categoryName) }
+
     private func productCard(_ p: FincasProduct, pres: FincasProduct.Presentation? = nil, side: CGFloat? = nil) -> some View {
         let cardSide = side ?? self.cardSide
         let photos = productPhotos(p)
@@ -736,7 +761,13 @@ struct PlaceGuideDetailSheet: View {
             Button {
                 // Un deslizar que empezó sobre la foto mueve el panel, no la abre.
                 guard !justDragged else { return }
-                // La foto siempre abre el visor, también para el dueño; editar es
+                // Viajero: el mismo detalle de producto o servicio que en Inicio;
+                // el visor de fotos se abre desde ese detalle (Keyla, 2 Dic 2026).
+                if editCtx == nil, let card = detailCard {
+                    productRoute = ProductDetailRoute(card: card, product: p, presId: pres?.id)
+                    return
+                }
+                // La foto siempre abre el visor para el dueño; editar es
                 // solo con el lápiz (Keyla, 23 Nov 2026).
                 if !photos.isEmpty {
                     // Como en un perfil (Keyla, 23 Nov 2026): el visor sigue con los
@@ -887,6 +918,8 @@ struct PlaceGuideDetailSheet: View {
         return out
     }
     @State private var productViewer: ProductPhotoSet? = nil
+    /// Viajero: la tarjeta abre el mismo detalle de Inicio (Keyla, 2 Dic 2026).
+    @State private var productRoute: ProductDetailRoute? = nil
     @State private var productShownId: String? = nil
     @State private var ownerEditRoute: FincasProductRoute? = nil
     @State private var openingProductId: String? = nil
@@ -1211,7 +1244,7 @@ struct PlaceGuideDetailSheet: View {
                     }
                 }
                 if !ownerUrls.isEmpty || photosTotal > 0 {
-                    Text("El negocio elige su foto de portada. Las fotos de viajeros salen de sus trips.")
+                    Text("El negocio elige su foto de portada. Las fotos de viajeros salen de sus publicaciones.")
                         .buddyFont(12).foregroundStyle(Color.inkMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }

@@ -2644,7 +2644,7 @@ struct StoryViewerSheet: View {
                             }
                             .accessibilityLabel("Comentarios")
                             Spacer()
-                            ShareLink(item: "Trip de \(authorName) en \(destName) — en Buddy") {
+                            ShareLink(item: "Publicación de \(authorName) en \(destName) — en Buddy") {
                                 Image(systemName: "square.and.arrow.up").font(.system(size: 20, weight: .medium))
                                     .foregroundStyle(.white).frame(width: 44, height: 44)
                             }
@@ -2912,7 +2912,7 @@ struct ActiveTripCard: View {
         return URL(string: s)
     }
     private var tripTitle: String {
-        journey.destination?.name ?? journey.title ?? "Tu trip"
+        journey.destination?.name ?? journey.title ?? "Tu publicación"
     }
     private var buddyName: String {
         TravelerAlias.shortDisplayName(realName: match?.buddy?.fullName,

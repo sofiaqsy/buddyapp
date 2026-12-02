@@ -514,7 +514,7 @@ struct TripDetailView: View {
                     Button(role: .destructive) {
                         showCancelConfirm = true
                     } label: {
-                        Label("Cancelar trip", systemImage: "xmark.circle")
+                        Label("Cancelar publicación", systemImage: "xmark.circle")
                     }
                 }
             } label: {
@@ -528,11 +528,11 @@ struct TripDetailView: View {
         }
         .padding(.horizontal, 16)
         .confirmationDialog(
-            "¿Cancelar tu trip a \(journey?.destination?.name ?? route.title)?",
+            "¿Cancelar tu publicación a \(journey?.destination?.name ?? route.title)?",
             isPresented: $showCancelConfirm,
             titleVisibility: .visible
         ) {
-            Button("Cancelar trip", role: .destructive) {
+            Button("Cancelar publicación", role: .destructive) {
                 Task {
                     if let id = journey?.id {
                         try? await APIClient.shared.cancelJourney(journeyId: id)

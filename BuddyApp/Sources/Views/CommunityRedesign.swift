@@ -116,7 +116,7 @@ struct CompactTripCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: 18))
             }
             .buttonStyle(.pressable)
-            .accessibilityLabel("Trip de \(author)")
+            .accessibilityLabel("Publicación de \(author)")
             authorRow
         }
         .frame(width: width, alignment: .leading)

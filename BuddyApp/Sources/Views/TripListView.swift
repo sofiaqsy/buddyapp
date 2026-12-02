@@ -29,7 +29,7 @@ struct TripListView: View {
                 .foregroundStyle(Color.inkMuted)
                 .multilineTextAlignment(.center)
         }
-        .navigationTitle("Mi trip")
+        .navigationTitle("Mi publicación")
         .navigationBarTitleDisplayMode(.large)
         .background(Color.canvas)
     }

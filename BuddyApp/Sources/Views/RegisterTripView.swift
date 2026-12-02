@@ -6,8 +6,8 @@ import CoreLocation
 struct RegisterTripView: View {
     var onJourneyCreated: (APIJourney) -> Void = { _ in }
     /// Al publicar un borrador se usa este mismo formulario (Keyla, 28 Nov 2026).
-    var heading: String = "Nuevo trip"
-    var submitTitle: String = "Crear trip"
+    var heading: String = "Nueva publicación"
+    var submitTitle: String = "Crear publicación"
     /// Pre-visualización al publicar: fotos del trip y volver a editarlas.
     var previewPhotos: [UIImage] = []
     var onEditPhotos: (() -> Void)? = nil
@@ -19,7 +19,7 @@ struct RegisterTripView: View {
     @Namespace private var previewZoom
     @State private var previewIndex = 0
     @State private var me: APIUser? = nil
-    private var isPublishMode: Bool { heading != "Nuevo trip" }
+    private var isPublishMode: Bool { heading != "Nueva publicación" }
     /// Al publicar (Keyla, 28 Nov 2026): sitio exacto y descripción, opcionales.
     @State private var spots: [APIPlace] = []
     @State private var spotsForDestination: String? = nil
@@ -83,7 +83,7 @@ struct RegisterTripView: View {
                         }
 
                         // ── Destination ─────────────────────────
-                        sectionLabel(heading == "Nuevo trip" ? "¿Dónde estás?" : "Destino", icon: "mappin.and.ellipse")
+                        sectionLabel(heading == "Nueva publicación" ? "¿Dónde estás?" : "Destino", icon: "mappin.and.ellipse")
 
                         // Search field
                         HStack(spacing: Spacing.sm) {
@@ -355,7 +355,7 @@ struct RegisterTripView: View {
                     Color.black.opacity(0.25).ignoresSafeArea()
                     VStack(spacing: 12) {
                         ProgressView().tint(Color.ink)
-                        Text("Creando tu trip…")
+                        Text("Creando tu publicación…")
                             .font(BT.footnoteBold)
                             .foregroundStyle(Color.ink)
                     }
@@ -393,7 +393,7 @@ struct RegisterTripView: View {
                 .photoZoomDestination(id: "preview-\(previewIndex)", in: previewZoom)
         }
         .task(id: isPublishMode) { if isPublishMode, me == nil { me = try? await APIClient.shared.fetchCurrentUser() } }
-        .alert("No pudimos crear tu trip", isPresented: $showCreateError) {
+        .alert("No pudimos crear tu publicación", isPresented: $showCreateError) {
             Button("Reintentar") { createTrip() }
             Button("Cancelar", role: .cancel) {}
         } message: {
@@ -496,7 +496,7 @@ struct RegisterTripView: View {
             // Descripción (opcional), hasta 300 caracteres.
             VStack(alignment: .leading, spacing: 8) {
                 optionalLabel("Descripción", icon: "pencil")
-                TextField("Cuenta en pocas palabras cómo fue tu trip…", text: $descriptionText, axis: .vertical)
+                TextField("Cuenta en pocas palabras cómo fue tu viaje…", text: $descriptionText, axis: .vertical)
                     .lineLimit(4...6)
                     .font(BT.callout).foregroundStyle(Color.ink)
                     .focused($descriptionFocused)
@@ -677,7 +677,7 @@ struct RegisterTripView: View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
             // Título grande como "Tus trips"; sin ícono (Keyla, 28 Nov 2026).
             VStack(alignment: .leading, spacing: 4) {
-                Text("Publica tu trip")
+                Text("Publicar")
                     .font(.system(.largeTitle).weight(.bold))
                     .foregroundStyle(Color.brand)
                     .accessibilityAddTraits(.isHeader)
@@ -974,7 +974,7 @@ struct PlaceCommunityCard: View {
         switch status {
         case "active":  return "Siempre encontrarás a alguien que te ayude."
         case "growing": return "Ya hay personas ayudando en esta zona."
-        default:        return "Todavía no hay buddies en este lugar. Puedes crear el primer trip."
+        default:        return "Todavía no hay buddies en este lugar. Puedes crear la primera publicación."
         }
     }
 }

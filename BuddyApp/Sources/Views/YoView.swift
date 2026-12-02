@@ -491,7 +491,7 @@ struct YoView: View {
 
     private var metaLine: String {
         let trips = journeys.count
-        let tripsLabel = trips == 1 ? "1 trip" : "\(trips) trips"
+        let tripsLabel = trips == 1 ? "1 publicación" : "\(trips) publicaciones"
         return [tripsLabel].compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -997,10 +997,10 @@ struct YoView: View {
                         Task { _ = try? await JourneysStore.shared.refresh(trigger: "yoEditorClosed") }
                     }
                 }
-                .confirmationDialog("¿Cancelar este trip?", isPresented: Binding(
+                .confirmationDialog("¿Cancelar esta publicación?", isPresented: Binding(
                     get: { cancelTripTarget != nil }, set: { if !$0 { cancelTripTarget = nil } }),
                     titleVisibility: .visible) {
-                    Button("Cancelar trip", role: .destructive) {
+                    Button("Cancelar publicación", role: .destructive) {
                         guard let t = cancelTripTarget else { return }
                         cancelTripTarget = nil
                         Haptic.success()
@@ -2040,7 +2040,7 @@ struct ProfileStatPills: View {
     }
 
     static func make(trips: Int, places: Int, helps: Int?) -> [String] {
-        var out = [trips == 1 ? "1 trip" : "\(trips) trips"]
+        var out = [trips == 1 ? "1 publicación" : "\(trips) publicaciones"]
         if places > 0 { out.append(places == 1 ? "1 lugar" : "\(places) lugares") }
         if let helps, helps > 0 { out.append(helps == 1 ? "1 ayuda" : "\(helps) ayudas") }
         return out
@@ -2085,7 +2085,7 @@ struct ProfileTripsGrid: View {
                     Button(action: onAdd) {
                         TripGridCell(journey: trip)
                             .overlay(alignment: .bottom) {
-                                Text("Editar trip")
+                                Text("Editar publicación")
                                     .font(BT.footnoteBold)
                                     .foregroundStyle(Color.inkInverse)
                                     .padding(.horizontal, 12).padding(.vertical, 6)
@@ -2096,11 +2096,11 @@ struct ProfileTripsGrid: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Editar trip en curso")
+                    .accessibilityLabel("Editar publicación en curso")
                     .contextMenu {
                         if let onCancelTrip {
                             Button(role: .destructive) { onCancelTrip(trip) } label: {
-                                Label("Cancelar trip", systemImage: "xmark.circle")
+                                Label("Cancelar publicación", systemImage: "xmark.circle")
                             }
                         }
                     }
@@ -2137,7 +2137,7 @@ struct ProfileTripsGrid: View {
                         // VoiceOver: cada trip es un botón con nombre (prueba de accesibilidad, 1 Dic 2026).
                         .accessibilityElement(children: .ignore)
                         .accessibilityAddTraits(.isButton)
-                        .accessibilityLabel("Trip en \(journey.destination?.name ?? journey.place?.name ?? "un lugar")")
+                        .accessibilityLabel("Publicación en \(journey.destination?.name ?? journey.place?.name ?? "un lugar")")
                         .contextMenu {
                             if let onDelete {
                                 Button(role: .destructive) { onDelete(journey) } label: {

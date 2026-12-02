@@ -1003,7 +1003,6 @@ struct ConexionesView: View {
                         Button { Haptic.light(); chatTarget = item } label: {
                             VStack(spacing: 6) {
                                 ConnectionAvatar(url: item.buddyAvatarUrl, name: item.buddyName, size: 64)
-                                    .overlay(Circle().strokeBorder(Color.brand, lineWidth: 2).padding(-3))
                                     .overlay(alignment: .topTrailing) {
                                         if item.unreadCount > 0 {
                                             Circle().fill(Color.brand).frame(width: 14, height: 14)

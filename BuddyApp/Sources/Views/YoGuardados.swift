@@ -134,7 +134,7 @@ struct YoGuardadosSection: View {
             Text(store.failed ? "No pudimos cargar tus guardados" : "Aún no guardas nada")
                 .font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
             Text(store.failed ? "Desliza hacia abajo para intentar de nuevo."
-                 : "Toca Guardar en un lugar, un producto o un trip de Comunidad y aparecerá aquí.")
+                 : "Toca Guardar en un lugar, un producto o una publicación de Comunidad y aparecerá aquí.")
                 .font(.system(size: 13)).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity).padding(.vertical, 20).padding(.horizontal, 16)

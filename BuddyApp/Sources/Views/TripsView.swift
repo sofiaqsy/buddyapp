@@ -297,7 +297,7 @@ struct TripsView: View {
             .environmentObject(authState)
         }
         .confirmationDialog("¿Cancelar tu viaje?", isPresented: $showCancelTripConfirm, titleVisibility: .visible) {
-            Button("Cancelar trip", role: .destructive) { cancelActiveTrip() }
+            Button("Cancelar publicación", role: .destructive) { cancelActiveTrip() }
             Button("Mantener", role: .cancel) {}
         } message: {
             Text("Se eliminarán todos los lugares de este viaje y sus momentos. No se puede deshacer.")
@@ -378,7 +378,7 @@ struct TripsView: View {
                 Haptic.medium()
                 showCancelTripConfirm = true
             } label: {
-                Label("Cancelar trip", systemImage: "xmark.circle")
+                Label("Cancelar publicación", systemImage: "xmark.circle")
             }
         } label: {
             Image(systemName: "ellipsis.circle")
@@ -435,7 +435,7 @@ struct TripsView: View {
     private var tripsHeader: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(selectedTrip != nil ? "Tu trip en curso" : "Tus trips")
+                Text(selectedTrip != nil ? "Tu publicación en curso" : "Tus publicaciones")
                     .font(.system(.largeTitle).weight(.bold))
                     .foregroundStyle(Color.brand)
                     .accessibilityAddTraits(.isHeader)
@@ -454,7 +454,7 @@ struct TripsView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
-                        Text("Nuevo trip").font(BT.footnoteBold)
+                        Text("Nueva publicación").font(BT.footnoteBold)
                     }
                     .foregroundStyle(Color.inkInverse)
                     .padding(.horizontal, 14)
@@ -479,7 +479,7 @@ struct TripsView: View {
                 .background(Color.paleSage, in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Trips de viajeros")
+                Text("Publicaciones de viajeros")
                     .font(.system(.title3).weight(.bold))
                     .foregroundStyle(Color.brand)
                     .accessibilityAddTraits(.isHeader)
@@ -539,16 +539,16 @@ struct TripsView: View {
     private var anonymousTripState: some View {
         emptyCard(icon: "suitcase",
                   title: "Tu bitácora de viajes",
-                  text: "Registra un destino, agrega momentos y comparte tu trip.",
+                  text: "Registra un destino, agrega momentos y comparte tu publicación.",
                   button: "Empezar")
     }
 
     @ViewBuilder
     private var emptyState: some View {
         emptyCard(icon: "map",
-                  title: "Tu próximo trip te espera",
-                  text: "Registra tu próximo destino y comparte tu trip.",
-                  button: "Registrar trip")
+                  title: "Tu próxima publicación te espera",
+                  text: "Registra tu próximo destino y comparte tu publicación.",
+                  button: "Crear publicación")
     }
 
     /// `trigger` y `line` solo instrumentan: nueve sitios llaman a esta
@@ -614,7 +614,7 @@ struct TripSelectorCard: View {
     let onTap: () -> Void
     var onDelete: (() -> Void)? = nil
 
-    private var name: String { journey.destination?.name ?? journey.title ?? "Trip" }
+    private var name: String { journey.destination?.name ?? journey.title ?? "Publicación" }
 
     var body: some View {
         Button(action: onTap) {
@@ -794,7 +794,7 @@ struct TripFeedCard: View {
             if let place = journey.place, place.isSpecificPlace { return place.name }
             return "Lugar pendiente de designar"
         }
-        return journey.destination?.name ?? journey.place?.name ?? journey.title ?? "Trip"
+        return journey.destination?.name ?? journey.place?.name ?? journey.title ?? "Publicación"
     }
     private var destCity: String { journey.destination?.city ?? journey.place?.city ?? "" }
     /// Altura del preview de portada — relativa a la pantalla para que toda la
@@ -965,7 +965,7 @@ struct TripFeedCard: View {
                             if isPublishing {
                                 ProgressView().tint(Color.teal).scaleEffect(0.8)
                             } else {
-                                Text("Publicar este trip")
+                                Text("Publicar")
                                     .font(BT.footnoteBold)
                                     .foregroundStyle(Color.ink)
                             }
@@ -973,7 +973,7 @@ struct TripFeedCard: View {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(Color.teal)
-                                Text("Tu trip está listo")
+                                Text("Tu publicación está lista")
                                     .font(BT.caption1)
                                     .foregroundStyle(Color.inkMuted)
                             }
@@ -1010,24 +1010,24 @@ struct TripFeedCard: View {
             }
             Button("Cancelar", role: .cancel) { deleteTarget = nil }
         } message: {
-            Text("Las fotos de esta portada se quitarán del trip.")
+            Text("Las fotos de esta portada se quitarán de la publicación.")
         }
-        .confirmationDialog("¿Publicar este trip?", isPresented: $showPublishConfirm, titleVisibility: .visible) {
+        .confirmationDialog("¿Publicar ahora?", isPresented: $showPublishConfirm, titleVisibility: .visible) {
             Button("Publicar") { publishTrip() }
             Button("Cancelar", role: .cancel) {}
         } message: {
-            Text("Tu trip quedará visible para la comunidad. Después no podrás editarlo.")
+            Text("Tu publicación quedará visible para la comunidad. Después no podrás editarla.")
         }
         .alert("Tu portada está en blanco", isPresented: $showBlankPublishAlert) {
             Button("Entendido", role: .cancel) {}
         } message: {
-            Text("Agrega al menos una foto a tu portada antes de publicar tu trip.")
+            Text("Agrega al menos una foto a tu portada antes de publicarla.")
         }
-        .confirmationDialog("¿Cancelar este trip?", isPresented: $showCancelConfirm, titleVisibility: .visible) {
-            Button("Cancelar trip", role: .destructive) { cancelTrip() }
+        .confirmationDialog("¿Cancelar esta publicación?", isPresented: $showCancelConfirm, titleVisibility: .visible) {
+            Button("Cancelar publicación", role: .destructive) { cancelTrip() }
             Button("Mantener", role: .cancel) {}
         } message: {
-            Text("No podrás recuperar este trip ni sus momentos después de cancelarlo.")
+            Text("No podrás recuperar esta publicación ni sus momentos después de cancelarla.")
         }
         .onAppear { loadPages() }
         .task { await fetchBuddyAvailability() }
@@ -1176,7 +1176,7 @@ struct TripFeedCard: View {
                     .buttonStyle(.plain)
 
                     VStack(spacing: 4) {
-                        Text("Tu trip empieza aquí")
+                        Text("Tu publicación empieza aquí")
                             .font(BT.headline)
                             .foregroundStyle(.white)
                         Text("Guarda los momentos mientras vives \(destName)")
@@ -1745,7 +1745,7 @@ struct PlanningHubCard: View {
                 Haptic.light()
                 showCancelConfirm = true
             } label: {
-                Text("Cancelar trip")
+                Text("Cancelar publicación")
                     .font(BT.subhead)
                     .foregroundStyle(Color.errorRed.opacity(0.85))
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
@@ -1761,8 +1761,8 @@ struct PlanningHubCard: View {
         .sheet(isPresented: $showContactBuddy) {
             ContactarBuddyView(journey: journey)
         }
-        .confirmationDialog("¿Cancelar tu trip a \(destName)?", isPresented: $showCancelConfirm, titleVisibility: .visible) {
-            Button("Cancelar trip", role: .destructive) { cancelTrip() }
+        .confirmationDialog("¿Cancelar tu publicación a \(destName)?", isPresented: $showCancelConfirm, titleVisibility: .visible) {
+            Button("Cancelar publicación", role: .destructive) { cancelTrip() }
             Button("No cancelar", role: .cancel) {}
         } message: {
             Text("Esta acción no se puede deshacer.")
@@ -1953,7 +1953,7 @@ struct TravelerStoriesSection: View {
                 .skeletonPulse()
             } else if failed {
                 VStack(spacing: Spacing.sm) {
-                    Text("No pudimos cargar los trips")
+                    Text("No pudimos cargar las publicaciones")
                         .font(BT.callout)
                         .foregroundStyle(Color.inkMuted)
                     Button {
@@ -1980,7 +1980,7 @@ struct TravelerStoriesSection: View {
                     VStack(spacing: 8) {
                         Text("Aún nadie ha contado su paso por aquí")
                             .font(BT.callout).foregroundStyle(Color.ink)
-                        Text("Cuando termines tu trip, el tuyo será el primero.")
+                        Text("Cuando termines tu publicación, la tuya será la primera.")
                             .font(BT.footnote).foregroundStyle(Color.inkMuted)
                             .multilineTextAlignment(.center)
                     }
@@ -2192,12 +2192,12 @@ struct StoriesRowsView: View {
         let list = visible
         let half = (UIScreen.main.bounds.width - Spacing.edge * 2 - 12) / 2
         VStack(alignment: .leading, spacing: 12) {
-            Text(list.count == 1 ? "1 trip" : "\(list.count) trips")
+            Text(list.count == 1 ? "1 publicación" : "\(list.count) publicaciones")
                 .font(.system(size: 13)).foregroundStyle(Color.inkMuted)
             if list.isEmpty {
                 Text(filter == .following
                      ? "Aún no sigues a nadie, o quienes sigues no han publicado. Toca un nombre y luego «Seguir»."
-                     : "No encontramos trips con esa búsqueda.")
+                     : "No encontramos publicaciones con esa búsqueda.")
                     .font(.system(size: 15)).foregroundStyle(Color.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
@@ -2220,7 +2220,7 @@ struct StoriesRowsView: View {
         return LazyVStack(alignment: .leading, spacing: 34) {
             recentRow
             ForEach(big, id: \.0) { name, items in cityRow(name: name, items: items) }
-            if !singles.isEmpty { cityRow(name: "Más trips", items: singles, eyebrow: "OTROS DESTINOS", linkable: false) }
+            if !singles.isEmpty { cityRow(name: "Más publicaciones", items: singles, eyebrow: "OTROS DESTINOS", linkable: false) }
         }
         .padding(.top, 26)
     }
@@ -2396,7 +2396,7 @@ struct StoryCarouselCard: View {
     @Namespace private var photoZoom
 
     private var cover: String? { journey.pageThumbs?.first ?? journey.coverUrl ?? journey.destination?.coverUrl }
-    private var place: String { journey.destination?.name ?? journey.place?.name ?? journey.title ?? "Trip" }
+    private var place: String { journey.destination?.name ?? journey.place?.name ?? journey.title ?? "Publicación" }
     private var author: String { (journey.users?.fullName ?? "Viajero").capitalized }
     private var photos: Int { journey.pageThumbs?.count ?? 0 }
 
@@ -2434,7 +2434,7 @@ struct StoryCarouselCard: View {
             // La transición de zoom va en el botón y no dentro: dentro, el botón
             // perdía su etiqueta para VoiceOver (y las pruebas no lo encontraban).
             .modifier(OptionalZoomSource(id: zoomKey ?? journey.id, namespace: zoomNamespace ?? photoZoom))
-            .accessibilityLabel("Trip de \(author) en \(place)")
+            .accessibilityLabel("Publicación de \(author) en \(place)")
             // Autor a la izquierda; me gusta y guardar a la derecha (Keyla, 29 Nov 2026).
             // Botones aparte del enlace: tocarlos no abre el perfil.
             HStack(spacing: 0) {
@@ -2580,7 +2580,7 @@ struct CommunityView: View {
                                     .frame(width: 44, height: 44).background(Color.verde900, in: Circle())
                             }
                             .buttonStyle(.pressable)
-                            .accessibilityLabel("Compartir un trip")
+                            .accessibilityLabel("Compartir una publicación")
                         }
                         .padding(.horizontal, Spacing.edge)
                         .padding(.top, Spacing.md)

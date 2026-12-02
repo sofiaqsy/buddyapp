@@ -1848,7 +1848,7 @@ struct ServiceReserveView: View {
     /// «Personas» si el precio es por persona; si no, «Cantidad» (siempre se puede pedir más de uno).
     private var qtyLabel: String { perPerson ? "Personas" : "Cantidad" }
     private var qtyText: String {
-        perPerson ? (people == 1 ? "1 persona" : "\(people) personas") : "cantidad \(people)"
+        perPerson ? (people == 1 ? "1 persona" : "\(people) personas") : (people == 1 ? "1 unidad" : "\(people) unidades")
     }
     /// Desde mañana, como el tablero: el mismo día suele ser tarde para confirmar.
     /// Se calcula una vez al abrir la pantalla, no en cada render.

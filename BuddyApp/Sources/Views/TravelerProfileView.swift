@@ -156,7 +156,7 @@ struct TravelerProfileView: View {
 
     private var tripsSection: some View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
-            SectionTitle(title: "Trips publicados", count: trips.count)
+            SectionTitle(title: "Publicaciones", count: trips.count)
                 .padding(.horizontal, Spacing.edge)
             ProfileTripsGrid(journeys: trips, hasMore: tripsHasMore,
                              onTap: { zoomId = $0.id; selectedStory = $0 },

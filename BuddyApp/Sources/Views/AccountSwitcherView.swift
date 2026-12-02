@@ -91,11 +91,7 @@ struct AccountSwitcherView: View {
                     ForEach(store.businesses) { b in
                         Rectangle().fill(Color.lineaSuave).frame(height: 1)
                         row(title: b.name, subtitle: subtitle(for: b), selected: store.activeBusinessId == b.id) {
-                            Image(systemName: "storefront")
-                                .font(.system(size: 18, weight: .medium)).foregroundStyle(Color.verde900)
-                                .frame(width: 48, height: 48)
-                                .background(Color.white, in: Circle())
-                                .overlay(Circle().strokeBorder(Color.terracota600, lineWidth: 3))
+                            AccountBusinessAvatar(business: b)
                         } action: {
                             store.activeBusinessId = b.id; onDone()
                         }
@@ -169,5 +165,46 @@ struct AccountSwitcherView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+
+/// Foto del negocio en Cambiar de cuenta: la misma portada que el encabezado del
+/// panel (foto del dueño o la primera del lugar); sin foto, el ícono. Sin aro
+/// (Keyla, 2 Dic 2026: ninguna foto de perfil lleva aro).
+private struct AccountBusinessAvatar: View {
+    let business: ProtoBusiness
+    @ObservedObject private var ownerPhotos = OwnerPhotoStore.shared
+    @State private var feedCover: String?
+
+    private var spotId: String? {
+        let locs = business.locations ?? []
+        return (locs.first(where: \.isMain) ?? locs.first)?.spotId
+    }
+    private var cover: String? { spotId.flatMap { ownerPhotos.cover($0) } ?? feedCover }
+
+    var body: some View {
+        Group {
+            if let cover {
+                CachedImage(urlString: cover) { img in img.resizable().scaledToFill() } placeholder: { icon }
+            } else { icon }
+        }
+        .frame(width: 48, height: 48)
+        .clipShape(Circle())
+        .task(id: spotId) {
+            guard let spotId else { return }
+            await ownerPhotos.load(spotId)
+            if ownerPhotos.cover(spotId) == nil,
+               let g = try? await APIClient.shared.fetchSpotGallery(spotId: spotId, limit: 1) {
+                feedCover = g.visits.first?.coverPhoto
+            }
+        }
+    }
+
+    private var icon: some View {
+        Image(systemName: "storefront")
+            .font(.system(size: 18, weight: .medium)).foregroundStyle(Color.verde900)
+            .frame(width: 48, height: 48)
+            .background(Color.white, in: Circle())
     }
 }

@@ -8,7 +8,7 @@ enum AuthPurpose {
     case publish  // "Publica tus lugares favoritos." — TripsView
     case profile  // "Tu historia viaja contigo." — YoView (name-only sheet)
     case reauth   // "Tu sesión expiró." — cuenta verificada que no se pudo renovar
-    case react    // "Guarda los trips que te inspiran." — me gusta / guardar en Comunidad
+    case react    // "Guarda las publicaciones que te inspiran." — me gusta / guardar en Comunidad
 
     var titleLine1: String {
         switch self {
@@ -16,7 +16,7 @@ enum AuthPurpose {
         case .publish: return "Publica tus"
         case .profile: return "Tu historia"
         case .reauth:  return "Tu sesión"
-        case .react:   return "Guarda los trips"
+        case .react:   return "Guarda las publicaciones"
         }
     }
     var titleLine2prefix: String? {
@@ -43,7 +43,7 @@ enum AuthPurpose {
         case .publish: return "Para publicar necesitamos identificarte."
         case .profile: return "Para guardar tu historia necesitamos saber quién eres."
         case .reauth:  return "Inicia sesión con la misma cuenta de Google o Apple para recuperar tus viajes y tu perfil."
-        case .react:   return "Para dar me gusta y guardar trips necesitamos saber quién eres."
+        case .react:   return "Para dar me gusta y guardar publicaciones necesitamos saber quién eres."
         }
     }
 }
