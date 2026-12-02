@@ -1535,6 +1535,12 @@ struct ProductDetailView: View {
 
     // MARK: Fotos
 
+    /// En un servicio, «1 unidad» se lee «por unidad», como «por persona» (Keyla, 2 Dic 2026).
+    private func priceUnit(_ label: String) -> String {
+        guard isService, label.hasPrefix("1 ") else { return label }
+        return "por " + label.dropFirst(2)
+    }
+
     private var gallery: some View {
         let list = photos
         return VStack(spacing: 10) {
@@ -1654,7 +1660,7 @@ struct ProductDetailView: View {
                     if let p = s.price {
                         Text(PlaceGuideDetailSheet.soles(p)).font(.system(size: 26, weight: .heavy)).foregroundStyle(Color.verde900)
                     }
-                    if !s.label.isEmpty { Text(s.label).font(.system(size: 15)).foregroundStyle(Color.inkMuted) }
+                    if !s.label.isEmpty { Text(priceUnit(s.label)).font(.system(size: 15)).foregroundStyle(Color.inkMuted) }
                 }
                 .padding(.top, 2)
             }
@@ -1759,7 +1765,7 @@ struct ProductDetailView: View {
                             Text(PlaceGuideDetailSheet.soles(p)).font(.system(size: 20, weight: .heavy)).foregroundStyle(Color.verde900)
                         }
                         if let u = selected?.label, !u.isEmpty {
-                            Text(u).font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                            Text(priceUnit(u)).font(.system(size: 12)).foregroundStyle(Color.inkMuted)
                         }
                     }
                     Button {

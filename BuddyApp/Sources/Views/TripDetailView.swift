@@ -488,6 +488,9 @@ struct TripDetailView: View {
 
             Spacer()
 
+            // Al ver un lugar (sin trip propio) el «•••» solo repetía Compartir, que ya está
+            // en Información: se quita (Keyla, 2 Dic 2026). Queda para cancelar tu trip.
+            if journey != nil {
             Menu {
                 Button {
                     let destName = journey?.destination?.name ?? route.title
@@ -520,6 +523,7 @@ struct TripDetailView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(GlassCircleButtonStyle())
+            }
         }
         .padding(.horizontal, 16)
         .confirmationDialog(
@@ -1333,9 +1337,9 @@ struct PlaceGuideDetailSheet: View {
     }
 
     private enum Tab: String, CaseIterable {
-        case productos = "Productos", info = "Información", fotos = "Fotos", buddies = "Buddies"
+        case info = "Información", fotos = "Fotos", productos = "Productos", buddies = "Buddies"
         /// Pestañas visibles: Buddies queda oculta en Villa Rica V1.
-        static var visible: [Tab] { HomeRowsView.showsBuddyTools ? allCases : [.productos, .info, .fotos] }
+        static var visible: [Tab] { HomeRowsView.showsBuddyTools ? allCases : [.info, .fotos, .productos] }
         var icon: String {
             switch self {
             case .fotos:   return "photo.on.rectangle"
@@ -1345,10 +1349,10 @@ struct PlaceGuideDetailSheet: View {
             }
         }
     }
-    @State private var tab: Tab = .productos
+    @State private var tab: Tab = .info
     @State private var userPickedTab = false
     /// Mismo orden para todos los negocios, como en el rediseño (Keyla, 1 Dic 2026):
-    /// Productos · Información · Fotos. Sin productos se abre en Información.
+    /// Ahora Información · Fotos · Productos, abre en Información (Keyla, 2 Dic 2026).
     private var noProducts: Bool { (productsState == .loaded || productsState == .notLinked || productsState == .failed) && products.isEmpty }
     private var visibleTabs: [Tab] {
         Tab.visible
@@ -1595,7 +1599,7 @@ struct PlaceGuideDetailSheet: View {
         // quedaban con las del lugar anterior: un .task sin id corre UNA sola
         // vez por instancia de vista, y bottomSection reusa la misma vista al
         // cambiar selectedPlace, así que nunca volvía a pedir la galería.
-        .task(id: place.id) { userPickedTab = false; tab = (startOnPhotos || isRecommending) ? .fotos : .productos; await loadProducts() }
+        .task(id: place.id) { userPickedTab = false; tab = (startOnPhotos || isRecommending) ? .fotos : .info; await loadProducts() }
         .navigationDestination(item: $ownerEditRoute) { r in FincasProductEditView(route: r) }
         // Al guardar en el editor, las tarjetas muestran la foto y el precio nuevos.
         .onReceive(NotificationCenter.default.publisher(for: .fincasProductsChanged)) { _ in
@@ -2781,7 +2785,7 @@ struct PlaceGuideDetailSheet: View {
                             placeName: place.name) {
                 if !expanded { onPanelDragEnd?(-100) }
             }
-            if editCtx == nil { PlaceLocationCard(place: place, onNavigate: onNavigate).padding(.top, 12) }
+            // Sin sección Ubicación en la ficha (Keyla, 2 Dic 2026): «Cómo llegar» ya está arriba.
             if let ctx = editCtx {
                 BusinessPanelAbout(ctx: ctx)
                 // Sin "Cobertura" en la ficha del dueño (Keyla, 26 Nov 2026).
