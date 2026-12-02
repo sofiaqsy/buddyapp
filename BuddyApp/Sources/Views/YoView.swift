@@ -812,28 +812,27 @@ struct YoView: View {
             // Una sola pantalla: lugar, fotos y comentario (Keyla, 28 Nov 2026).
             showRecomendarForm = true
         } label: {
-            VStack(spacing: 8) {
-                Image(systemName: "plus")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(Color.brand)
-                    .frame(width: 44, height: 44)
-                    .background(Color.sageTint, in: Circle())
-                Text("Recomendar")
-                    .font(BT.footnoteBold)
-                    .foregroundStyle(Color.brand)
+            // Como una tarjeta más (Keyla, 2 Dic 2026): cuadro punteado del
+            // tamaño de la foto y el texto debajo, como el nombre del lugar.
+            VStack(alignment: .leading, spacing: 8) {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color.border, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    .frame(width: 168, height: 168)
+                    .overlay {
+                        Image(systemName: "plus")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(Color.verde900)
+                            .frame(width: 44, height: 44)
+                            .background(Color.sageTint, in: Circle())
+                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Recomendar").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
+                    Text("Un lugar que te gustó").font(.system(size: 13)).foregroundStyle(Color.inkMuted)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 2)
             }
-            // Mismo ancho que la tarjeta de lugar; el alto lo iguala la fila. Con
-            // alto mínimo de tarjeta: antes de que carguen los lugares se veía
-            // chiquito un segundo (Keyla, 28 Nov 2026).
-            // Del alto de la foto de las tarjetas, no de la tarjeta entera
-            // (Keyla, 2 Dic 2026).
-            .frame(width: 168, height: 168)
-            .background(Color.surface)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                    .strokeBorder(Color.sage, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-            )
+            .frame(width: 168, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
