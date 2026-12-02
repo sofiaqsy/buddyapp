@@ -614,7 +614,9 @@ struct ElegirLugarEnMapaView: View {
                             spotPin(label: spot.name, glyph: spot.placeCategory?.icon, isSelected: isSelected)
                         }
                     } + (mapFeature.map { [.marker(id: "lugar-del-mapa", coordinate: $0.coordinate, color: .terracotta, label: $0.title ?? "")] } ?? []),
-                    selectedId: selectedId,
+                    // El lugar de Buddy bajo el punto se marca como elegido: es «el pin» mientras
+                    // el nuestro se oculta para no tapar su nombre (Keyla, 2 Dic 2026).
+                    selectedId: selectedId ?? ((isMoving || fixedName != nil) ? nil : existingNearCenter?.id),
                     // Se pueden tocar los lugares del mapa (Plaza, hospedajes, cafés…).
                     showsMapPlaces: true,
                     onTapPin: { id in
