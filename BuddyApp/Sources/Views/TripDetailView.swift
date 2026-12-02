@@ -2041,11 +2041,7 @@ struct PlaceGuideDetailSheet: View {
             .photoZoomSource(id: "product-\(entryId(p, pres))", in: productZoom)
             .accessibilityLabel(pres.map { "\(p.name), \($0.label)" } ?? p.name)
             // Guardar el producto (Yo · Guardados, migración 049). Solo visitantes.
-            .overlay(alignment: .topLeading) {
-                if editCtx == nil {
-                    SaveProductButton(product: SavedProduct(product: p, pres: pres, spotId: place.id.uuidString, businessName: place.name))
-                }
-            }
+            // Sin Guardar en la tarjeta: se guarda desde el detalle (Keyla, 2 Dic 2026).
             .overlay(alignment: .topTrailing) {
                 Button {
                     guard !justDragged else { return }
@@ -3312,7 +3308,7 @@ struct BusinessChatView: View {
                     }
                     .frame(width: 40, height: 40)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(target.title).font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
+                        Text(readableBusinessName(target.title)).font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
                         if !subtitleLine.isEmpty {
                             Text(subtitleLine).font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
                         }

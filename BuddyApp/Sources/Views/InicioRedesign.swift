@@ -162,7 +162,7 @@ struct TouristCard: View {
                     if let d = plainDistance(card) { DistanceTag(text: d).padding(10) }
                 }
             VStack(alignment: .leading, spacing: 4) {
-                Text(card.name)
+                Text(readableBusinessName(card.name))
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(Color.verde900)
                     .lineLimit(1)
@@ -185,7 +185,7 @@ struct BusinessRow: View {
                 .frame(width: 76, height: 76)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
             VStack(alignment: .leading, spacing: 5) {
-                Text(card.name)
+                Text(readableBusinessName(card.name))
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(Color.verde900)
                     .lineLimit(1)
@@ -226,7 +226,7 @@ struct ServiceRow: View {
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(Color.verde900)
                     .lineLimit(2)
-                (Text("por ").foregroundStyle(Color.inkMuted) + Text(tile.card.name).fontWeight(.semibold).foregroundStyle(Color.verde900))
+                (Text("por ").foregroundStyle(Color.inkMuted) + Text(readableBusinessName(tile.card.name)).fontWeight(.semibold).foregroundStyle(Color.verde900))
                     .font(.system(size: 13))
                     .lineLimit(1)
                 if let cat = tile.card.category, !cat.isEmpty { CategoryTag(category: cat, size: 14) }
@@ -270,7 +270,7 @@ struct DiscoverGridCard: View {
                     }
                 }
             VStack(alignment: .leading, spacing: 4) {
-                Text(card.name)
+                Text(readableBusinessName(card.name))
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(Color.verde900)
                     .lineLimit(1)
@@ -304,7 +304,7 @@ struct SourceProductCard: View {
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
-            Text("de \(tile.card.name)")
+            Text("de \(readableBusinessName(tile.card.name))")
                 .font(.system(size: 13))
                 .foregroundStyle(Color.verde300)
                 .lineLimit(1)

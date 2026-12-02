@@ -4653,7 +4653,7 @@ struct HomePlaceCard: View {
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(card.name)
+                Text(readableBusinessName(card.name))
                     .font(BT.headline)
                     .foregroundStyle(Color.ink)
                     .lineLimit(1)
