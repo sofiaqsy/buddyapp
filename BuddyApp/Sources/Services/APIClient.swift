@@ -1186,7 +1186,6 @@ final class APIClient {
     // MARK: – Generic helpers (for services like PushService)
 
     func post(path: String, body: [String: Any]) async throws -> [String: Any] {
-        struct AnyResponse: Decodable {}
         _ = try? await requestVoid(path: path, method: "POST", body: body)
         return [:]
     }

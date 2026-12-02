@@ -11,51 +11,6 @@ import PhotosUI
 
 // MARK: - Card
 
-struct CompartirLugarCard: View {
-    let onTap: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            Text("¿ERES BUDDY?")
-                .font(BT.eyebrow)
-                .tracking(2)
-                .foregroundStyle(Color.inkMuted)
-
-            HStack(spacing: Spacing.sm) {
-                Text("🌍").font(.system(size: 22))
-                Text("Compartir un lugar")
-                    .font(BT.headline)
-                    .foregroundStyle(Color.ink)
-            }
-
-            Text("Ayuda a futuros viajeros compartiendo fotos\nde un lugar que conoces.")
-                .font(BT.footnote)
-                .foregroundStyle(Color.inkMuted)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Button {
-                Haptic.medium()
-                onTap()
-            } label: {
-                Text("Compartir")
-                    .font(BT.footnoteBold)
-                    .padding(.horizontal, Spacing.lg)
-                    .padding(.vertical, 10)
-                    .background(Color.ink)
-                    .foregroundStyle(Color.inkInverse)
-                    .clipShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .padding(.top, Spacing.xs)
-        }
-        .padding(Spacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.surface)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.md))
-        .overlay(RoundedRectangle(cornerRadius: Radius.md).strokeBorder(Color.border, lineWidth: 1))
-    }
-}
-
 // MARK: - Sheet: "¿Dónde estás ahora?"
 
 /// Lo elegido en "Buscar en el mapa" para recomendar (Keyla, 26 Nov 2026): nada se

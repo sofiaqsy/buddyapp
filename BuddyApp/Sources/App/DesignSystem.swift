@@ -253,17 +253,6 @@ enum Haptic {
 // MARK: – BRAND GRADIENTS
 // Warm earth-tone gradients. Use instead of teal/blue/green gradients.
 
-enum BuddyGradient {
-    /// Primary brand gradient — dark → Buddy Brown
-    static let brand      = LinearGradient(colors: [Color.tealDeep, Color.brand],    startPoint: .topLeading, endPoint: .bottomTrailing)
-    /// Earthy warm — slightly lighter warm brown
-    static let earth      = LinearGradient(colors: [Color(hex: "3D2B1A"), Color(hex: "6B4226")], startPoint: .topLeading, endPoint: .bottomTrailing)
-    /// Muted taupe — neutral, calm
-    static let taupe      = LinearGradient(colors: [Color(hex: "4A3D35"), Color(hex: "7A6558")], startPoint: .topLeading, endPoint: .bottomTrailing)
-    /// Warm amber — golden accent
-    static let amber      = LinearGradient(colors: [Color(hex: "5C3E1A"), Color(hex: "8B6428")], startPoint: .topLeading, endPoint: .bottomTrailing)
-}
-
 
 // MARK: – SECTION TITLE (Villa Rica, 19 Nov 2026)
 /// Encabezado de sección como en Inicio: oración (no MAYÚSCULAS), title3 bold

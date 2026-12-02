@@ -1089,36 +1089,6 @@ struct TripDetailView: View {
 
 // MARK: – DESTINATION PIN (pioneer: sin spots curados)
 
-struct DestinationPin: View {
-    let name: String
-
-    var body: some View {
-        VStack(spacing: 5) {
-            ZStack {
-                Circle()
-                    .fill(Color.sand)
-                    .frame(width: 46, height: 46)
-                    .shadow(color: Color.sand.opacity(0.4), radius: 8, y: 3)
-                LocationPin(size: 23)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-            Text(name)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color.ink)
-                .lineLimit(1)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule()
-                        .fill(Color.surface)
-                        .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
-                )
-                .fixedSize()
-        }
-    }
-}
-
 // MARK: – RECOMMENDATION PIN
 // Jerarquía por fuerza de recomendación (no por sticker):
 //   • Featured  → píldora con glifo + nombre SIEMPRE visible (top de la comunidad)
@@ -4030,67 +4000,6 @@ struct PlacePublicInfo: View {
     }
 }
 
-
-/// Ubicación del lugar en la ficha: mapa pequeño con su pin, dirección, «Cómo llegar» y «Copiar dirección».
-struct PlaceLocationCard: View {
-    let place: Place
-    let onNavigate: () -> Void
-    @State private var address: String?
-    @State private var copied = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                BuddyIcon(name: .distancia, size: 20, duotone: false)
-                Text("Ubicación").font(.system(size: 17, weight: .bold)).foregroundStyle(Color.verde900)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                BuddyMap(camera: .constant(.region(MKCoordinateRegion(center: place.coordinate,
-                                                                     latitudinalMeters: 600, longitudinalMeters: 600))),
-                         pins: [BuddyMapPin(id: "lugar", coordinate: place.coordinate, anchor: .bottom) { _ in
-                             BuddyDropPin(symbol: place.categoryName.map { CategoryIcon.symbol(for: $0) } ?? "mappin")
-                         }],
-                         showsUserLocation: false, interactive: false)
-                    .frame(height: 120)
-                    .allowsHitTesting(false)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(address ?? "Villa Rica, Oxapampa, Pasco")
-                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.verde900)
-                    HStack(spacing: 10) {
-                        Button(action: onNavigate) {
-                            Text("Cómo llegar").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                                .padding(.horizontal, 18).frame(height: 40)
-                                .background(Color.verde900, in: Capsule())
-                        }
-                        .buttonStyle(.pressable)
-                        Button {
-                            UIPasteboard.general.string = address ?? "\(place.latitude), \(place.longitude)"
-                            Haptic.success(); copied = true
-                        } label: {
-                            Text(copied ? "Copiada" : "Copiar dirección").font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(Color.verde900)
-                                .padding(.horizontal, 18).frame(height: 40)
-                                .overlay(Capsule().strokeBorder(Color.border, lineWidth: 1))
-                        }
-                        .buttonStyle(.pressable)
-                    }
-                    .padding(.top, 8)
-                }
-                .padding(14)
-            }
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.border, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-        }
-        .task(id: place.id) {
-            let marks = try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: place.latitude, longitude: place.longitude))
-            // Solo la calle: el geocodificador a veces da otro distrito (p. ej. «Pozuzo»).
-            if let street = marks?.first?.thoroughfare, !street.isEmpty {
-                address = "\(street), Villa Rica, Oxapampa, Pasco"
-            }
-        }
-    }
-}
 
 
 

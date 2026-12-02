@@ -1121,44 +1121,6 @@ struct PlanningToggleCard: View {
 
 // MARK: – QUICK OPTION CARD
 
-struct QuickOptionCard: View {
-    let icon: String
-    let title: String
-    let subtitle: String
-    let isSelected: Bool
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: { Haptic.select(); onTap() }) {
-            VStack(alignment: .leading, spacing: 6) {
-                AppIcon(name: icon, size: 16)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(isSelected ? Color.inkInverse : Color.brand)
-                    .frame(width: 36, height: 36)
-                    .background(isSelected ? Color.brand : Color.paleSage, in: RoundedRectangle(cornerRadius: 10))
-                Text(title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.ink)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(2, reservesSpace: true)
-                Text(subtitle.isEmpty ? " " : subtitle)
-                    .font(BT.caption1)
-                    .foregroundStyle(Color.inkMuted)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Spacing.md)
-            .background(isSelected ? Color.paleSage : Color.surface)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.lg))
-            .overlay(RoundedRectangle(cornerRadius: Radius.lg).strokeBorder(
-                isSelected ? Color.brand : .clear, lineWidth: 1.5))
-            .cardShadow()
-        }
-        .buttonStyle(.pressable)
-        .accessibilityLabel(subtitle.isEmpty ? title : "\(title), \(subtitle)")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
 
 /// Línea del lugar en el visor (Keyla, 28 Nov 2026): "Villa Rica · Plaza, Aneczú".
 enum TripPlaceLine {

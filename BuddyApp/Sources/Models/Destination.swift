@@ -17,31 +17,6 @@ struct Destination: Identifiable, Codable {
     var fullName: String { "\(name), \(country)" }
 }
 
-struct DestinationVisit: Identifiable, Codable {
-    let id: UUID
-    var destination: Destination
-    var arrivalDate: Date?
-    var departureDate: Date?
-    var status: VisitStatus
-    var collectedPlaceIDs: [UUID]
-    var hostID: UUID?
-
-    enum VisitStatus: String, Codable {
-        case upcoming, active, completed
-    }
-
-    var collectedCount: Int { collectedPlaceIDs.count }
-    var totalPlaces: Int { destination.places.count }
-    var progress: Double {
-        guard totalPlaces > 0 else { return 0 }
-        return Double(collectedCount) / Double(totalPlaces)
-    }
-
-    var isCollected: (Place) -> Bool {{ place in
-        self.collectedPlaceIDs.contains(place.id)
-    }}
-}
-
 extension Destination {
     static let villaRica = Destination(
         id: UUID(),

@@ -470,29 +470,6 @@ struct DestinationChipsPicker: View {
     }
 }
 
-/// "Cobertura" en Información: el mismo selector, y cada cambio se guarda.
-struct CoverageEditor: View {
-    let ctx: BusinessEditContext
-    @ObservedObject private var store = CoverageStore.shared
-    @State private var errorText: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Cobertura").font(BT.footnoteBold).foregroundStyle(Color.ink)
-            DestinationChipsPicker(selection: Binding(
-                get: { store.list(ctx.spotId) },
-                set: { new in
-                    Task {
-                        let ok = await store.save(ctx, new)
-                        errorText = ok ? nil : "No pudimos guardar. Intenta de nuevo."
-                    }
-                }))
-            if let errorText { Text(errorText).font(BT.caption1).foregroundStyle(Color.errorRed) }
-        }
-        .task { await store.load(ctx.spotId) }
-    }
-}
-
 /// Chips de destinos con una "x" para quitar, en filas que se acomodan solas.
 private struct FlowChips: View {
     let items: [CoverageDestination]
@@ -921,33 +898,6 @@ struct NewProductFlow: View {
     }
 }
 
-
-/// "?" junto a "Nueva presentación": qué es y un ejemplo (Keyla, 26 Nov 2026).
-struct PresentationHelpButton: View {
-    var isService = false
-    @State private var open = false
-    var body: some View {
-        Button { open = true } label: {
-            Image(systemName: "questionmark.circle").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.brand)
-                .frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .accessibilityLabel("¿Qué es una presentación?")
-        .popover(isPresented: $open, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("¿Qué es una presentación?").font(BT.footnoteBold).foregroundStyle(Color.ink)
-                Text(isService ? "Es otra forma de ofrecer el mismo servicio: otro tipo o duración, con su precio y su foto."
-                               : "Es otra forma de vender el mismo producto: otro tamaño o empaque, con su precio y su foto.")
-                    .font(BT.footnote).foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
-                Text(isService ? "Ej. Habitación simple a S/ 120 por noche y doble a S/ 170 por noche."
-                               : "Ej. Café en bolsa de 250 g a S/ 20 y en bolsa de 1 kg a S/ 60.")
-                    .font(BT.footnote).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(16)
-            .frame(width: 280)
-            .presentationCompactAdaptation(.popover)
-        }
-    }
-}
 
 /// Productos y servicios (Keyla, 29 Nov 2026): un negocio de servicios (transporte,
 /// guías, hospedaje, recreo) cobra "por noche", "por persona"… en vez de g o kg.

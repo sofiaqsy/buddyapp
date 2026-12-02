@@ -2655,41 +2655,6 @@ struct CommunityView: View {
     }
 }
 
-/// Entrada a "Mis trips" en Yo: mismo estilo de tarjeta que Inicio.
-struct MyTripsEntryCard: View {
-    var body: some View {
-        NavigationLink(value: MyTripsRoute()) {
-            HStack(spacing: 12) {
-                Image(systemName: "suitcase")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Color.brand)
-                    .frame(width: 44, height: 44)
-                    .background(Color.paleSage, in: RoundedRectangle(cornerRadius: 12))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Mis trips")
-                        .font(.system(.headline).weight(.bold))
-                        .foregroundStyle(Color.brand)
-                    Text("Registra tu próximo trip y sigue el que está en curso")
-                        .font(BT.footnote)
-                        .foregroundStyle(Color.inkMuted)
-                        .multilineTextAlignment(.leading)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.brand)
-                    .frame(width: 32, height: 32)
-                    .background(Color.sageTint, in: Circle())
-            }
-            .padding(14)
-            .background(Color.surface)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.lg))
-            .cardShadow()
-        }
-        .buttonStyle(.pressable)
-    }
-}
-
 
 // MARK: - Portada de trip sin márgenes
 
