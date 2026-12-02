@@ -335,7 +335,8 @@ struct YoView: View {
             }
             // Recomendar: el mapa del lugar abre en Fotos con "Añadir foto".
             .navigationDestination(for: MySharesRoute.self) { _ in
-                MySharesView(travelerId: user?.id) { navPath.append(RecommendPlaceRoute(card: $0)) }
+                MySharesView(travelerId: user?.id, onOpen: { navPath.append(RecommendPlaceRoute(card: $0)) },
+                             onRecommend: { showRecomendarForm = true })
             }
             .navigationDestination(for: RecommendPlaceRoute.self) { route in
                 PlaceGuideMapSheet(place: route.card)
@@ -904,13 +905,18 @@ struct YoView: View {
             if !topCategories.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Lo que más recomiendas").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.inkMuted)
-                    HStack(spacing: 8) {
-                        ForEach(topCategories, id: \.self) { c in
-                            Text(c).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.verde900)
-                                .padding(.horizontal, 12).frame(height: 32)
-                                .background(Color.white, in: Capsule())
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(topCategories, id: \.self) { c in
+                                Text(c).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.verde900)
+                                    .lineLimit(1).fixedSize()
+                                    .padding(.horizontal, 12).frame(height: 32)
+                                    .background(Color.white, in: Capsule())
+                            }
                         }
+                        .padding(.horizontal, Spacing.edge)
                     }
+                    .padding(.horizontal, -Spacing.edge)
                 }
             }
         }
@@ -1433,7 +1439,7 @@ struct YoView: View {
         async let tripsTask    = try? APIClient.shared.fetchUserTrips(travelerId: me.id)
         async let buddyTask    = try? APIClient.shared.fetchBuddyMe()
         async let destsTask    = try? APIClient.shared.fetchDestinations()
-        async let sharesTask   = try? APIClient.shared.fetchUserShares(travelerId: me.id)
+        async let sharesTask   = try? APIClient.shared.fetchUserShares(travelerId: me.id, limit: 30)
 
         let (s, tp, b, d, sh) = await (stickersTask, tripsTask, buddyTask, destsTask, sharesTask)
         dlog("👤 [YoView] datos cargados — stickers=\(s?.count ?? 0) shares=\(sh?.count ?? 0) trips=\(tp?.items.count ?? 0) hasMore=\(tp?.hasMore ?? false) buddy=\(b?.isBuddy == true ? "sí" : "no") isBuddy=\(b?.profile?.verificationStatus ?? "no-profile")")
@@ -6502,37 +6508,95 @@ struct RecommendedPlaceTile: View {
 
 struct MySharesRoute: Hashable {}
 
-/// «Ver N»: todos los lugares que recomienda, en grilla de dos.
+/// «Ver N» (tablero «Yo · Lugares que recomiendas (Ver 12)», 2 Dic 2026):
+/// filtros por categoría, «Recomendar» y los lugares agrupados por ciudad.
 struct MySharesView: View {
     let travelerId: String?
     var onOpen: (APIPlaceCard) -> Void
+    var onRecommend: () -> Void = {}
     @State private var items: [APIPlaceCard] = []
     @State private var loaded = false
+    @State private var filter: String? = nil
     @Environment(\.dismiss) private var dismiss
+
+    private var categories: [String] {
+        var count: [String: Int] = [:]
+        for p in items { if let c = p.category, !c.isEmpty { count[c, default: 0] += 1 } }
+        return count.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
+    }
+
+    /// Ciudades en el orden en que aparecen (la más reciente primero).
+    private var groups: [(city: String, places: [APIPlaceCard])] {
+        let shown = items.filter { filter == nil || $0.category == filter }
+        var order: [String] = []
+        var byCity: [String: [APIPlaceCard]] = [:]
+        for p in shown {
+            let city = (p.destinationName?.isEmpty == false ? p.destinationName : nil) ?? "Otros lugares"
+            if byCity[city] == nil { order.append(city) }
+            byCity[city, default: []].append(p)
+        }
+        return order.map { ($0, byCity[$0]!) }
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                HStack(spacing: 12) {
+                HStack(spacing: 14) {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
                             .frame(width: 44, height: 44).background(Color.white, in: Circle())
                     }
-                    .accessibilityLabel("Volver al perfil")
+                    .accessibilityLabel("Volver")
                     VStack(alignment: .leading, spacing: 2) {
                         Text("TUS RECOMENDACIONES").font(.system(size: 11, weight: .bold)).tracking(1.2)
                             .foregroundStyle(Color.terracota600)
-                        Text("Lugares que recomiendas").font(.system(size: 24, weight: .heavy)).tracking(-0.4)
+                        Text("Lugares que recomiendas").font(.system(size: 24, weight: .heavy)).tracking(-0.5)
                             .foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
                     }
                 }
+
+                if categories.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            chip("Todos", selected: filter == nil) { filter = nil }
+                            ForEach(categories, id: \.self) { c in
+                                chip(c, selected: filter == c) { filter = c }
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    .padding(.horizontal, -20)
+                }
+
+                Button { Haptic.medium(); onRecommend() } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(Color.verde900)
+                            .frame(width: 48, height: 48).background(Color.paleSage, in: Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Recomendar").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
+                            Text("Un lugar que te gustó").font(.system(size: 13)).foregroundStyle(Color.inkMuted)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(14)
+                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.border, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
                 if !loaded {
                     ProgressView().tint(Color.inkMuted).frame(maxWidth: .infinity).padding(.top, 40)
                 } else {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], alignment: .leading, spacing: 18) {
-                        ForEach(items, id: \.id) { p in
-                            Button { onOpen(p) } label: { RecommendedPlaceTile(card: p, width: nil) }
-                                .buttonStyle(.plain)
+                    ForEach(groups, id: \.city) { g in
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(g.city).font(.system(size: 18, weight: .heavy)).foregroundStyle(Color.verde900)
+                                .accessibilityAddTraits(.isHeader)
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], alignment: .leading, spacing: 16) {
+                                ForEach(g.places, id: \.id) { p in
+                                    Button { onOpen(p) } label: { RecommendedPlaceTile(card: p, width: nil) }
+                                        .buttonStyle(.plain)
+                                }
+                            }
                         }
                     }
                 }
@@ -6546,5 +6610,17 @@ struct MySharesView: View {
             items = (try? await APIClient.shared.fetchUserShares(travelerId: travelerId, limit: 30)) ?? []
             loaded = true
         }
+    }
+
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button { Haptic.select(); action() } label: {
+            Text(title).font(.system(size: 13, weight: selected ? .bold : .semibold))
+                .lineLimit(1).fixedSize()
+                .foregroundStyle(selected ? Color.white : Color.verde900)
+                .padding(.horizontal, 14).frame(height: 36)
+                .background(selected ? Color.verde900 : Color.white, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
