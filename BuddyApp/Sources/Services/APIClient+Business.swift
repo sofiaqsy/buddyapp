@@ -148,7 +148,7 @@ extension APIClient {
         }
         var hasFacts: Bool { entryFee != nil || walkMinutes != nil || difficulty != nil || bestTime != nil }
         static func label(difficulty d: String) -> String {
-            switch d { case "facil": return "Fácil"; case "moderada": return "Moderada"; case "dificil": return "Difícil"; default: return d.capitalized }
+            switch d { case "facil": return "Fácil"; case "moderada": return "Media"; case "dificil": return "Difícil"; default: return d.capitalized }
         }
     }
 
