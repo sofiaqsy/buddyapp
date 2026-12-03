@@ -57,12 +57,16 @@ struct RootView: View {
         // Pestañas en fila, como Facebook (Keyla, 29 Nov 2026): tocar una pestaña desliza
         // toda la pantalla hacia ella y se puede pasar a la vecina deslizando el dedo.
         TabPager(selection: $router.selectedTab,
-                 locked: (router.tabDepth[router.selectedTab] ?? 0) > 0) { tab in
+                 // También con una pantalla abierta por navigationDestination(item:), que no
+                 // cuenta en tabDepth (una publicación de Comunidad): se reconoce porque
+                 // esconde la barra. Sin esto, deslizar en la publicación cambiaba a Inicio
+                 // y la dejaba abierta (Keyla, 3 Dic 2026).
+                 locked: (router.tabDepth[router.selectedTab] ?? 0) > 0 || router.tabBarHidden) { tab in
             switch tab {
-            case .inicio: InicioView().floatingTabBarSpace().perfTabAppear("inicio")
-            case .trips: CommunityView().floatingTabBarSpace().perfTabAppear("comunidad")
-            case .conexiones: ConexionesView().environmentObject(chatStore).floatingTabBarSpace().perfTabAppear("conexiones")
-            case .yo: YoView().environmentObject(authState).environmentObject(routeStore).floatingTabBarSpace().perfTabAppear("yo")
+            case .inicio: InicioView().floatingTabBarSpace().perfTabAppear("inicio").environment(\.buddyTab, .inicio)
+            case .trips: CommunityView().floatingTabBarSpace().perfTabAppear("comunidad").environment(\.buddyTab, .trips)
+            case .conexiones: ConexionesView().environmentObject(chatStore).floatingTabBarSpace().perfTabAppear("conexiones").environment(\.buddyTab, .conexiones)
+            case .yo: YoView().environmentObject(authState).environmentObject(routeStore).floatingTabBarSpace().perfTabAppear("yo").environment(\.buddyTab, .yo)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -76,10 +80,10 @@ struct RootView: View {
                 .offset(y: 16)
                 // Con el teclado abierto la barra se esconde: subía con el teclado
                 // y quedaba cortada encima (Keyla, 24 Nov 2026).
-                .opacity(keyboardVisible || router.hideTabBar > 0 ? 0 : 1)
-                .allowsHitTesting(!keyboardVisible && router.hideTabBar == 0)
+                .opacity(keyboardVisible || router.tabBarHidden ? 0 : 1)
+                .allowsHitTesting(!keyboardVisible && !router.tabBarHidden)
                 .animation(.easeOut(duration: 0.15), value: keyboardVisible)
-                .animation(.easeOut(duration: 0.2), value: router.hideTabBar)
+                .animation(.easeOut(duration: 0.15), value: router.tabBarHidden)
         }
         // Llega una pregunta o respuesta con la app abierta: actualizar el círculo rojo.
         .onReceive(NotificationCenter.default.publisher(for: .pushReceivedForeground)) { _ in
@@ -394,6 +398,9 @@ private struct TabPager<Page: View>: View {
                         if built.contains(tab) { page(tab) } else { Color.canvas }
                     }
                     .containerRelativeFrame(.horizontal)
+                    // Para las pruebas de pantalla: saber qué página se ve (3 Dic 2026).
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("tabPage-\(tab.rawValue)")
                     .id(tab)
                 }
             }
@@ -434,6 +441,14 @@ private struct TabPager<Page: View>: View {
     private func move(to tab: AppTab) {
         let wasBuilt = built.contains(tab)
         build(around: tab)
+        // `position` puede quedar en la pestaña pedida aunque el paginado no llegó
+        // a moverse (salto animado cortado al volver de un detalle): la barra ya no
+        // respondía a esa pestaña (3 Dic 2026). Se compara con la página que se ve.
+        if position == tab && visiblePage != tab {
+            position = nil
+            DispatchQueue.main.async { scroll(to: tab) }
+            return
+        }
         guard position != tab else { return }
         // Si la página recién se arma, mover en la misma pasada se perdía: el
         // salto a Yo desde Inicio o Comunidad no hacía nada (2 Dic 2026).
@@ -445,12 +460,20 @@ private struct TabPager<Page: View>: View {
         }
     }
 
+    /// La página que de verdad está en pantalla (iOS 18+: medida del scroll).
+    private var visiblePage: AppTab? {
+        if #available(iOS 18, *) {
+            return AppTab(rawValue: Int(TabPagerProgress.shared.progress.rounded()))
+        }
+        return position
+    }
+
     private func scroll(to tab: AppTab) {
         guard position != tab else { return }
         // Más de una página: sin animación. El paginado cancelaba el salto
         // animado de Inicio o Comunidad a Yo y la pestaña no cambiaba
         // (2 Dic 2026). Al instante, como las pestañas nativas.
-        let far = abs((position ?? selection).rawValue - tab.rawValue) > 1
+        let far = abs((visiblePage ?? selection).rawValue - tab.rawValue) > 1
         if reduceMotion || far { position = tab }
         // Sin rebote y sin arranque brusco: con la curva anterior el primer cuadro ya iba al 60 %.
         else { withAnimation(.spring(duration: 0.34, bounce: 0)) { position = tab } }

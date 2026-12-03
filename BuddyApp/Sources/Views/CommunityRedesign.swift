@@ -41,6 +41,8 @@ enum CommunityFilter: Hashable {
 /// Botón Seguir / Siguiendo para el perfil de un viajero.
 struct FollowButton: View {
     let travelerId: String
+    /// Píldora de 28 pt, como Editar en Yo (perfil de otra persona, 3 Dic 2026).
+    var compact = false
     @ObservedObject private var store = FollowStore.shared
     @State private var failed = false
 
@@ -51,9 +53,9 @@ struct FollowButton: View {
             Task { failed = !(await store.toggle(travelerId)) }
         } label: {
             Text(failed ? "Sin conexión" : (on ? "Siguiendo" : "Seguir"))
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: compact ? 13 : 15, weight: compact ? .bold : .semibold))
                 .foregroundStyle(on ? Color.verde900 : .white)
-                .padding(.horizontal, 22).frame(height: 40)
+                .padding(.horizontal, compact ? 12 : 22).frame(height: compact ? 28 : 40)
                 .background(on ? Color.white : Color.verde900, in: Capsule())
                 .overlay(Capsule().strokeBorder(on ? Color.border : .clear, lineWidth: 1))
         }
@@ -135,6 +137,12 @@ struct CompactTripCard: View {
                 }
             Text(author).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.verde900).lineLimit(1)
         }
+        // Zona de toque de 44 pt sin mover el diseño: 11 pt arriba y abajo que no
+        // ocupan lugar (Keyla, 3 Dic 2026: el nombre de 22 pt era fácil de errar).
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 11)
+        .contentShape(Rectangle())
+        .padding(.vertical, -11)
         if let id = journey.users?.id {
             NavigationLink(value: TravelerProfileRoute(travelerId: id, name: journey.users?.fullName,
                                                        avatarUrl: journey.users?.avatarUrl)) { row }

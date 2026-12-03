@@ -38,6 +38,14 @@ final class SpotsStore: ObservableObject {
         dlog("🗂️ [spots] cache al arrancar → \(spots.count) spot(s) (a los \(Cronometro.desdeArranque())ms)")
     }
 
+    /// Vuelve a pedir la lista para el MISMO lugar que Inicio pidió la última vez
+    /// (el destino elegido), no el GPS: sin ubicación activa, pedir con el GPS
+    /// traía otra lista y los lugares del dueño desaparecían (Keyla, 2 Dic 2026).
+    func refreshSameArea(reason: String) async {
+        let c = ultimaCompletada?.coords ?? inFlightCoords
+        await refresh(lat: c?.coordinate.latitude, lng: c?.coordinate.longitude, reason: reason)
+    }
+
     /// - Parameter omitirSiReciente: el primer fix del GPS al arrancar llega
     ///   casi siempre al mismo lugar que la ubicación conocida con la que ya se
     ///   pidió. Con esto no se repite la petición (ni el reordenamiento que

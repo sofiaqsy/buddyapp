@@ -320,7 +320,13 @@ private struct BuddyScaledFont: ViewModifier {
         }
     }
 
+    /// Keyla, 2 Dic 2026: siempre el tamaño del diseño, aunque el teléfono tenga el texto
+    /// más grande («Keep design size always»). Para volver a crecer con el sistema, pon
+    /// `followsSystemSize = true`.
+    static let followsSystemSize = false
+
     func body(content: Content) -> some View {
+        guard Self.followsSystemSize else { return content.font(.system(size: size, weight: weight)) }
         let category = Self.category(dts)
         let scaled = category == .large ? size
             : UIFontMetrics(forTextStyle: Self.style(for: size))
@@ -333,5 +339,32 @@ extension View {
     /// Como `.font(.system(size:weight:))`, pero sigue el tamaño de texto del sistema (tope xxxLarge).
     func buddyFont(_ size: CGFloat, _ weight: Font.Weight = .regular) -> some View {
         modifier(BuddyScaledFont(size: size, weight: weight))
+    }
+}
+
+// MARK: – Campos de precio y tamaño
+
+/// Precio y tamaño solo aceptan números (Keyla, 2 Dic 2026: el campo dejaba
+/// escribir letras). Coma o punto decimal, uno solo, guardado como punto.
+enum DecimalInput {
+    static func clean(_ s: String) -> String {
+        var out = ""
+        var sawDot = false
+        for ch in s {
+            if ch.isASCII && ch.isNumber { out.append(ch) }
+            else if (ch == "." || ch == ","), !sawDot { sawDot = true; out.append(".") }
+        }
+        return out
+    }
+}
+
+extension View {
+    /// Teclado decimal + filtro: lo que no sea número no entra, ni pegado.
+    func decimalInput(_ text: Binding<String>) -> some View {
+        keyboardType(.decimalPad)
+            .onChange(of: text.wrappedValue) { _, v in
+                let c = DecimalInput.clean(v)
+                if c != v { text.wrappedValue = c }
+            }
     }
 }

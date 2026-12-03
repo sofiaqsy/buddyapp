@@ -10,6 +10,20 @@ private func plainDistance(_ card: APIPlaceCard) -> String? {
     HomePlaceCard.realDistance(card)?.replacingOccurrences(of: "A ", with: "")
 }
 
+/// Una opción del selector «Tu destino» (Keyla, 2 Dic 2026).
+struct HomeDestinationOption: Identifiable {
+    let id: String
+    let title: String
+    let selected: Bool
+    let select: () -> Void
+}
+
+/// Destino elegido en Inicio: Villa Rica por defecto, o la ciudad donde está el usuario.
+@MainActor final class HomeOriginChoice: ObservableObject {
+    static let shared = HomeOriginChoice()
+    @Published var useMyCity = false
+}
+
 /// Encabezado verde: logo, píldora de ubicación, «Tu destino», nombre, frase y buscador.
 struct HomeHeader<Search: View>: View {
     let topInset: CGFloat
@@ -17,7 +31,22 @@ struct HomeHeader<Search: View>: View {
     let slogan: String?
     let locationLabel: String
     let onTapLocation: () -> Void
+    /// Opciones del selector de destino (Villa Rica + la ciudad del usuario). Vacío: botón simple.
+    var destinationOptions: [HomeDestinationOption] = []
     @ViewBuilder let search: () -> Search
+
+    private var locationPill: some View {
+        HStack(spacing: 6) {
+            BuddyIcon(name: .distancia, size: 15, color: .terracota300, duotone: false)
+            Text(locationLabel).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+        }
+        .foregroundStyle(Color.salvia100)
+        .padding(.horizontal, 11)
+        .frame(height: 34)
+        .background(Color.white.opacity(0.06), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -25,21 +54,22 @@ struct HomeHeader<Search: View>: View {
                 Image("BuddyLogoWhite").resizable().scaledToFit().frame(height: 28)
                     .accessibilityLabel("Buddy")
                 Spacer()
-                Button(action: onTapLocation) {
-                    HStack(spacing: 6) {
-                        BuddyIcon(name: .distancia, size: 15, color: .terracota300, duotone: false)
-                        Text(locationLabel).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
-                    }
-                    .foregroundStyle(Color.salvia100)
-                    .padding(.horizontal, 11)
-                    .frame(height: 34)
-                    .background(Color.white.opacity(0.06), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                if destinationOptions.isEmpty {
+                    Button(action: onTapLocation) { locationPill }
+                        .buttonStyle(.pressable)
+                        .accessibilityLabel(locationLabel)
+                        .accessibilityHint("Ubicación")
+                } else {
+                    Menu {
+                        ForEach(destinationOptions) { o in
+                            Button { Haptic.select(); o.select() } label: {
+                                if o.selected { Label(o.title, systemImage: "checkmark") } else { Text(o.title) }
+                            }
+                        }
+                    } label: { locationPill }
+                    .accessibilityLabel(locationLabel)
+                    .accessibilityHint("Elige tu destino")
                 }
-                .buttonStyle(.pressable)
-                .accessibilityLabel(locationLabel)
-                .accessibilityHint("Ubicación")
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("TU DESTINO")
@@ -65,6 +95,10 @@ struct HomeHeader<Search: View>: View {
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.verde900, in: UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28))
+        // Al tirar hacia abajo, arriba sigue el verde del encabezado (Keyla, 2 Dic 2026).
+        .background(alignment: .top) {
+            Color.verde900.frame(height: 1000).offset(y: -999).allowsHitTesting(false)
+        }
     }
 }
 
@@ -151,10 +185,16 @@ struct CategoryShortcutRow: View {
 /// Tarjeta grande de lugar turístico: foto 280 × 196, distancia encima, nombre y categoría debajo.
 struct TouristCard: View {
     let card: APIPlaceCard
+    /// Negocio con «Lugar turístico»: se muestra su tipo (Mirador) en vez de su categoría (Fincas).
+    var touristKind: String? = nil
+    @ObservedObject private var ownerStore = OwnerPhotoStore.shared
+    /// Negocio con «Lugar turístico»: su portada del dueño, no la foto vieja del lugar (Keyla, 3 Dic 2026).
+    private var isBusiness: Bool { !HomeRowsView.touristCategories.contains(HomeRowsView.categoryName(card)) }
+    private var photo: String? { (isBusiness ? ownerStore.cover(card.id.lowercased()) : nil) ?? card.coverUrl }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            CachedImage(urlString: card.coverUrl) { img in img.resizable().scaledToFill() }
+            CachedImage(urlString: photo) { img in img.resizable().scaledToFill() }
                 placeholder: { Color.arena }
                 .frame(width: 280, height: 196)
                 .clipShape(RoundedRectangle(cornerRadius: 22))
@@ -166,10 +206,11 @@ struct TouristCard: View {
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(Color.verde900)
                     .lineLimit(1)
-                if let cat = card.category, !cat.isEmpty { CategoryTag(category: cat) }
+                if let cat = touristKind ?? card.category, !cat.isEmpty { CategoryTag(category: cat) }
             }
             .padding(.horizontal, 4)
         }
+        .task(id: card.id) { if isBusiness { await ownerStore.loadIfNeeded(card.id.lowercased()) } }
         .frame(width: 280)
     }
 }
@@ -177,10 +218,12 @@ struct TouristCard: View {
 /// Fila de negocio: foto cuadrada, nombre, categoría y distancia, con flecha.
 struct BusinessRow: View {
     let card: APIPlaceCard
+    @ObservedObject private var ownerStore = OwnerPhotoStore.shared
 
     var body: some View {
         HStack(spacing: 14) {
-            CachedImage(urlString: card.coverUrl) { img in img.resizable().scaledToFill() }
+            // Portada del dueño primero, como la ficha del negocio (Keyla, 3 Dic 2026).
+            CachedImage(urlString: ownerStore.cover(card.id.lowercased()) ?? card.coverUrl) { img in img.resizable().scaledToFill() }
                 placeholder: { Color.arena }
                 .frame(width: 76, height: 76)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -197,6 +240,7 @@ struct BusinessRow: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Color.inkMuted)
         }
+        .task(id: card.id) { await ownerStore.loadIfNeeded(card.id.lowercased()) }
         .padding(10)
         .background(Color.hueso, in: RoundedRectangle(cornerRadius: 18))
         .contentShape(RoundedRectangle(cornerRadius: 18))

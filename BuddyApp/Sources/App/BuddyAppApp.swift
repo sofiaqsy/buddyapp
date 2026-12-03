@@ -69,6 +69,9 @@ struct BuddyAppApp: App {
                 }
                 .tint(Color.brand)
                 .preferredColorScheme(.light)
+                // Siempre el tamaño de texto del diseño, aunque el teléfono lo tenga más grande
+                // (Keyla, 2 Dic 2026). Las pantallas con su propio tope ya no crecen.
+                .dynamicTypeSize(.large)
                 .animation(.easeInOut(duration: 0.3), value: authState.isLoggedIn)
         }
     }

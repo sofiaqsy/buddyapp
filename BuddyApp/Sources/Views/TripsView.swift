@@ -2158,22 +2158,23 @@ struct StoriesRowsView: View {
             TripCommentsView(journey: r.journey, post: true, startAtComments: r.comments)
         }
         .fullScreenCover(item: $presented) { p in
-            StoryViewerSheet(journeys: p.list, start: p.start, systemDismiss: PhotoZoom.systemAvailable, startWithComments: p.comments,
-                             onShowing: { zoomKey = "\(p.row)|\($0)" })
-                .photoZoomDestination(id: zoomKey, in: rowsZoom)
+            StoryViewerSheet(journeys: p.list, start: p.start, systemDismiss: false, startWithComments: p.comments,
+                             onShowing: { zoomKey = "\(p.row)|\($0)" },
+                             sourceFrame: { id, _ in PhotoFrames.shared.source(PhotoFrames.key("\(p.row)|\(id)", rowsZoom)) })
         }
     }
 
-    // Todo · <destinos> · Personas que sigo (rediseño)
+    // Todo · Personas que sigo · <destinos>
     private var chips: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 CommunityChip(title: "Todo", selected: filter == .all) { pick(.all) }
-                ForEach(destinationNames, id: \.self) { d in
-                    CommunityChip(title: d, selected: filter == .destination(d)) { pick(.destination(d)) }
-                }
+                // Segundo lugar (Keyla, 3 Dic 2026): visible sin desplazar los destinos.
                 if Session.isVerified {
                     CommunityChip(title: "Personas que sigo", selected: filter == .following) { pick(.following) }
+                }
+                ForEach(destinationNames, id: \.self) { d in
+                    CommunityChip(title: d, selected: filter == .destination(d)) { pick(.destination(d)) }
                 }
             }
             .padding(.horizontal, Spacing.edge)
@@ -2352,7 +2353,7 @@ struct StoriesRowsView: View {
                         ForEach(all) { j in
                             let key = "\(title)|\(j.id)"
                             StoryCarouselCard(journey: j, showsPlace: showsPlace, siblings: all,
-                                              onOpen: { zoomKey = key; presented = Presented(row: title, list: all, start: j) },
+                                              onOpen: { presentPhotoViewer { zoomKey = key; presented = Presented(row: title, list: all, start: j) } },
                                               zoomNamespace: rowsZoom, zoomKey: key)
                                 .id(key)
                         }
@@ -2402,7 +2403,7 @@ struct StoryCarouselCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button { Haptic.light(); if let onOpen { onOpen() } else { showStory = true } } label: {
+            Button { Haptic.light(); if let onOpen { onOpen() } else { presentPhotoViewer { showStory = true } } } label: {
                 // Misma foto 4:5 en todas: la portada sin el margen de la página
                 // (antes salía una foto pequeña en el centro; Keyla, 28 Nov 2026).
                 // La imagen original, sin recortar: el recorte la dejaba borrosa (Keyla, 29 Nov 2026).
@@ -2433,7 +2434,7 @@ struct StoryCarouselCard: View {
             .buttonStyle(.pressable)
             // La transición de zoom va en el botón y no dentro: dentro, el botón
             // perdía su etiqueta para VoiceOver (y las pruebas no lo encontraban).
-            .modifier(OptionalZoomSource(id: zoomKey ?? journey.id, namespace: zoomNamespace ?? photoZoom))
+            .photoZoomSource(id: zoomKey ?? journey.id, in: zoomNamespace ?? photoZoom, cornerRadius: Radius.lg)
             .accessibilityLabel("Publicación de \(author) en \(place)")
             // Autor a la izquierda; me gusta y guardar a la derecha (Keyla, 29 Nov 2026).
             // Botones aparte del enlace: tocarlos no abre el perfil.
@@ -2507,8 +2508,8 @@ struct StoryCarouselCard: View {
         .clipShape(RoundedRectangle(cornerRadius: Radius.lg))
         .cardShadow()
         .fullScreenCover(isPresented: $showStory) {
-            StoryViewerSheet(journeys: siblings, start: journey, systemDismiss: PhotoZoom.systemAvailable)
-                .photoZoomDestination(id: journey.id, in: photoZoom)
+            StoryViewerSheet(journeys: siblings, start: journey, systemDismiss: false,
+                             sourceFrame: { id, _ in PhotoFrames.shared.source(PhotoFrames.key(id, photoZoom)) })
         }
     }
 }
@@ -2610,6 +2611,13 @@ struct CommunityView: View {
                 .toolbar(.hidden, for: .navigationBar)
                 .refreshable { reloadToken += 1 }
                 .onChange(of: navPath.count) { _, c in AppRouter.shared.tabDepth[.trips] = c }
+                // Notificación «empezó a seguirte»: abre el perfil de esa persona (3 Dic 2026).
+                .onReceive(AppRouter.shared.$pendingTravelerProfile) { id in
+                    guard let id else { return }
+                    AppRouter.shared.pendingTravelerProfile = nil
+                    navPath = NavigationPath()
+                    navPath.append(TravelerProfileRoute(travelerId: id, name: nil, avatarUrl: nil))
+                }
                 .fullScreenCover(item: $newTrip) { trip in
                     TripEditorSheet(journey: trip, initialPage: -1, isTripWorkspace: true) {
                         TripDraftStore.shared.refresh()

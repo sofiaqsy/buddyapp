@@ -277,7 +277,7 @@ struct FincasProductEditView: View {
         VStack(alignment: .leading, spacing: 8) {
             sectionLabel(OfferUnits.isService(d.unit) ? "Cobro" : "Cantidad")
             if !OfferUnits.isService(d.unit) {
-                TextField("250", text: p.size).keyboardType(.decimalPad)
+                TextField("250", text: p.size).decimalInput(p.size)
                     .focused($editFocus, equals: .size)
                     .buddyFont(15, .bold).foregroundStyle(Color.verde900)
                     .multilineTextAlignment(.center)
@@ -298,7 +298,7 @@ struct FincasProductEditView: View {
             sectionLabel("Precio")
             HStack(spacing: 8) {
                 Text("S/").buddyFont(16, .heavy).foregroundStyle(Color.inkMuted)
-                TextField("0.00", text: p.price).keyboardType(.decimalPad)
+                TextField("0.00", text: p.price).decimalInput(p.price)
                     .focused($editFocus, equals: .price)
                     .buddyFont(17, .heavy).foregroundStyle(Color.verde900)
             }
@@ -469,7 +469,7 @@ struct FincasProductEditView: View {
             .font(BT.caption1).foregroundStyle(Color.inkMuted)
             HStack(spacing: 8) {
                 if !OfferUnits.isService(p.wrappedValue.unit) {
-                TextField("Tamaño", text: p.size).keyboardType(.decimalPad)
+                TextField("Tamaño", text: p.size).decimalInput(p.size)
                     .font(BT.callout).padding(.horizontal, 12).frame(height: 44)
                     .background(Color.canvas, in: Capsule())
                 }
@@ -486,7 +486,7 @@ struct FincasProductEditView: View {
                     .font(BT.callout).padding(.horizontal, 12).frame(height: 44)
                     .background(Color.canvas, in: Capsule())
                 }
-                TextField("S/ precio", text: p.price).keyboardType(.decimalPad)
+                TextField("S/ precio", text: p.price).decimalInput(p.price)
                     .font(BT.callout).padding(.horizontal, 12).frame(height: 44)
                     .background(Color.canvas, in: Capsule())
             }

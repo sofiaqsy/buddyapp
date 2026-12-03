@@ -29,9 +29,15 @@ struct TouristPlaceView: View {
     @State private var about: String? = nil
     @State private var gallery: APIPlaceGallery? = nil
     @State private var nearby: [APIPlaceCard] = []
+    /// Negocios de «Cerca de aquí» que cobran su propia entrada.
+    @State private var nearbyCharging: [String: String] = [:]   // id → «Entrada S/ 10.00»
     @State private var heroIndex = 0
     @State private var viewerIndex: Int? = nil
+    @State private var heroFrames = PhotoFrames()
     @State private var community: PlaceCommunityRoute? = nil
+    /// Negocios reales para «¿Necesitas transporte?» y «Ve con un guía local»; sin uno, no se muestran.
+    @State private var transport: APIPlaceCard? = nil
+    @State private var guide: APIPlaceCard? = nil
 
     private var spotId: String { card.id.lowercased() }
     private var heroPhotos: [String] {
@@ -43,43 +49,77 @@ struct TouristPlaceView: View {
     private var travelerPhotos: [String] { gallery?.visits.flatMap(\.photos) ?? [] }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 hero
-                VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 30) {
                     titleBlock
                     if let v = visit, v.hasFacts { factsGrid(v) }
+                    if let v = visit, v.isFree { freeNote(proxy) }
                     if let about, !about.isEmpty { aboutSection(about) }
                     howToGet
-                    if card.lat != nil, card.lng != nil {
-                        VStack(alignment: .leading, spacing: 12) {
-                            sectionTitle("Ubicación")
-                            PlaceLocationCardView(card: card)
-                        }
-                    }
+                    // Sin sección «Ubicación» (Keyla, 3 Dic 2026).
                     if let v = visit, !v.bring.isEmpty || v.safetyNote != nil { bringSection(v) }
-                    if !nearby.isEmpty { nearbySection }
+                    // Sin «Ve con un guía local» (Keyla, 3 Dic 2026).
+                    if !nearby.isEmpty { nearbySection.id("cerca") }
                     communitySection
                     if let r = visit?.reviewedAt { footer(r) }
                 }
                 .padding(.horizontal, Spacing.edge)
-                .padding(.top, 20)
+                .padding(.top, 24)
                 .padding(.bottom, 130)
+                // El cuerpo sube sobre la foto con esquinas redondeadas, como en el diseño.
+                .background(Color.lienzo, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
+                .padding(.top, -28)
             }
         }
         .scrollIndicators(.hidden)
+        }
         .ignoresSafeArea(edges: .top)
-        .background(Color.white.ignoresSafeArea())
+        .background(Color.lienzo.ignoresSafeArea())
+        // Volver, guardar y compartir quedan fijos arriba al desplazar, como en la ficha
+        // del negocio (Keyla, 2 Dic 2026).
+        .overlay(alignment: .top) { topBar }
+        .edgeSwipeBack { dismiss() }
         .toolbar(.hidden, for: .navigationBar)
+        .hidesBuddyTabBar()
         .task(id: card.id) { await load() }
         .navigationDestination(item: $community) { r in PlaceCommunityView(route: r) }
         .fullScreenCover(item: Binding(get: { viewerIndex.map { PhotoIndex(i: $0) } },
-                                       set: { viewerIndex = $0?.i })) { p in
-            SimplePhotoViewer(urls: heroPhotos, start: p.i)
+                                       set: { v in presentPhotoViewer { viewerIndex = v?.i } })) { p in
+            // El mismo visor de todas las fotos (Keyla, 3 Dic 2026): deslizar de lado,
+            // zoom, deslizar hacia abajo cierra y vuelve a la foto grande que se ve.
+            PlacePhotoViewer(photos: heroPhotos, inicial: p.i,
+                             onShowing: { heroIndex = $0 },
+                             sourceFrame: { heroFrames.source("\($0)") },
+                             landingChrome: AnyView(topBar))
         }
     }
 
     private struct PhotoIndex: Identifiable { let i: Int; var id: Int { i } }
+
+    /// Volver, guardar y compartir. El visor dibuja una copia que aparece al aterrizar la foto.
+    private var topBar: some View {
+            HStack {
+            CircleBackButton { dismiss() }
+            Spacer()
+            if Session.isVerified {
+                let saved = infoStore.info[spotId]?.savedByMe ?? false
+                circleButton(icon: saved ? "bookmark.fill" : "bookmark", label: saved ? "Guardado" : "Guardar") {
+                    Haptic.select(); Task { _ = await infoStore.toggleSaved(spotId) }
+                }
+            }
+            ShareLink(item: shareText) {
+                Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.verde900).frame(width: 44, height: 44)
+                    .background(Color.white, in: Circle())
+            }
+            .accessibilityLabel("Compartir")
+        }
+        .padding(.horizontal, Spacing.edge)
+        .padding(.top, 4)
+            }
 
     // MARK: Foto grande con volver, guardar y compartir
     private var hero: some View {
@@ -94,33 +134,16 @@ struct TouristPlaceView: View {
                             .overlay(CachedImage(urlString: url) { img in img.resizable().scaledToFill() } placeholder: { Color.arena })
                             .clipped()
                             .contentShape(Rectangle())
-                            .onTapGesture { viewerIndex = i }
+                            .photoFrame("\(i)", in: heroFrames)
+                            .onTapGesture { presentPhotoViewer { viewerIndex = i } }
                             .tag(i)
                             .accessibilityLabel("Foto de \(card.name)")
                     }
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: 360)
+            .frame(height: 330)
 
-            HStack {
-                circleButton(icon: "chevron.left", label: "Volver") { dismiss() }
-                Spacer()
-                if Session.isVerified {
-                    let saved = infoStore.info[spotId]?.savedByMe ?? false
-                    circleButton(icon: saved ? "bookmark.fill" : "bookmark", label: saved ? "Guardado" : "Guardar") {
-                        Haptic.select(); Task { _ = await infoStore.toggleSaved(spotId) }
-                    }
-                }
-                ShareLink(item: shareText) {
-                    Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Color.verde900).frame(width: 44, height: 44)
-                        .background(Color.white, in: Circle())
-                }
-                .accessibilityLabel("Compartir")
-            }
-            .padding(.horizontal, Spacing.edge)
-            .padding(.top, 60)
         }
         .overlay(alignment: .bottomTrailing) {
             if photos.count > 1 {
@@ -128,7 +151,7 @@ struct TouristPlaceView: View {
                     .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 10).frame(height: 26)
                     .background(Color.black.opacity(0.55), in: Capsule())
-                    .padding(14)
+                    .padding(.horizontal, 16).padding(.bottom, 44)
             }
         }
     }
@@ -152,30 +175,29 @@ struct TouristPlaceView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("LUGAR TURÍSTICO · \(HomeRowsView.categoryName(card).uppercased())")
                 .font(.system(size: 11, weight: .bold)).tracking(1.1).foregroundStyle(Color.terracota600)
-            Text(card.name).font(.system(size: 28, weight: .bold)).foregroundStyle(Color.verde900)
+            Text(card.name).font(.system(size: 30, weight: .heavy)).tracking(-0.8).foregroundStyle(Color.verde900)
                 .accessibilityAddTraits(.isHeader)
-            if let d = HomePlaceCard.realDistance(card) {
-                Text("\(d) · Villa Rica, Oxapampa, Pasco").font(.system(size: 14)).foregroundStyle(Color.inkMuted)
-            } else {
-                Text("Villa Rica, Oxapampa, Pasco").font(.system(size: 14)).foregroundStyle(Color.inkMuted)
-            }
+            // Como en el diseño: «A 3,1 km de Villa Rica», medido en línea recta desde la
+            // Plaza de Villa Rica (no desde el usuario). La plaza misma no lo muestra.
+            Text([Self.fromTown(card), "Oxapampa, Pasco"].compactMap { $0 }.joined(separator: " · "))
+                .font(.system(size: 14)).foregroundStyle(Color.inkMuted)
             if visit?.alwaysOpen == true {
                 hoursLine(open: true, text: "Abierto todo el día")
             } else if let h = visit?.hours, h.count == 7 {
                 let isOpen = PlacePublicInfo.isOpenNow(h)
                 hoursLine(open: isOpen, text: Self.statusText(h, open: isOpen))
             }
-            Button(action: openDirections) {
-                HStack(spacing: 8) {
-                    BuddyIcon(name: .comoLlegar, size: 18, color: .white, duotone: false)
-                    Text("Cómo llegar").font(.system(size: 16, weight: .semibold))
-                }
-                .foregroundStyle(.white).padding(.horizontal, 20).frame(height: 48)
-                .background(Color.verde900, in: Capsule())
-            }
-            .buttonStyle(.pressable)
-            .padding(.top, 6)
         }
+    }
+
+    static let plaza = CLLocation(latitude: -10.7352237533628, longitude: -75.267688035965)
+    static func fromTown(_ c: APIPlaceCard) -> String? {
+        guard let la = c.lat, let lo = c.lng else { return "Villa Rica" }
+        let m = CLLocation(latitude: la, longitude: lo).distance(from: plaza)
+        if m < 300 { return "Villa Rica" }
+        let d = m < 1000 ? "\(Int((m / 100).rounded()) * 100) m"
+                         : String(format: "%.1f km", m / 1000).replacingOccurrences(of: ".", with: ",")
+        return "A \(d) de Villa Rica"
     }
 
     /// «Abierto hoy · 8:00 a. m. – 5:00 p. m.» como en el diseño.
@@ -196,25 +218,60 @@ struct TouristPlaceView: View {
 
     // MARK: Datos clave
     private func factsGrid(_ v: APIClient.VisitInfo) -> some View {
-        let facts: [(String, String)] = [
-            v.entryFee.map { ("Entrada", $0) },
-            v.walkMinutes.map { ("Caminata", "\($0) min") },
-            v.difficulty.map { ("Dificultad", APIClient.VisitInfo.label(difficulty: $0)) },
-            v.bestTime.map { ("Mejor momento", $0) },
+        // (título, valor, ícono SF: no hay uno igual en BuddyIcon)
+        let facts: [(String, String, String)] = [
+            v.entryFee.map { ("Entrada", $0, "ticket") },
+            v.walkMinutes.map { ("Caminata", "\($0) min", "figure.walk") },
+            v.difficulty.map { ("Dificultad", APIClient.VisitInfo.label(difficulty: $0), "mountain.2") },
+            v.bestTime.map { ("Mejor momento", $0, "sun.max") },
         ].compactMap { $0 }
-        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
             ForEach(facts, id: \.0) { f in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(f.0).font(.system(size: 12)).foregroundStyle(Color.inkMuted)
-                    Text(f.1).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.verde900)
-                        .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Image(systemName: f.2).font(.system(size: 19, weight: .regular))
+                        .foregroundStyle(Color.verde900).frame(width: 22)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(f.0).font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                        Text(f.1).font(.system(size: 15, weight: .heavy))
+                            .foregroundStyle(f.0 == "Entrada" && v.isFree ? Color.success : Color.verde900)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .background(Color.hueso, in: RoundedRectangle(cornerRadius: 14))
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(12)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+
+    // Nota verde cuando la entrada es gratis (diseño «Lugar turístico», Keyla 3 Dic 2026),
+    // sin el enlace «Ver cuáles».
+    private func freeNote(_ proxy: ScrollViewProxy) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.success).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Este lugar es gratis y de libre acceso")
+                    .font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
+                    .fixedSize(horizontal: false, vertical: true)
+                // Solo si algún negocio de «Cerca de aquí» cobra entrada (p. ej. Laguna el Oconal);
+                // «Ver cuáles» baja a esa sección (Keyla, 3 Dic 2026).
+                if !nearbyCharging.isEmpty {
+                    Text("Algunos negocios de los alrededores cobran su propia entrada. Son opcionales: no tienes que pagarles para llegar aquí.")
+                        .font(.system(size: 14)).foregroundStyle(Color.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button { withAnimation { proxy.scrollTo("cerca", anchor: .top) } } label: {
+                        Text("Ver cuáles").font(.system(size: 14, weight: .semibold)).underline()
+                            .foregroundStyle(Color.verde900)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color(hex: "E3ECE4"), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func sectionTitle(_ title: String, eyebrow: String? = nil) -> some View {
@@ -222,7 +279,7 @@ struct TouristPlaceView: View {
             if let eyebrow {
                 Text(eyebrow).font(.system(size: 11, weight: .bold)).tracking(1.1).foregroundStyle(Color.terracota600)
             }
-            Text(title).font(.system(size: 20, weight: .bold)).foregroundStyle(Color.verde900)
+            Text(title).font(.system(size: 20, weight: .heavy)).tracking(-0.3).foregroundStyle(Color.verde900)
                 .accessibilityAddTraits(.isHeader)
         }
     }
@@ -240,11 +297,15 @@ struct TouristPlaceView: View {
         if !steps.isEmpty || visit?.hasSignal != nil {
             VStack(alignment: .leading, spacing: 14) {
                 sectionTitle("Cómo llegar", eyebrow: "PASO A PASO")
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
                         HStack(alignment: .top, spacing: 12) {
-                            Text("\(i + 1)").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
-                                .frame(width: 28, height: 28).background(Color.verde900, in: Circle())
+                            VStack(spacing: 4) {
+                                Text("\(i + 1)").font(.system(size: 13, weight: .heavy)).foregroundStyle(.white)
+                                    .frame(width: 28, height: 28).background(Color.verde900, in: Circle())
+                                Rectangle().fill(Color(hex: "E4E2DA")).frame(width: 2).frame(maxHeight: .infinity)
+                            }
+                            .frame(width: 28)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.verde900)
                                 if let d = s.detail {
@@ -252,12 +313,13 @@ struct TouristPlaceView: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
+                            .padding(.bottom, 16)
                         }
                         .accessibilityElement(children: .combine)
                     }
                     HStack(alignment: .top, spacing: 12) {
-                        BuddyIcon(name: .distancia, size: 20, color: .terracota600, duotone: false)
-                            .frame(width: 28, height: 28)
+                        BuddyIcon(name: .distancia, size: 14, color: .white, duotone: false)
+                            .frame(width: 28, height: 28).background(Color(hex: "C8642F"), in: Circle())
                         VStack(alignment: .leading, spacing: 2) {
                             Text(card.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.verde900)
                             if let sig = visit?.hasSignal {
@@ -266,9 +328,10 @@ struct TouristPlaceView: View {
                             }
                         }
                     }
+                    if let t = transport { transportCard(t) }
                 }
                 .padding(16)
-                .background(Color.hueso, in: RoundedRectangle(cornerRadius: 18))
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
             }
         }
     }
@@ -280,13 +343,69 @@ struct TouristPlaceView: View {
             if !v.bring.isEmpty { FlowLayoutTags(tags: v.bring, style: .outline) }
             if let note = v.safetyNote {
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(Color.terracota600)
-                    Text(note).font(.system(size: 14)).foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "exclamationmark.triangle").font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color(hex: "8F4318"))
+                    Text(note).font(.system(size: 13)).lineSpacing(2).foregroundStyle(Color(hex: "6E3412"))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(14)
+                .padding(.horizontal, 14).padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.terracota50, in: RoundedRectangle(cornerRadius: 14))
+                .background(Color(hex: "FBEFE6"), in: RoundedRectangle(cornerRadius: 16))
             }
+        }
+    }
+
+    // MARK: Transporte y guía (negocios reales de Buddy)
+    private func transportCard(_ t: APIPlaceCard) -> some View {
+        NavigationLink(value: t) {
+            HStack(spacing: 12) {
+                BuddyIcon(name: .transporte, size: 22, color: .verde900)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("¿Necesitas transporte?").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
+                    Text("Ve servicios de transporte en Buddy").font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.inkMuted)
+            }
+            .padding(12)
+            .background(Color.lienzo, in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.pressable)
+        .padding(.top, 16)
+    }
+
+    private func guideSection(_ g: APIPlaceCard) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("Ve con un guía local", eyebrow: "CONTRATA")
+            NavigationLink(value: g) {
+                HStack(spacing: 12) {
+                    Color.salvia100.frame(width: 52, height: 52)
+                        .overlay(CachedImage(urlString: g.coverUrl) { img in img.resizable().scaledToFill() } placeholder: {
+                            Image(systemName: "flag").foregroundStyle(Color.verde900) })
+                        .clipShape(Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        // Los datos de ejemplo llevan «(ejemplo)» en el nombre; aquí se muestra como etiqueta.
+                        let isExample = g.name.localizedCaseInsensitiveContains("(ejemplo)")
+                        let shownName = g.name.replacingOccurrences(of: "(ejemplo)", with: "", options: .caseInsensitive)
+                            .trimmingCharacters(in: .whitespaces)
+                        Text(shownName).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text("Guías").font(.system(size: 13)).foregroundStyle(Color.inkMuted)
+                            if isExample {
+                                Text("Ejemplo").font(.system(size: 11, weight: .bold)).foregroundStyle(Color(hex: "8A3F14"))
+                                    .padding(.horizontal, 8).padding(.vertical, 2)
+                                    .background(Color(hex: "FBE7DA"), in: Capsule())
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Text("Escribir").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .padding(.horizontal, 12).frame(height: 34).background(Color.verde900, in: Capsule())
+                }
+                .padding(12)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+            }
+            .buttonStyle(.pressable)
         }
     }
 
@@ -299,14 +418,21 @@ struct TouristPlaceView: View {
                     ForEach(nearby) { n in
                         NavigationLink(value: n) {
                             VStack(alignment: .leading, spacing: 6) {
-                                Color.arena.frame(width: 150, height: 110)
+                                Color.arena.frame(width: 168, height: 110)
                                     .overlay(CachedImage(urlString: n.coverUrl) { img in img.resizable().scaledToFill() } placeholder: { Color.arena })
-                                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                                Text(n.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.verde900).lineLimit(1)
+                                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                                Text(n.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.verde900).lineLimit(1)
                                 Text([HomeRowsView.categoryName(n), distanceFrom(n)].compactMap { $0 }.joined(separator: " · "))
                                     .font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
+                                // Precio de entrada del negocio, si cobra (Keyla, 3 Dic 2026).
+                                if let fee = nearbyCharging[n.id] {
+                                    Label(fee, systemImage: "ticket")
+                                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color(hex: "8A3F14"))
+                                        .padding(.horizontal, 8).padding(.vertical, 3)
+                                        .background(Color(hex: "FBE7DA"), in: Capsule())
+                                }
                             }
-                            .frame(width: 150, alignment: .leading)
+                            .frame(width: 168, alignment: .leading)
                         }
                         .buttonStyle(.pressable)
                     }
@@ -332,9 +458,9 @@ struct TouristPlaceView: View {
         VStack(alignment: .leading, spacing: 12) {
             let posts = (gallery?.visits ?? []).filter { $0.coverPhoto != nil }.count
             HStack(alignment: .lastTextBaseline) {
-                sectionTitle("Fotos de viajeros", eyebrow: "COMUNIDAD")
+                sectionTitle("Lo que dicen los viajeros", eyebrow: "COMUNIDAD")
                 Spacer()
-                if posts > CommunityPhotoRow.tilesShown(canUpload: Session.isVerified) {
+                if posts > 3 {
                     Button {
                         community = PlaceCommunityRoute(spotId: spotId, placeName: card.name, canUpload: Session.isVerified)
                     } label: { SeeAllPill(title: "Ver \(posts)") }
@@ -343,7 +469,7 @@ struct TouristPlaceView: View {
             }
             CommunityPhotoRow(visits: gallery?.visits ?? [], spotId: spotId, canUpload: Session.isVerified,
                               onOpen: { community = PlaceCommunityRoute(spotId: spotId, placeName: card.name, canUpload: Session.isVerified) },
-                              onUploaded: { gallery = try? await APIClient.shared.fetchSpotGallery(spotId: spotId) })
+                              onUploaded: { gallery = try? await APIClient.shared.fetchSpotGallery(spotId: spotId) }, grid: true)
         }
     }
 
@@ -358,58 +484,51 @@ struct TouristPlaceView: View {
     }
 
     // MARK: Acciones y carga
-    private func openDirections() {
-        guard let la = card.lat, let lo = card.lng else { return }
-        let item = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: la, longitude: lo)))
-        item.name = card.name
-        item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDriving])
-    }
-
     private func load() async {
         async let v = try? APIClient.shared.fetchVisitInfo(spotId: spotId)
         async let g = try? APIClient.shared.fetchSpotGallery(spotId: spotId)
         async let near: [APIPlaceCard]? = (card.lat != nil && card.lng != nil)
             ? try? APIClient.shared.fetchPlaceCards(lat: card.lat, lng: card.lng, limit: 12) : nil
-        if let destId = card.destinationId, let all = try? await APIClient.shared.fetchPlaces(destinationId: destId),
-           let me = all.first(where: { $0.id.lowercased() == spotId }) {
-            about = me.description
-        }
+        let destPlaces: [APIPlace] = card.destinationId != nil
+            ? ((try? await APIClient.shared.fetchPlaces(destinationId: card.destinationId!)) ?? []) : []
+        if let me = destPlaces.first(where: { $0.id.lowercased() == spotId }) { about = me.description }
         visit = await v ?? nil
         gallery = await g ?? nil
-        nearby = (await near ?? [])
+        let around = await near ?? []
+        let transportCats = ["Transporte con conductor", "Transporte", "Alquiler de vehículos"]
+        transport = around.first { transportCats.contains(HomeRowsView.categoryName($0)) }
+        guide = around.first { HomeRowsView.categoryName($0) == "Guías y actividades" }
+        // Un guía o un transporte sin fotos de viajeros no sale en la lista de arriba:
+        // se busca en todos los lugares aprobados del destino (siempre del servidor, sin caché).
+        func asCard(_ p: APIPlace) -> APIPlaceCard {
+            APIPlaceCard(id: p.id.lowercased(), name: p.name, destinationId: p.destinationId, destinationName: card.destinationName,
+                         lat: p.lat, lng: p.lng, distanceMeters: nil,
+                         coverUrl: p.coverUrl, coverUrls: p.coverUrl.map { [$0] }, coverPhotos: nil,
+                         coverAuthorName: nil, coverAuthorAvatarUrl: nil, category: p.placeCategory?.name,
+                         photoCount: p.coverUrl == nil ? 0 : 1, isNew: false, buddyCount: 0, buddies: [])
+        }
+        if guide == nil, let g = destPlaces.first(where: { $0.placeCategory?.name == "Guías y actividades" }) { guide = asCard(g) }
+        if transport == nil, let t = destPlaces.first(where: { transportCats.contains($0.placeCategory?.name ?? "") }) { transport = asCard(t) }
+        nearby = around
             .filter { $0.id.lowercased() != spotId && !HomeRowsView.touristCategories.contains(HomeRowsView.categoryName($0)) }
             // Solo a 1 km o menos del lugar (Keyla, 1 Dic 2026); sin ninguno, la sección no se muestra.
             .filter { (metersFrom($0) ?? .infinity) <= 1000 }
             .sorted { (metersFrom($0) ?? 0) < (metersFrom($1) ?? 0) }
             .prefix(6).map { $0 }
+        // ¿Cuáles de esos negocios cobran entrada? (consulta en paralelo, máx. 6)
+        nearbyCharging = await withTaskGroup(of: (String, String)?.self) { group in
+            for n in nearby {
+                group.addTask {
+                    let info = try? await APIClient.shared.fetchSpotInfo(spotId: n.id)
+                    guard let e = info?.entry, e.charges, let from = e.fromPrice else { return nil }
+                    return (n.id, "Entrada " + (e.rates.count > 1 ? "desde " : "") + EntryInfo.money(from))
+                }
+            }
+            var out: [String: String] = [:]
+            for await r in group { if let r { out[r.0] = r.1 } }
+            return out
+        }
         await infoStore.load(spotId)
     }
 }
 
-/// Visor simple de fotos a pantalla completa (deslizar entre fotos, X para cerrar).
-struct SimplePhotoViewer: View {
-    let urls: [String]
-    @State var start: Int
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            TabView(selection: $start) {
-                ForEach(Array(urls.enumerated()), id: \.offset) { i, url in
-                    CachedImage(urlString: url) { img in img.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
-                        .tag(i)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: urls.count > 1 ? .automatic : .never))
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 44, height: 44).background(Color.white.opacity(0.18), in: Circle())
-            }
-            .accessibilityLabel("Cerrar")
-            .padding(.trailing, Spacing.edge).padding(.top, 8)
-        }
-    }
-
-    init(urls: [String], start: Int) { self.urls = urls; _start = State(initialValue: start) }
-}

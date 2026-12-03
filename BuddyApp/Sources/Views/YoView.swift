@@ -15,6 +15,43 @@ struct YoView: View {
     @State private var user: APIUser? = nil
     @State private var stickers: [APIUserSticker] = []
     @State private var journeys: [APIJourney] = []
+
+    /// Lugar cuya Publicación se está cargando (muestra un indicador en su tarjeta).
+    @State private var openingShareId: String? = nil
+
+    /// Abre la Publicación del lugar recomendado; si no hay trip, la ficha del lugar.
+    /// El trip de una recomendación no siempre está en «Mis fotos» (nace sin
+    /// trip_id), así que se busca también en la galería del lugar.
+    private func openShare(_ place: APIPlaceCard) {
+        func match(_ list: [APIJourney]) -> APIJourney? {
+            list.filter { ($0.spotId == place.id || $0.spot?.id == place.id) && $0.status != "cancelled" }
+                .max { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
+        }
+        func open(_ j: APIJourney?) {
+            if let j {
+                navPath.append(TripPostRoute(journey: j, authorName: user?.fullName, authorAvatar: user?.avatarUrl, spotCard: place))
+            } else {
+                navPath.append(RecommendPlaceRoute(card: place))
+            }
+        }
+        if let j = match(journeys) { open(j); return }
+        // La galería del lugar trae cada trip con su viajero: se toma el mío más
+        // reciente y se pide completo antes de abrir.
+        guard openingShareId == nil else { return }
+        openingShareId = place.id
+        Task {
+            defer { openingShareId = nil }
+            let g = try? await APIClient.shared.fetchSpotGallery(spotId: place.id)
+            let mine = g?.visits.filter { $0.travelerId == user?.id }
+                .max { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
+            if let mine, let j = try? await APIClient.shared.fetchJourney(id: mine.journeyId) {
+                navPath.append(TripPostRoute(journey: j, photoUrl: mine.photos.first,
+                                             authorName: user?.fullName, authorAvatar: user?.avatarUrl, spotCard: place))
+            } else {
+                open(nil)
+            }
+        }
+    }
     /// Lugares que recomienda — sección aparte de los viajes propios.
     @State private var shares: [APIPlaceCard] = []
     @State private var inviteBusiness: ProtoBusiness? = nil
@@ -36,10 +73,6 @@ struct YoView: View {
     @State private var tripsNextCursor: String? = nil
     @State private var tripsHasMore: Bool = false
     @State private var isLoadingMoreTrips: Bool = false
-    @State private var selectedStory: APIJourney? = nil   // detalle de publicación
-    @Namespace private var photoZoom
-    /// La publicación que se ve en el visor: al cerrar, la foto vuelve a su celda.
-    @State private var zoomId: String? = nil
     /// Long-press en un trip del grid → confirmar eliminación de la publicación.
     @State private var deletePublicationTarget: APIJourney? = nil
     @State private var isLoading = true
@@ -62,7 +95,6 @@ struct YoView: View {
     @State private var profileTab = "fotos"
     @ObservedObject private var saved = SavedStore.shared
     @ObservedObject private var savedProducts = SavedProductsStore.shared
-    @State private var savedStory: APIJourney? = nil
     @ObservedObject private var follows = FollowStore.shared
     @State private var suggestedNameForProfile = ""
     @State private var profileSocialLoading = false
@@ -187,13 +219,6 @@ struct YoView: View {
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-            // Detalle de la publicación — mismo visor que en Home
-            .fullScreenCover(item: $selectedStory) { journey in
-                // Deslizar pasa a la siguiente publicación del perfil.
-                StoryViewerSheet(journeys: journeys, start: journey, systemDismiss: PhotoZoom.systemAvailable,
-                                 onShowing: { zoomId = $0 })
-                    .photoZoomDestination(id: zoomId ?? journey.id, in: photoZoom)
-            }
             .confirmationDialog(
                 "¿Eliminar esta publicación?",
                 isPresented: Binding(
@@ -202,7 +227,7 @@ struct YoView: View {
                 ),
                 titleVisibility: .visible
             ) {
-                Button("Eliminar publicación", role: .destructive) {
+                Button("Eliminar", role: .destructive) {
                     if let t = deletePublicationTarget { deletePublication(t) }
                     deletePublicationTarget = nil
                 }
@@ -287,9 +312,6 @@ struct YoView: View {
                         .presentationDetents([.medium, .large])
                 }
             }
-            .fullScreenCover(item: $savedStory) { j in
-                StoryViewerSheet(journeys: saved.trips, start: j)
-            }
             .navigationDestination(for: EditProfileRoute.self) { _ in
                 EditProfileView(name: user?.fullName ?? "", bio: user?.bio ?? "") { name, bio in
                     user = user.map { u in var c = u; c.fullName = name; c.bio = bio; return c }
@@ -342,13 +364,21 @@ struct YoView: View {
             }
             // Recomendar: el mapa del lugar abre en Fotos con "Añadir foto".
             .navigationDestination(for: MySharesRoute.self) { _ in
-                MySharesView(travelerId: user?.id, onOpen: { navPath.append(RecommendPlaceRoute(card: $0)) },
-                             onRecommend: { showRecomendarForm = true })
+                MySharesView(travelerId: user?.id, onOpen: { openShare($0) },
+                             onRecommend: { showRecomendarForm = true },
+                             onDeleted: { id in shares.removeAll { $0.id == id } },
+                             openingId: openingShareId)
             }
             .navigationDestination(for: RecommendPlaceRoute.self) { route in
                 // La misma ficha que Inicio, desde el perfil y desde «Ver N»
                 // (Keyla, 2 Dic 2026: reusar componentes).
                 PlaceDestination(card: route.card)
+            }
+            // Lugar recomendado: abre directo su Publicación (Keyla, 2 Dic 2026).
+            .navigationDestination(for: TripPostRoute.self) { r in
+                TripCommentsView(journey: r.journey, photoUrl: r.photoUrl, post: true,
+                                 startAtComments: r.comments,
+                                 authorName: r.authorName, authorAvatar: r.authorAvatar, spotCard: r.spotCard)
             }
             .sheet(isPresented: $showCompartirLugar, onDismiss: {
                 // El journey nace con trip_id=null y sin publicar; acá solo se
@@ -759,28 +789,13 @@ struct YoView: View {
 
     private var sharesSection: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("TUS RECOMENDACIONES").font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Color.terracota600)
-                    Text("Lugares que recomiendas").font(.system(size: 20, weight: .heavy)).foregroundStyle(Color.verde900)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                Spacer(minLength: 8)
+            ProfileSectionHeader(eyebrow: "TUS RECOMENDACIONES", title: "Lugares que recomiendas") {
                 if shares.count > 1 {
-                    NavigationLink(value: MySharesRoute()) {
-                        HStack(spacing: 4) {
-                            Text("Ver \(shares.count)")
-                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
-                        }
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.verde900)
-                        .padding(.horizontal, 12).frame(height: 34)
-                        .background(Color.pildora, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Ver los \(shares.count) lugares que recomiendas")
+                    NavigationLink(value: MySharesRoute()) { ProfileSeeAllPill(count: shares.count) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Ver los \(shares.count) lugares que recomiendas")
                 }
             }
-            .padding(.horizontal, Spacing.edge)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 // 3 como la grilla de TRIPS, y no solo entre el "+" y su vecino:
@@ -795,13 +810,16 @@ struct YoView: View {
 
                     // La misma tarjeta de "Cerca de ti" en Inicio (Keyla, 25 Nov 2026).
                     ForEach(shares, id: \.id) { place in
-                        // Abre el mapa del lugar en Fotos con "Añadir foto" (Keyla, 27 Nov 2026).
+                        // Abre su Publicación directo (Keyla, 2 Dic 2026).
                         Button {
-                            navPath.append(RecommendPlaceRoute(card: place))
+                            openShare(place)
                         } label: {
-                            RecommendedPlaceTile(card: place, width: 168)
+                            RecommendedPlaceTile(card: place, width: 168, loading: openingShareId == place.id)
                         }
                         .buttonStyle(.plain)
+                        .modifier(RecommendationDeleteMenu(card: place, travelerId: user?.id) { id in
+                            shares.removeAll { $0.id == id }
+                        })
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -851,97 +869,54 @@ struct YoView: View {
     /// están: Compartir subió al encabezado y Editar es una píldora.
     private var profileCard: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 16) {
-                Button { avatarCapture = true } label: {
-                    CachedImage(urlString: user?.avatarUrl) { img in
-                        img.resizable().scaledToFill()
-                    } placeholder: {
-                        Image(systemName: "person.fill").font(.system(size: 34, weight: .light)).foregroundStyle(Color.brand)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.paleSage)
-                    }
-                    .frame(width: 96, height: 96).clipShape(Circle())
-                    .overlay { if isUploadingAvatar { Circle().fill(.black.opacity(0.4)); ProgressView().tint(.white) } }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Cambiar foto de perfil")
-                .photoCapture(isPresented: $avatarCapture) { datas in
-                    if let d = datas.first { Task { await uploadAvatar(data: d) } }
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(user?.fullName ?? "Tú").font(.system(size: 24, weight: .heavy)).tracking(-0.5)
-                        .foregroundStyle(Color.verde900).lineLimit(1).minimumScaleFactor(0.8)
-                    if let since = user?.memberSince {
-                        Text("Viajando desde \(memberSinceLabel(date: since))").font(.system(size: 13)).foregroundStyle(Color.inkMuted)
-                    }
-                    let n = follows.followers ?? 0
-                    Text("\(n) \(n == 1 ? "seguidor" : "seguidores")")
-                        .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900)
-                    if !editingBio {
-                        HStack(spacing: 6) {
-                            Button { bioText = user?.bio ?? ""; editingBio = true } label: {
-                                Text((user?.bio).flatMap { $0.isEmpty ? nil : $0 } ?? "Agrega tu estado")
-                                    .lineLimit(1)
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundStyle(Color(red: 0x8A/255, green: 0x3F/255, blue: 0x14/255))
-                                    .padding(.horizontal, 11).frame(height: 28)
-                                    .background(Color(red: 0xFB/255, green: 0xE7/255, blue: 0xDA/255), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Editar estado")
-                            NavigationLink(value: EditProfileRoute()) {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "pencil").font(.system(size: 11, weight: .bold))
-                                    Text("Editar")
-                                }
-                                .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900)
-                                .padding(.horizontal, 11).frame(height: 28)
-                                .background(Color.white, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Editar perfil")
+            // Piezas compartidas con el perfil de otra persona (Keyla, 3 Dic 2026).
+            ProfileIdentityHeader(
+                avatarUrl: user?.avatarUrl,
+                name: user?.fullName ?? "Tú",
+                subtitle: user?.memberSince.map { "Viajando desde \(memberSinceLabel(date: $0))" },
+                followers: follows.followers ?? 0,
+                isUploading: isUploadingAvatar,
+                onEmptyAvatarTap: { avatarCapture = true },
+                onChangePhoto: { avatarCapture = true }
+            ) {
+                if !editingBio {
+                    HStack(spacing: 6) {
+                        Button { bioText = user?.bio ?? ""; editingBio = true } label: {
+                            ProfileStatusPill(text: (user?.bio).flatMap { $0.isEmpty ? nil : $0 } ?? "Agrega tu estado")
                         }
-                        .padding(.top, 2)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Editar estado")
+                        NavigationLink(value: EditProfileRoute()) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "pencil").font(.system(size: 11, weight: .bold))
+                                Text("Editar")
+                            }
+                            .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900)
+                            .padding(.horizontal, 11).frame(height: 28)
+                            .background(Color.white, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Editar perfil")
                     }
                 }
-                Spacer(minLength: 0)
+            }
+            .photoCapture(isPresented: $avatarCapture) { datas in
+                if let d = datas.first { Task { await uploadAvatar(data: d) } }
             }
             if editingBio { bioSection }
-            if !topCategories.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Lo que más recomiendas").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.inkMuted)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(topCategories, id: \.self) { c in
-                                Text(c).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.verde900)
-                                    .lineLimit(1).fixedSize()
-                                    .padding(.horizontal, 12).frame(height: 32)
-                                    .background(Color.white, in: Capsule())
-                            }
-                        }
-                        .padding(.horizontal, Spacing.edge)
-                    }
-                    .padding(.horizontal, -Spacing.edge)
-                }
-            }
+            ProfileTopCategoriesRow(title: "Lo que más recomiendas", shares: shares)
         }
-    }
-
-    /// Las 3 categorías que más se repiten en sus recomendaciones.
-    private var topCategories: [String] {
-        var count: [String: Int] = [:]
-        for p in shares { if let c = p.category, !c.isEmpty { count[c, default: 0] += 1 } }
-        return count.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(3).map(\.key)
     }
 
     /// Mis fotos | Guardados.
     private var photosSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SegmentedTabs(options: [.init(id: "fotos", label: "Mis fotos · \(journeys.count)"),
+            SegmentedTabs(options: [.init(id: "fotos", label: tripsHasMore ? "Mis fotos" : "Mis fotos · \(journeys.count)"),
                                     .init(id: "guardados", label: saved.loaded ? "Guardados · \(saved.total)" : "Guardados")],
                           selection: $profileTab)
                 .padding(.horizontal, Spacing.edge)
             if profileTab == "fotos" { tripsSection }
-            else { YoGuardadosSection(onOpenTrip: { savedStory = $0 }) }
+            else { YoGuardadosSection(onOpenTrip: { navPath.append(TripPostRoute(journey: $0)) }) }  // misma Publicación que Inicio (Keyla, 3 Dic 2026)
         }
     }
 
@@ -974,14 +949,14 @@ struct YoView: View {
                 ProfileTripsGrid(
                     journeys: journeys,
                     hasMore: tripsHasMore,
-                    onTap: { zoomId = $0.id; selectedStory = $0 },
+                    // Estándar de publicaciones (Keyla, 3 Dic 2026): la misma Publicación que
+                    // en Inicio, no el visor oscuro.
+                    onTap: { navPath.append(TripPostRoute(journey: $0, authorName: user?.fullName, authorAvatar: user?.avatarUrl)) },
                     onDelete: { deletePublicationTarget = $0 },
                     onReachEnd: {
                         guard !isLoadingMoreTrips else { return }
                         Task { await loadMoreTrips() }
                     },
-                    zoomNamespace: photoZoom,
-                    visibleId: selectedStory == nil ? nil : zoomId,
                     onAdd: {
                         Haptic.medium()
                         // "Editar trip": el editor del trip es la pantalla del trip
@@ -1017,7 +992,7 @@ struct YoView: View {
                 } message: { Text("Las fotos que no publicaste se pierden.") }
                 if !showAllPhotos && journeys.count > 5 {
                     Button { showAllPhotos = true } label: {
-                        Text("Ver las \(journeys.count) fotos").font(.system(size: 14, weight: .semibold))
+                        Text(tripsHasMore ? "Ver todas las fotos" : "Ver las \(journeys.count) fotos").font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Color.verde900).underline()
                             .frame(maxWidth: .infinity).frame(minHeight: 44)
                     }
@@ -1349,12 +1324,25 @@ struct YoView: View {
     /// Elimina una publicación del perfil — optimista: se quita del grid al
     /// instante y el backend la despublica (cancelled + is_public=false),
     /// con lo que también desaparece del feed de la comunidad.
+    /// El grid viene de /users/:id/trips: cada celda es un trip y su `id` es el
+    /// id del trip, así que se borra con DELETE /trips/:id. Antes se mandaba a
+    /// DELETE /journeys/:id, que respondía 404 y la publicación volvía al
+    /// refrescar (Keyla, 3 Dic 2026). Si el servidor falla, vuelve al grid.
     private func deletePublication(_ journey: APIJourney) {
-        journeys.removeAll { $0.id == journey.id }
+        guard let index = journeys.firstIndex(where: { $0.id == journey.id }) else { return }
+        journeys.remove(at: index)
         Haptic.success()
         Task {
-            do { try await APIClient.shared.cancelJourney(journeyId: journey.id) }
-            catch { dlog("❌ [deletePublication] \(error)") }
+            do { try await APIClient.shared.cancelTrip(tripId: journey.tripId ?? journey.id) }
+            catch {
+                dlog("❌ [deletePublication] \(error)")
+                await MainActor.run {
+                    if !journeys.contains(where: { $0.id == journey.id }) {
+                        journeys.insert(journey, at: min(index, journeys.count))
+                    }
+                    Haptic.error()
+                }
+            }
         }
     }
 
@@ -1528,7 +1516,9 @@ struct TripGridCell: View {
                     Image(uiImage: img)
                         .resizable().scaledToFill()
                 } else {
-                    CachedImage(urlString: thumbUrl ?? journey.destination?.coverUrl) { img in
+                    // La foto del post desde el primer render: CachedImage no recarga si la
+                    // URL cambia después, y se quedaba con la portada de la ciudad.
+                    CachedImage(urlString: thumbUrl ?? journey.pageThumbs?.first ?? journey.coverUrl ?? journey.destination?.coverUrl) { img in
                         img.resizable().scaledToFill()
                     } placeholder: {
                         LinearGradient(colors: [Color.tealDeep, Color.teal],
@@ -2142,7 +2132,7 @@ struct ProfileTripsGrid: View {
                         .contextMenu {
                             if let onDelete {
                                 Button(role: .destructive) { onDelete(journey) } label: {
-                                    Label("Eliminar publicación", systemImage: "trash")
+                                    Label("Eliminar", systemImage: "trash")
                                 }
                             }
                         }
@@ -2289,12 +2279,14 @@ extension View {
 // MARK: – Panel de mi negocio (tablero, 2 Dic 2026)
 
 enum BusinessPanelSection: String, Hashable {
-    case ubicacion, descripcion, horario, visitante, etiquetas, fotos, contacto
+    case ubicacion, descripcion, horario, entrada, lugar, visitante, etiquetas, fotos, contacto
     var title: String {
         switch self {
         case .ubicacion: return "Ubicación"
         case .descripcion: return "Descripción y categoría"
         case .horario: return "Horario"
+        case .entrada: return "Entrada"
+        case .lugar: return "Lugar turístico"
         case .visitante: return "Para el visitante"
         case .etiquetas: return "Etiquetas"
         case .fotos: return "Fotos"

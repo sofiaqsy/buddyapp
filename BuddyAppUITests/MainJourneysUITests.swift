@@ -131,3 +131,55 @@ final class MainJourneysUITests: XCTestCase {
         XCTAssertTrue(clear.waitForNonExistence(timeout: 3), "La búsqueda no se limpió")
     }
 }
+
+/// De punta a punta, como un visitante (Keyla, 2 Dic 2026: "watch a business, open the
+/// product, ask for the product"): Inicio → Buscar → negocio → producto → cantidad →
+/// botón «Pedir por chat» con el total correcto. Se detiene ANTES de tocarlo: abrir el
+/// chat ya crea una conversación real con el negocio en el servidor (solo lectura).
+final class VisitorOrderJourneyUITests: XCTestCase {
+    /// "Pedir por chat · S/ 80" → 80
+    private func amount(_ label: String) -> Double? {
+        guard let r = label.range(of: #"S/\s?[0-9]+([.,][0-9]+)?"#, options: .regularExpression) else { return nil }
+        let n = label[r].dropFirst(2).trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        return Double(n)
+    }
+
+    func test_visitor_findsBusiness_opensProduct_readyToOrder() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-uiTesting"]
+        app.launch()
+        XCTAssertTrue(app.openPlace(), "No se abrió la página de Tienda Rosal")
+
+        // Un producto con un solo precio ("Miel pura, 1 L, S/ 40"), no uno con varias presentaciones.
+        let products = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS ', S/ ' AND NOT label CONTAINS 'presentaciones'"))
+        // La barra fija de abajo ("Tienda Rosal · Escribir") tapa el final de la pantalla: se sube
+        // un poco y se toca un producto que quede por encima de ella (si no, el toque cae en
+        // «Escribir»).
+        _ = products.firstMatch.waitForExistence(timeout: 10)
+        app.swipeUp()
+        let safeBottom = app.frame.maxY - 170
+        guard let product = products.allElementsBoundByIndex.first(where: { $0.isHittable && $0.frame.maxY < safeBottom }),
+              let price = amount(product.label) else {
+            return XCTFail("La página no muestra un producto con precio")
+        }
+        let name = product.label.components(separatedBy: ", ").first ?? product.label
+        product.tap()
+
+        let order = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Pedir por chat'")).firstMatch
+        XCTAssertTrue(order.waitForExistence(timeout: 10), "\(name) no ofrece «Pedir por chat»")
+        XCTAssertEqual(amount(order.label), price, "Total con 1 unidad: \(order.label)")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Pagas directamente al negocio'")).firstMatch.exists,
+                      "Falta el aviso de cómo se paga")
+
+        // Cantidad 2: el botón muestra el doble.
+        let qty = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Cantidad'")).firstMatch
+        XCTAssertTrue(qty.waitForExistence(timeout: 5), "No hay selector de cantidad")
+        // En iPhone no existe increment(): el control oculta sus botones a VoiceOver
+        // (un solo elemento ajustable), así que se toca su lado derecho, el "+".
+        qty.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
+        XCTAssertEqual(qty.value as? String, "2", "La cantidad no subió a 2")
+        XCTAssertEqual(amount(order.label), price * 2, "Total con 2 unidades: \(order.label)")
+        // No se toca «Pedir por chat»: abriría una conversación real con el negocio.
+    }
+}

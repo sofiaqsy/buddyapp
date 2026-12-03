@@ -22,6 +22,8 @@ struct TripCommentsView: View {
     /// ni portadas, y sin esto se veía «Viajero» y la foto cargando sin fin (2 Dic 2026).
     var authorName: String? = nil
     var authorAvatar: String? = nil
+    /// Lugar ya conocido (Yo): GET /journeys/:id trae spot_id pero no `spot`.
+    var spotCard: APIPlaceCard? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var items: [APIClient.TripComment] = []
@@ -29,6 +31,8 @@ struct TripCommentsView: View {
     @State private var text = ""
     @State private var replyTo: APIClient.TripComment? = nil
     @State private var sending = false
+    /// Tocar la foto o el nombre del autor abre su perfil (Keyla, 3 Dic 2026).
+    @State private var openAuthorProfile = false
     @State private var error: String? = nil
     @State private var reporting: APIClient.TripComment? = nil
     @State private var blocking: APIClient.TripComment? = nil
@@ -39,6 +43,9 @@ struct TripCommentsView: View {
 
     private var author: String { (journey.users?.fullName ?? authorName ?? "Viajero").capitalized }
     private var avatarURL: String? { journey.users?.avatarUrl ?? authorAvatar }
+    /// El autor; también el tuyo: tu perfil se abre en modo vista, como lo ven
+    /// los demás (Keyla, 3 Dic 2026). nil cuando la publicación no trae autor.
+    private var authorProfileId: String? { journey.users?.id ?? journey.userId }
     private var place: String { journey.destination?.name ?? journey.place?.name ?? "" }
 
     /// Comentarios con sus respuestas debajo.
@@ -81,8 +88,11 @@ struct TripCommentsView: View {
 
     // MARK: Publicación (pantalla completa, empujada)
     @State private var showViewer = false
+    /// Dónde está cada foto del post: el visor crece desde ella y vuelve a ella.
+    @State private var photoFrames = PhotoFrames()
     @ObservedObject private var reactions = TripReactionStore.shared
     private static let fondo = Color.lienzo
+    @State private var photoPage = 0
     private var cover: String? { photoUrl ?? journey.pageThumbs?.first ?? journey.coverUrl ?? journey.destination?.coverUrl }
 
     private var postBody: some View {
@@ -114,11 +124,17 @@ struct TripCommentsView: View {
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         // Sin barra de pestañas en la publicación (Keyla, 1 Dic 2026).
-        .onAppear { AppRouter.shared.hideTabBar += 1 }
-        .onDisappear { AppRouter.shared.hideTabBar = max(0, AppRouter.shared.hideTabBar - 1) }
+        .hidesBuddyTabBar()
         .task { await load() }
         .onChange(of: items.count) { _, n in onCount?(n) }
-        .fullScreenCover(isPresented: $showViewer) { StoryViewerSheet(journey: journey) }
+        .fullScreenCover(isPresented: $showViewer) {
+            var v = StoryViewerSheet(journeys: [journey], start: journey, systemDismiss: false,
+                                     sourceFrame: { _, url in url.flatMap { photoFrames.source("post|\($0)") } })
+            let _ = (v.startPhoto = photoPage)
+            let _ = (v.landingChrome = AnyView(postTopBar))
+            v
+        }
+        .navigationDestination(item: $openSpot) { card in PlaceDestination(card: card) }
         .modifier(dialogs)
     }
 
@@ -129,16 +145,30 @@ struct TripCommentsView: View {
                     .frame(width: 44, height: 44).background(Color.white, in: Circle())
             }
             .accessibilityLabel("Volver a Comunidad")
-            Circle().fill(Color.paleSage).frame(width: 40, height: 40)
-                .overlay(CachedImage(urlString: avatarURL) { img in
-                    img.resizable().scaledToFill().frame(width: 40, height: 40).clipShape(Circle())
-                } placeholder: { Text(String(author.prefix(1))).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.brand) })
-            VStack(alignment: .leading, spacing: 1) {
-                Text(author).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
-                Text([place, RelativeAgo.text(journey.createdAt)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
+            Button { openAuthorProfile = true } label: {
+                HStack(spacing: 10) {
+                    Circle().fill(Color.paleSage).frame(width: 40, height: 40)
+                        .overlay(CachedImage(urlString: avatarURL) { img in
+                            img.resizable().scaledToFill().frame(width: 40, height: 40).clipShape(Circle())
+                        } placeholder: { Text(String(author.prefix(1))).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.brand) })
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(author).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
+                        Text([place, RelativeAgo.text(journey.createdAt)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
             }
-            Spacer(minLength: 4)
+            .buttonStyle(.plain)
+            .allowsHitTesting(authorProfileId != nil)
+            .accessibilityHint("Abre el perfil")
+            .navigationDestination(isPresented: $openAuthorProfile) {
+                if let id = authorProfileId {
+                    TravelerProfileView(travelerId: id, previewName: journey.users?.fullName ?? authorName,
+                                        previewAvatarUrl: avatarURL)
+                }
+            }
             if let uid = journey.users?.id ?? journey.userId,
                uid.lowercased() != Session.travelerId?.lowercased() {
                 FollowButton(travelerId: uid)
@@ -148,22 +178,56 @@ struct TripCommentsView: View {
     }
 
     /// Foto sin franjas negras: la misma foto desenfocada rellena el fondo.
+    /// Todas las fotos del post; si solo hay una, la portada.
+    private var postPhotos: [String] {
+        let thumbs = journey.pageThumbs ?? []
+        if thumbs.count > 1 { return thumbs }
+        return [cover].compactMap { $0 }
+    }
+
     private var postPhoto: some View {
-        Button { Haptic.light(); showViewer = true } label: {
-            ZStack(alignment: .bottomTrailing) {
-                Color.verde900
-                CachedImage(urlString: cover) { img in
+        let photos = postPhotos
+        return VStack(spacing: 10) {
+            TabView(selection: $photoPage) {
+                ForEach(Array(photos.enumerated()), id: \.offset) { i, url in
+                    Button { Haptic.light(); presentPhotoViewer { showViewer = true } } label: { photoSlide(url) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Ver foto en pantalla completa")
+                        .tag(i)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: 470)
+            // Puntos para pasar de foto (Keyla, 3 Dic 2026): solo con más de una.
+            if photos.count > 1 {
+                HStack(spacing: 6) {
+                    ForEach(photos.indices, id: \.self) { i in
+                        Circle().fill(i == photoPage ? Color.verde900 : Color.verde900.opacity(0.25))
+                            .frame(width: 7, height: 7)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.2), value: photoPage)
+                .accessibilityElement()
+                .accessibilityLabel("Foto \(photoPage + 1) de \(photos.count)")
+            }
+        }
+    }
+
+    /// Foto sin franjas negras: la misma foto desenfocada rellena el fondo.
+    private func photoSlide(_ url: String) -> some View {
+        // El fondo va en overlay: una foto cuadrada en "fill" medía 470 de
+        // ancho y corría toda la página a la izquierda (Keyla, 2 Dic 2026).
+        Color.verde900
+            .overlay {
+                CachedImage(urlString: url) { img in
                     img.resizable().scaledToFill().blur(radius: 24).brightness(-0.12)
                 } placeholder: { Color.verde900 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-                CachedImage(urlString: cover) { img in img.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // Sin «Ampliar» (Keyla, 2 Dic 2026): tocar la foto ya la abre en grande.
+            }
+            .overlay {
+                CachedImage(urlString: url) { img in img.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
+                    .photoFrame("post|\(url)", in: photoFrames, fit: true)
             }
             .frame(height: 470).clipped()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Ver foto en pantalla completa")
     }
 
     private func postActions(_ proxy: ScrollViewProxy) -> some View {
@@ -197,7 +261,87 @@ struct TripCommentsView: View {
         .padding(.horizontal, 10).padding(.top, 6)
     }
 
+    /// Recomendación (viene de «Recomendar»): lugar + «Lo que le gustó» + texto
+    /// (diseño ComunidadRecomendacion, Keyla 2 Dic 2026).
+    private var recommendation: (spot: APISpotRef, tags: [String], text: String)? {
+        guard journey.tripId == nil else { return nil }
+        let spot: APISpotRef
+        if let s = journey.spot { spot = s }
+        else if let c = spotCard, journey.spotId == nil || journey.spotId?.lowercased() == c.id.lowercased() {
+            spot = APISpotRef(id: c.id, name: c.name, lat: c.lat, lng: c.lng, coverUrl: c.coverUrl, status: nil)
+        } else { return nil }
+        let r = PublicationText.recommendation(journey.description)
+        return (spot, r.tags, r.text)
+    }
+    @State private var openSpot: APIPlaceCard? = nil
+
     @ViewBuilder private var postCaption: some View {
+        if let r = recommendation { recommendationCaption(r.spot, tags: r.tags, text: r.text) } else { plainCaption }
+    }
+
+    private func recommendationCaption(_ spot: APISpotRef, tags: [String], text: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                Haptic.light()
+                openSpot = spotCard ?? APIPlaceCard(id: spot.id, name: spot.name, destinationId: nil, destinationName: place.isEmpty ? nil : place,
+                                        lat: spot.lat, lng: spot.lng, distanceMeters: nil,
+                                        coverUrl: spot.coverUrl, coverUrls: nil, coverPhotos: nil,
+                                        coverAuthorName: nil, coverAuthorAvatarUrl: nil,
+                                        category: nil, photoCount: 0, isNew: false, buddyCount: 0, buddies: [])
+            } label: {
+                HStack(spacing: 12) {
+                    Color.paleSage.frame(width: 48, height: 48)
+                        .overlay(CachedImage(urlString: spot.coverUrl ?? cover) { img in img.resizable().scaledToFill() }
+                                 placeholder: { LocationPin(size: 18) })
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "hand.thumbsup").font(.system(size: 10, weight: .heavy))
+                            Text("RECOMIENDA").font(.system(size: 10, weight: .heavy)).tracking(1)
+                        }
+                        .foregroundStyle(Color.terracota600)
+                        Text(spot.name).font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.verde900).lineLimit(1)
+                        let sub = [spotCard?.category, place].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                        if !sub.isEmpty {
+                            Text(sub).font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.inkMuted)
+                }
+                .padding(.vertical, 10).padding(.leading, 10).padding(.trailing, 12)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Recomienda \(spot.name). Abrir el lugar")
+            if !tags.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Lo que le gustó").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.inkMuted)
+                    TagFlow(spacing: 8) {
+                        ForEach(tags, id: \.self) { t in
+                            HStack(spacing: 5) {
+                                Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy))
+                                Text(t).font(.system(size: 13, weight: .bold))
+                            }
+                            .foregroundStyle(Color.verde900)
+                            .padding(.horizontal, 11).frame(height: 30)
+                            .background(Color.salvia100, in: Capsule())
+                        }
+                    }
+                }
+            }
+            if !text.isEmpty {
+                Text(text).font(.system(size: 15)).lineSpacing(3).foregroundStyle(Color.verde900)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20).padding(.top, 2).padding(.bottom, 20)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.border).frame(height: 1) }
+    }
+
+    @ViewBuilder private var plainCaption: some View {
         // Sin repetir el destino que ya dice la cabecera (Keyla, 2 Dic 2026; regla 13).
         let text = PublicationText.caption(title: journey.title, description: journey.description, place: place)
         let chip = PublicationText.placeChip(spot: journey.spot?.name ?? journey.place?.name, place: place)
@@ -206,14 +350,21 @@ struct TripCommentsView: View {
                 (Text(author + " ").font(.system(size: 15, weight: .bold)) + Text(text).font(.system(size: 15)))
                     .foregroundColor(Color.verde900).fixedSize(horizontal: false, vertical: true)
             }
-            if let chip {
-                HStack(spacing: 8) {
-                    LocationPin(size: 15)
-                    Text(chip)
-                        .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
+            // Lugares etiquetados en «Etiqueta un lugar» (Keyla, 3 Dic 2026);
+            // si no hay, el lugar del post.
+            let tags = (journey.spotNames ?? []).isEmpty ? [chip].compactMap { $0 } : (journey.spotNames ?? [])
+            if !tags.isEmpty {
+                TagFlow(spacing: 8) {
+                    ForEach(tags, id: \.self) { t in
+                        HStack(spacing: 8) {
+                            LocationPin(size: 15)
+                            Text(t)
+                                .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
+                        }
+                        .padding(.leading, 10).padding(.trailing, 12).frame(height: 36)
+                        .background(Color.white, in: Capsule())
+                    }
                 }
-                .padding(.leading, 10).padding(.trailing, 12).frame(height: 36)
-                .background(Color.white, in: Capsule())
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -243,7 +394,7 @@ struct TripCommentsView: View {
             Image(systemName: "bubble.left").font(.system(size: 19, weight: .semibold)).foregroundStyle(Color.verde900)
                 .frame(width: 44, height: 44).background(Color.salvia100, in: Circle())
             Text("Aún no hay comentarios").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
-            Text(Session.isVerified ? "Sé el primero. Toca una idea o escribe la tuya." : "Inicia sesión para comentar.")
+            Text(Session.isVerified ? "Sé la primera persona en comentar. Toca una idea o escribe la tuya." : "Inicia sesión para comentar.")
                 .font(.system(size: 13)).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
             if Session.isVerified {
                 TagFlow(spacing: 8) {
@@ -396,7 +547,7 @@ struct TripCommentsView: View {
                 if let tags = journey.spotNames, !tags.isEmpty {
                     TagFlow(spacing: 8) {
                         ForEach(tags, id: \.self) { t in
-                            Label(t, systemImage: "mappin").font(.system(size: 13, weight: .semibold))
+                            HStack(spacing: 6) { LocationPin(size: 14); Text(t) }.font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(Color.verde900).padding(.horizontal, 12).frame(height: 32)
                                 .background(Color.hueso, in: Capsule())
                         }
@@ -546,6 +697,7 @@ struct TripPostRoute: Hashable, Identifiable {
     var photoUrl: String? = nil
     var authorName: String? = nil
     var authorAvatar: String? = nil
+    var spotCard: APIPlaceCard? = nil
     var id: String { journey.id + (comments ? "#c" : "") }
 }
 
@@ -565,6 +717,19 @@ enum PublicationText {
     }
 
     /// Etiqueta de lugar: solo un lugar más preciso que el destino de la cabecera; nil si no lo hay.
+    /// Texto de una recomendación: primera línea = etiquetas elegidas
+    /// («Tranquilo · Bien ubicado»), el resto = comentario.
+    static func recommendation(_ description: String?) -> (tags: [String], text: String) {
+        let d = description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let lines = d.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        let first = lines.first ?? ""
+        let parts = first.components(separatedBy: " · ").map { $0.trimmingCharacters(in: .whitespaces) }
+        let known = Set(RecomendarLugarView.tags)
+        guard !first.isEmpty, parts.allSatisfy({ known.contains($0) }) else { return ([], d) }
+        let rest = lines.count > 1 ? lines[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        return (parts, rest)
+    }
+
     static func placeChip(spot: String?, place: String) -> String? {
         guard let s = spot?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty, !same(s, place) else { return nil }
         return s

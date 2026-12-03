@@ -310,7 +310,15 @@ struct CachedImage<Content: View, Placeholder: View>: View {
         }
         // Network load — show shimmer
         await MainActor.run { isLoading = true }
-        let img = await ImageCache.shared.load(url)
+        // Una foto recién subida a veces aún no está disponible en el primer pedido:
+        // se reintenta 3 veces (1 s, 2 s, 4 s) en vez de quedar vacía (Keyla, 2 Dic 2026).
+        var img = await ImageCache.shared.load(url)
+        var wait: UInt64 = 1
+        while img == nil, wait <= 4, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+            img = await ImageCache.shared.load(url)
+            wait *= 2
+        }
         await MainActor.run {
             if let img { uiImage = img }
             isLoading = false

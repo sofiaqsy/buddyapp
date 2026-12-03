@@ -1520,6 +1520,7 @@ struct BusinessInboxView: View {
     @State private var loading = true
     @State private var errorText: String? = nil
     @State private var open: BusinessChatTarget? = nil
+    @ObservedObject private var ownerPhotos = OwnerPhotoStore.shared
 
     var body: some View {
         Group {
@@ -1546,7 +1547,7 @@ struct BusinessInboxView: View {
                             VStack(spacing: 0) {
                                 ForEach(Array(list.enumerated()), id: \.element.id) { i, c in
                                     Button {
-                                        open = BusinessChatTarget(spotId: c.spotId, conversationId: c.id, title: name(c), photoUrl: c.photoUrl, category: c.category)
+                                        open = BusinessChatTarget(spotId: c.spotId, conversationId: c.id, title: name(c), photoUrl: ownerPhotos.businessPhoto(spotId: c.spotId, given: c.photoUrl), category: c.category)
                                     } label: { row(c) }
                                     .buttonStyle(.plain)
                                     if i < list.count - 1 { Rectangle().fill(ConexionesStyle.linea).frame(height: 1) }
@@ -1574,15 +1575,12 @@ struct BusinessInboxView: View {
         if let u = c.unread { return u }
         return BizPending.pending([c], asBusiness: business != nil)
     }
-    private func isService(_ c: BizConversation) -> Bool { HomeRowsView.isServiceCategory(c.category ?? "") }
 
     private var filtered: [BizConversation] {
         let q = query.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).trimmingCharacters(in: .whitespaces)
         return items.filter { c in
             switch filter {
             case "sinleer": if unreadCount(c) == 0 { return false }
-            case "negocios": if isService(c) { return false }
-            case "servicios": if !isService(c) { return false }
             default: break
             }
             guard !q.isEmpty else { return true }
@@ -1609,9 +1607,8 @@ struct BusinessInboxView: View {
 
     private var filterChips: some View {
         let unreadTotal = items.reduce(0) { $0 + (unreadCount($1) > 0 ? 1 : 0) }
-        let opts: [(String, String)] = business == nil
-            ? [("todas", "Todas"), ("sinleer", "Sin leer"), ("negocios", "Negocios"), ("servicios", "Servicios")]
-            : [("todas", "Todas"), ("sinleer", "Sin leer")]
+        // Solo Todas y Sin leer (Keyla, 3 Dic 2026: se quitaron Negocios y Servicios).
+        let opts: [(String, String)] = [("todas", "Todas"), ("sinleer", "Sin leer")]
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(opts, id: \.0) { key, label in
@@ -1630,7 +1627,7 @@ struct BusinessInboxView: View {
         return HStack(alignment: .top, spacing: 12) {
             ZStack {
                 Circle().fill(Color.white)
-                if let url = c.photoUrl, business == nil {
+                if business == nil, let url = ownerPhotos.businessPhoto(spotId: c.spotId, given: c.photoUrl) {
                     CachedImage(urlString: url) { img in img.resizable().scaledToFill() } placeholder: { Color.paleSage }
                         .clipShape(Circle())
                 } else {
@@ -1639,10 +1636,12 @@ struct BusinessInboxView: View {
                 }
             }
             .frame(width: 52, height: 52)
-            .overlay(Circle().strokeBorder(unread > 0 ? Color.terracotta : .clear, lineWidth: 3))
+            .task(id: c.spotId) {
+                if business == nil, c.photoUrl == nil, let s = c.spotId { await ownerPhotos.loadIfNeeded(s) }
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(name(c)).font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
+                    Text(business == nil ? readableBusinessName(name(c)) : name(c)).font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(ConexionesStyle.when(c.lastAt)).font(.system(size: 12, weight: unread > 0 ? .bold : .regular))
                         .foregroundStyle(unread > 0 ? Color.terracota600 : Color.inkMuted)
@@ -1678,6 +1677,11 @@ struct BusinessInboxView: View {
         .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])).foregroundStyle(Color(red: 0xCF/255, green: 0xCD/255, blue: 0xC4/255)))
+        // Tocar el aviso lleva a Inicio, a la sección Negocios (Keyla, 3 Dic 2026).
+        .contentShape(Rectangle())
+        .onTapGesture { AppRouter.shared.openInicioNegocios() }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Abre Negocios en Inicio")
     }
 
     private func empty(icon: String, title: String, text: String) -> some View {

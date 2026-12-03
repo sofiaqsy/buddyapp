@@ -1,4 +1,5 @@
 import SwiftUI
+import MapKit
 import PhotosUI
 
 // El dueño abre su lugar desde Mi negocio > Ubicaciones y ve el MISMO mapa y el
@@ -171,10 +172,75 @@ struct DashedAddTile: View {
 /// cobertura) se vuelve a pedir para que la portada nueva se vea al volver.
 @MainActor
 func refreshInicioAfterOwnerChange(_ reason: String) {
-    let loc = LocationService.current?.userLocation
-    Task {
-        await SpotsStore.shared.refresh(lat: loc?.coordinate.latitude, lng: loc?.coordinate.longitude,
-                                        reason: reason)
+    RouteStore.refreshAllAfterOwnerChange()
+    Task { await SpotsStore.shared.refreshSameArea(reason: reason) }
+}
+
+// MARK: – Fotos antes de tener ubicación
+// Las fotos se guardan en una ubicación. Sin ubicación, el dueño igual puede
+// elegirlas: quedan en el teléfono y se suben solas cuando guarda la primera
+// ubicación (Keyla, 2 Dic 2026).
+@MainActor
+final class PendingOwnerPhotos: ObservableObject {
+    static let shared = PendingOwnerPhotos()
+    @Published private(set) var byBusiness: [String: [URL]] = [:]
+    private var flushing: Set<String> = []
+
+    private func dir(_ businessId: String) -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("pending-owner-photos/\(businessId)", isDirectory: true)
+    }
+
+    func list(_ businessId: String) -> [URL] {
+        if let l = byBusiness[businessId] { return l }
+        guard let d = dir(businessId),
+              let files = try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: [.creationDateKey]) else { return [] }
+        // Solo se lee del disco; la lista publicada la cambian add/remove
+        // (antes una lectura vacía pisaba la foto recién agregada).
+        return files.filter { $0.pathExtension == "jpg" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    func add(_ businessId: String, images: [Data]) {
+        guard let d = dir(businessId) else { return }
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        var l = list(businessId)
+        for data in images {
+            let name = "\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6)).jpg"
+            let url = d.appendingPathComponent(name)
+            if (try? data.write(to: url, options: .atomic)) != nil { l.append(url) }
+        }
+        byBusiness[businessId] = l
+        Haptic.success()
+    }
+
+    /// La portada es la primera foto: se renombra para quedar delante.
+    func makeCover(_ businessId: String, _ url: URL) {
+        let l = list(businessId)
+        guard let first = l.first, first != url else { return }
+        let dest = url.deletingLastPathComponent().appendingPathComponent("0" + first.lastPathComponent)
+        guard (try? FileManager.default.moveItem(at: url, to: dest)) != nil else { return }
+        byBusiness[businessId] = [dest] + l.filter { $0 != url }
+    }
+
+    func remove(_ businessId: String, _ url: URL) {
+        try? FileManager.default.removeItem(at: url)
+        byBusiness[businessId] = list(businessId).filter { $0 != url }
+    }
+
+    /// Sube las fotos guardadas a la primera ubicación y las borra del teléfono.
+    func flush(_ ctx: BusinessEditContext) async {
+        let files = list(ctx.businessId)
+        guard !files.isEmpty, !flushing.contains(ctx.businessId) else { return }
+        flushing.insert(ctx.businessId); defer { flushing.remove(ctx.businessId) }
+        await OwnerPhotoStore.shared.load(ctx.spotId)
+        for url in files {
+            guard let data = try? Data(contentsOf: url) else { remove(ctx.businessId, url); continue }
+            let before = OwnerPhotoStore.shared.photos(ctx.spotId).count
+            await OwnerPhotoStore.shared.add(ctx, images: [data])
+            // Solo se borra del teléfono si de verdad subió.
+            if OwnerPhotoStore.shared.photos(ctx.spotId).count > before { remove(ctx.businessId, url) }
+            else { dlog("🏪 [PendingPhotos] no subió \(url.lastPathComponent) — queda para después"); break }
+        }
     }
 }
 
@@ -187,6 +253,25 @@ final class OwnerPhotoStore: ObservableObject {
 
     func photos(_ spotId: String) -> [OwnerPhoto] { bySpot[spotId] ?? [] }
     func cover(_ spotId: String) -> String? { photos(spotId).first?.url }
+    /// Ya llegó la lista de este lugar (aunque esté vacía).
+    func isLoaded(_ spotId: String) -> Bool { bySpot[spotId] != nil }
+
+    /// Foto del negocio para Conexiones y el chat: la que vino del servidor, si no la
+    /// portada del dueño, si no la portada de la tarjeta en memoria (2 Dic 2026).
+    func businessPhoto(spotId: String?, given: String?) -> String? {
+        if let given, !given.isEmpty { return given }
+        guard let spotId else { return nil }
+        let id = spotId.lowercased()
+        if let c = cover(spotId) ?? cover(id) { return c }
+        return SpotsStore.shared.spots.first { $0.id.lowercased() == id }?.coverUrl
+    }
+
+    /// Una sola lectura por lugar mientras dura la app.
+    private var requested: Set<String> = []
+    func loadIfNeeded(_ spotId: String) async {
+        guard bySpot[spotId] == nil, requested.insert(spotId).inserted else { return }
+        await load(spotId)
+    }
 
     func load(_ spotId: String) async {
         guard let list = try? await APIClient.shared.fetchOwnerPhotos(spotId: spotId) else { return }
@@ -743,7 +828,7 @@ struct NewProductFlow: View {
                     Text(OfferUnits.isService(unit) ? "Cobro" : "Cantidad").buddyFont(12, .bold).foregroundStyle(Color.inkMuted)
                     HStack(spacing: 0) {
                         if !OfferUnits.isService(unit) {
-                            TextField("250", text: $size).keyboardType(.decimalPad)
+                            TextField("250", text: $size).decimalInput($size)
                                 .focused($focus, equals: .size)
                                 .buddyFont(16, .bold).foregroundStyle(Color.verde900)
                                 .padding(.horizontal, 14)
@@ -773,7 +858,7 @@ struct NewProductFlow: View {
                     Text("Precio").buddyFont(12, .bold).foregroundStyle(Color.inkMuted)
                     HStack(spacing: 6) {
                         Text("S/").buddyFont(15, .heavy).foregroundStyle(Color.inkMuted)
-                        TextField("12.00", text: $price).keyboardType(.decimalPad)
+                        TextField("12.00", text: $price).decimalInput($price)
                             .focused($focus, equals: .price)
                             .buddyFont(16, .heavy).foregroundStyle(Color.verde900)
                     }
@@ -1137,10 +1222,18 @@ struct OfferKindChoiceView: View {
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(item: $kind) { k in
             switch k {
-            case .product: NewProductFlow(farmId: farmId, forceProduct: true, onDone: { dismiss() })
-            case .service: NewServiceView(farmId: farmId, onDone: { dismiss() })
+            case .product: NewProductFlow(farmId: farmId, forceProduct: true, onDone: finish)
+            case .service: NewServiceView(farmId: farmId, onDone: finish)
             }
         }
+    }
+
+    /// Al publicar se vuelve a la lista. Primero se cierra la pantalla de arriba (producto o
+    /// servicio) y después esta: si esta se cierra con otra encima, iOS no hace nada y la
+    /// pantalla de publicar se quedaba abierta (Keyla, 2 Dic 2026).
+    private func finish() {
+        kind = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { dismiss() }
     }
 
     private func card(_ k: Kind, icon: BuddyIconName, title: String, text: String, examples: [String]) -> some View {
@@ -1228,7 +1321,7 @@ struct NewServiceView: View {
                         HStack(spacing: 10) {
                             HStack(spacing: 8) {
                                 Text("S/").buddyFont(16, .heavy).foregroundStyle(Color.inkMuted)
-                                TextField("35.00", text: $price).keyboardType(.decimalPad)
+                                TextField("35.00", text: $price).decimalInput($price)
                                     .focused($focus, equals: .price)
                                     .buddyFont(17, .heavy).foregroundStyle(Color.verde900)
                                     .accessibilityLabel("Precio")
@@ -1439,6 +1532,7 @@ struct ProductDetailView: View {
     @State private var qty = 1
     @State private var photoIndex = 0
     @State private var viewer: PhotoSet?
+    @State private var photoFrames = PhotoFrames()
     @State private var others: [FincasProduct] = []
     @State private var chatTarget: BusinessChatTarget?
     @State private var reserve: ServiceReserveRoute?
@@ -1452,7 +1546,7 @@ struct ProductDetailView: View {
     }
     /// La foto ya subió bajo la hora: se pinta el fondo detrás de la barra de estado.
     @State private var photoGone = false
-    struct PhotoSet: Identifiable { let id = UUID(); let photos: [String]; let start: Int }
+    struct PhotoSet: Identifiable { let id = UUID(); let photos: [String]; let start: Int; var zoom: String = "g" }
 
     private var product: FincasProduct { route.product }
     private var card: APIPlaceCard { route.card }
@@ -1518,7 +1612,10 @@ struct ProductDetailView: View {
                 .opacity(photoGone ? 1 : 0).animation(.easeInOut(duration: 0.15), value: photoGone)
                 .allowsHitTesting(false)
         }
+        // Volver, guardar y compartir quedan fijos arriba al desplazar (Keyla, 2 Dic 2026).
+        .overlay(alignment: .top) { pinnedTopBar }
         .background(Color.lienzo.ignoresSafeArea())
+        .edgeSwipeBack { dismiss() }
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
@@ -1526,10 +1623,34 @@ struct ProductDetailView: View {
         .onAppear { if presId == nil { presId = route.presId ?? shown.first?.id } }
         .task { await loadOthers() }
         .onChange(of: presId) { _, _ in photoIndex = 0 }
-        .fullScreenCover(item: $viewer) { v in PlacePhotoViewer(photos: v.photos, inicial: v.start) }
+        .fullScreenCover(item: Binding(get: { viewer }, set: { v in presentPhotoViewer { viewer = v } })) { v in
+            // Igual que todas las fotos (Keyla, 3 Dic 2026): crece desde la foto tocada y,
+            // al cerrar (X o deslizar hacia abajo), vuelve a la foto que se está viendo.
+            PlacePhotoViewer(photos: v.photos, inicial: v.start,
+                             onShowing: { n in if v.zoom == "g" { photoIndex = n } },
+                             sourceFrame: { n in v.photos.indices.contains(n) ? photoFrames.source("\(v.zoom)|\(v.photos[n])") : nil },
+                             landingChrome: AnyView(pinnedTopBar))
+        }
         .navigationDestination(item: $chatTarget) { t in BusinessChatView(target: t, pushed: true) }
         .navigationDestination(item: $reserve) { r in ServiceReserveView(route: r) }
     }
+
+
+    /// Volver, guardar y compartir. El visor de fotos dibuja una copia que aparece al aterrizar la foto.
+    private var pinnedTopBar: some View {
+                HStack {
+                    CircleBackButton { dismiss() }
+                    Spacer()
+                    HStack(spacing: 10) {
+                        if Session.isVerified { saveButton }
+                        ShareLink(item: "\(product.name) de \(readableBusinessName(card.name)) en Villa Rica") {
+                            DetailCircle { BuddyIcon(name: .compartir, size: 20, duotone: false) }
+                        }
+                        .accessibilityLabel("Compartir")
+                    }
+                }
+                .padding(.horizontal, 16).padding(.top, 4)
+            }
 
     // MARK: Fotos
 
@@ -1552,10 +1673,11 @@ struct ProductDetailView: View {
                             // Foto entera, con sus proporciones reales, sobre el gris del tablero (Keyla, 2 Dic 2026).
                             CachedImage(urlString: u) { img in img.resizable().scaledToFit() } placeholder: { Color.paleSage }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .photoFrame("g|\(u)", in: photoFrames, fit: true)
                                 .padding(.top, 54)
                                 .background(Color(red: 0xED/255, green: 0xED/255, blue: 0xEA/255))
                                 .contentShape(Rectangle())
-                                .onTapGesture { viewer = PhotoSet(photos: list, start: i) }
+                                .onTapGesture { presentPhotoViewer { viewer = PhotoSet(photos: list, start: i) } }
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("Foto \(i + 1) de \(list.count)")
                                 .accessibilityAddTraits(.isButton)
@@ -1570,20 +1692,6 @@ struct ProductDetailView: View {
             .background(Color(red: 0xED/255, green: 0xED/255, blue: 0xEA/255))
             .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28))
             .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 140 } action: { photoGone = $0 }
-            .overlay(alignment: .top) {
-                HStack {
-                    CircleBackButton { dismiss() }
-                    Spacer()
-                    HStack(spacing: 10) {
-                        if Session.isVerified { saveButton }
-                        ShareLink(item: "\(product.name) de \(readableBusinessName(card.name)) en Villa Rica") {
-                            DetailCircle { BuddyIcon(name: .compartir, size: 20, duotone: false) }
-                        }
-                        .accessibilityLabel("Compartir")
-                    }
-                }
-                .padding(.horizontal, 16).padding(.top, 58)
-            }
             .overlay(alignment: .bottomTrailing) {
                 // Sin botón «Ampliar» (Keyla, 2 Dic 2026): tocar la foto ya la abre en grande.
                 if list.count > 1 {
@@ -2113,4 +2221,622 @@ struct SavedProductDetailLoader: View {
 @MainActor func windowTopInset() -> CGFloat {
     let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
     return scene?.keyWindow?.safeAreaInsets.top ?? 54
+}
+
+
+// Diseños «Negocio · Ubicación» y «Negocio · Fotos» (Keyla, 2 Dic 2026).
+// Piezas de siempre: CircleBackButton, BuddyMap + BuddyDropPin, HomePlaceCard,
+// la cámara/galería de photoCapture y las fotos del dueño (OwnerPhotoStore).
+
+/// Ubicación sin agregar: el mapa apagado y una tarjeta al centro.
+struct BusinessLocationEmptyScreen: View {
+    let businessName: String
+    let onAdd: () -> Void
+    let onNoPlace: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let villaRica = CLLocationCoordinate2D(latitude: -10.7351, longitude: -75.2676)
+        ZStack {
+            BuddyMap(camera: .constant(.region(MKCoordinateRegion(center: villaRica, latitudinalMeters: 1500, longitudinalMeters: 1500))),
+                     pins: [], showsUserLocation: false, interactive: false)
+                .allowsHitTesting(false).accessibilityHidden(true)
+                .ignoresSafeArea()
+            Color.lienzo.opacity(0.55).ignoresSafeArea()
+            VStack(spacing: 0) {
+                BusinessMapHeader(eyebrow: businessName, title: "Ubicación") { dismiss() }
+                Spacer()
+                VStack(spacing: 14) {
+                    LocationPin(size: 28)
+                        .frame(width: 72, height: 72)
+                        .background(Color.terracota600.opacity(0.14), in: Circle())
+                    Text("Aún no estás en el mapa").buddyFont(20, .heavy).foregroundStyle(Color.verde900)
+                        .multilineTextAlignment(.center)
+                    Text("Marca la entrada de tu negocio para que los viajeros te encuentren y sepan cómo llegar.")
+                        .buddyFont(14).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(action: onAdd) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "plus").buddyFont(15, .bold)
+                            Text("Agregar ubicación").buddyFont(16, .bold)
+                        }
+                        .foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 52)
+                        .background(Color.verde900, in: Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                    Button(action: onNoPlace) {
+                        Text("No tengo local físico").buddyFont(14, .semibold).foregroundStyle(Color.verde900)
+                            .underline().frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(22)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 24))
+                .shadow(color: .black.opacity(0.08), radius: 16, y: 6)
+                .padding(.horizontal, 20)
+                Spacer()
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .hidesBuddyTabBar()
+    }
+}
+
+/// Encabezado blanco sobre el mapa: atrás, nombre del negocio y título.
+struct BusinessMapHeader: View {
+    let eyebrow: String
+    let title: String
+    let onBack: () -> Void
+    var body: some View {
+        HStack(spacing: 12) {
+            CircleBackButton(action: onBack)
+            VStack(alignment: .leading, spacing: 2) {
+                if !eyebrow.isEmpty {
+                    Text(eyebrow.uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.2)
+                        .foregroundStyle(Color.terracota600).lineLimit(1)
+                }
+                Text(title).font(.system(size: 22, weight: .heavy)).tracking(-0.5)
+                    .foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+        .padding(.horizontal, 16).padding(.top, 8)
+    }
+}
+
+/// Una ubicación con punto en el mapa: dirección, referencia, mover el punto.
+struct BusinessLocationMapScreen: View {
+    let businessId: String
+    let locationId: String
+    @ObservedObject private var store = AccountStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var address: String?
+    @State private var moving = false
+    @State private var editingRef = false
+    @State private var refDraft = ""
+    @State private var saving = false
+    @State private var errorText: String?
+
+    private var biz: ProtoBusiness? { store.businesses.first { $0.id == businessId } }
+    private var loc: BusinessLocation? { biz?.locations?.first { $0.id == locationId } }
+
+    var body: some View {
+        let l = loc
+        let coord = CLLocationCoordinate2D(latitude: l?.lat ?? -10.7351, longitude: l?.lng ?? -75.2676)
+        ZStack {
+            BuddyMap(camera: .constant(.region(MKCoordinateRegion(center: coord, latitudinalMeters: 500, longitudinalMeters: 500))),
+                     pins: [BuddyMapPin(id: "negocio", coordinate: coord, anchor: .bottom) { _ in
+                         VStack(spacing: 6) {
+                             Text(l?.name ?? biz?.name ?? "").buddyFont(12, .bold).foregroundStyle(Color.verde900)
+                                 .lineLimit(1).padding(.horizontal, 10).padding(.vertical, 5)
+                                 .background(Color.white, in: Capsule())
+                                 .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                             BuddyDropPin(symbol: "storefront.fill")
+                         }
+                     }],
+                     showsUserLocation: false, interactive: true)
+                .ignoresSafeArea()
+            VStack(spacing: 0) {
+                BusinessMapHeader(eyebrow: biz?.name ?? "", title: (biz?.locations?.count ?? 0) > 1 ? (l?.name ?? "Ubicación") : "Ubicación") { dismiss() }
+                Spacer()
+                infoCard(l)
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .hidesBuddyTabBar()
+        .task(id: "\(l?.lat ?? 0),\(l?.lng ?? 0)") { await loadAddress(coord) }
+        .task { await loadReference() }
+        .fullScreenCover(isPresented: $moving) {
+            ElegirLugarEnMapaView(initialCoords: (coord.latitude, coord.longitude),
+                                  categories: [], isSubmitting: saving, errorMessage: errorText,
+                                  onPickSpot: { _ in },
+                                  onPropose: { _, _, lat, lng in Task { await save(lat: lat, lng: lng, reference: nil); moving = errorText != nil } },
+                                  pickTitle: "Guardar aquí", proposeTitle: "Guardar aquí", newEyebrow: "MOVER EL PUNTO",
+                                  fixedName: l?.name ?? biz?.name ?? "",
+                                  onSwipeBack: { moving = false })
+        }
+        .alert("Referencia", isPresented: $editingRef) {
+            TextField("Ej. Frente a la plaza, puerta verde", text: $refDraft)
+            Button("Cancelar", role: .cancel) {}
+            Button("Guardar") { Task { await save(lat: nil, lng: nil, reference: refDraft) } }
+        } message: { Text("Ayuda a los viajeros a encontrar la entrada. Máximo 140 letras.") }
+    }
+
+    private func infoCard(_ l: BusinessLocation?) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(address ?? l?.address ?? "Tu punto en el mapa").buddyFont(17, .bold).foregroundStyle(Color.verde900)
+                    Text("Villa Rica, Oxapampa, Pasco").buddyFont(13).foregroundStyle(Color.inkMuted)
+                }
+                Spacer(minLength: 8)
+                Text("En el mapa").buddyFont(12, .bold).foregroundStyle(Color.verde900)
+                    .padding(.horizontal, 10).padding(.vertical, 5).background(Color.paleSage, in: Capsule())
+            }
+            if let r = l?.reference, !r.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "arrow.turn.up.right").buddyFont(13, .semibold).foregroundStyle(Color.terracota600)
+                    Text(r).buddyFont(14).foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let errorText { Text(errorText).font(BT.footnote).foregroundStyle(Color.errorRed) }
+            HStack(spacing: 10) {
+                Button { errorText = nil; moving = true } label: {
+                    Text("Mover el punto").buddyFont(15, .bold).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).frame(height: 48).background(Color.verde900, in: Capsule())
+                }
+                .buttonStyle(.pressable)
+                Button { refDraft = l?.reference ?? ""; editingRef = true } label: {
+                    Text(saving ? "Guardando…" : "Editar referencia").buddyFont(15, .bold).foregroundStyle(Color.verde900)
+                        .frame(maxWidth: .infinity).frame(height: 48)
+                        .overlay(Capsule().strokeBorder(Color.verde900, lineWidth: 1.5))
+                }
+                .buttonStyle(.pressable)
+                .disabled(saving)
+            }
+        }
+        .padding(18)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 24))
+        .shadow(color: .black.opacity(0.08), radius: 16, y: -2)
+        .padding(.horizontal, 12).padding(.bottom, 12)
+    }
+
+    private func loadAddress(_ c: CLLocationCoordinate2D) async {
+        guard let p = try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: c.latitude, longitude: c.longitude)).first else { return }
+        address = [p.thoroughfare, p.subThoroughfare].compactMap { $0 }.joined(separator: " ").nonEmpty ?? p.name
+    }
+
+    /// La referencia guardada en el servidor gana a la del teléfono.
+    private func loadReference() async {
+        guard let spot = loc?.spotId, let info = try? await APIClient.shared.fetchSpotInfo(spotId: spot),
+              let r = info.reference, r != loc?.reference else { return }
+        update { $0.reference = r }
+    }
+
+    private func update(_ change: (inout BusinessLocation) -> Void) {
+        guard var b = biz, var locs = b.locations, let i = locs.firstIndex(where: { $0.id == locationId }) else { return }
+        change(&locs[i]); b.locations = locs
+        store.update(b)
+    }
+
+    private func save(lat: Double?, lng: Double?, reference: String?) async {
+        let ref = reference?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let ref, ref.count > 140 { errorText = "La referencia es muy larga (máximo 140 letras)."; return }
+        saving = true; errorText = nil
+        defer { saving = false }
+        if let spot = loc?.spotId {
+            do {
+                try await APIClient.shared.saveSpotPlace(spotId: spot, farmId: businessId, lat: lat, lng: lng, reference: ref)
+            } catch {
+                errorText = "No se pudo guardar. Revisa tu conexión e inténtalo otra vez."
+                return
+            }
+        }
+        update { l in
+            if let lat, let lng { l.lat = lat; l.lng = lng; l.address = nil }
+            if let ref { l.reference = ref.isEmpty ? nil : ref }
+        }
+        Haptic.success()
+    }
+}
+
+/// Fotos del negocio: portada (como te ven en Inicio) y la galería.
+struct BusinessPhotosScreen: View {
+    let businessId: String
+    @ObservedObject private var store = AccountStore.shared
+    @ObservedObject private var photos = OwnerPhotoStore.shared
+    @ObservedObject private var pending = PendingOwnerPhotos.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedLocationId: String?
+    @State private var capture = false
+    @State private var coverCapture = false
+    @State private var pendingRemoval: OwnerPhoto?
+    private let maxPhotos = 10
+
+    private var biz: ProtoBusiness? { store.businesses.first { $0.id == businessId } }
+    private var placed: [BusinessLocation] { (biz?.locations ?? []).filter { $0.spotId != nil } }
+    private var current: BusinessLocation? {
+        placed.first { $0.id == selectedLocationId } ?? placed.first(where: \.isMain) ?? placed.first
+    }
+    private var ctx: BusinessEditContext? {
+        guard let l = current, let spot = l.spotId else { return nil }
+        return BusinessEditContext(businessId: businessId, locationId: l.id, spotId: spot)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                BusinessScreenHeader(eyebrow: biz?.name ?? "", title: "Fotos")
+                // La misma pantalla con o sin ubicación (Keyla, 2 Dic 2026): sin
+                // ubicación las fotos esperan en el teléfono.
+                if ctx != nil, placed.count > 1 { locationChips }
+                coverSection
+                gallerySection
+                if let ctx, let e = photos.errorText, !e.isEmpty, photos.uploading.contains(ctx.spotId) == false {
+                    Text(e).font(BT.footnote).foregroundStyle(Color.errorRed)
+                }
+            }
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
+        }
+        .background(Color.lienzo.ignoresSafeArea())
+        // Sin «Tomar foto / Galería» abajo (Keyla, 2 Dic 2026): «Agregar» abre lo mismo.
+        .toolbar(.hidden, for: .navigationBar)
+        .hidesBuddyTabBar()
+        .task(id: ctx?.spotId) {
+            guard let ctx else { return }
+            await photos.load(ctx.spotId)
+            await pending.flush(ctx)
+        }
+        .photoCapture(isPresented: $capture, maxCount: max(1, maxPhotos - (ctx.map { photos.photos($0.spotId).count } ?? pending.list(businessId).count))) { datas in
+            guard let ctx else { pending.add(businessId, images: datas); return }
+            Task { await photos.add(ctx, images: datas) }
+        }
+        .background(EmptyView().photoCapture(isPresented: $coverCapture) { datas in
+            guard let d = datas.first else { return }
+            guard let ctx else {
+                pending.add(businessId, images: [d])
+                if let new = pending.list(businessId).last { pending.makeCover(businessId, new) }
+                return
+            }
+            Task {
+                let before = Set(photos.photos(ctx.spotId).map(\.id))
+                await photos.add(ctx, images: [d])
+                if let new = photos.photos(ctx.spotId).last, !before.contains(new.id) { await photos.makeCover(ctx, new) }
+            }
+        })
+        .alert("¿Eliminar esta foto?", isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } })) {
+            Button("Cancelar", role: .cancel) {}
+            Button("Eliminar", role: .destructive) {
+                if let p = pendingRemoval, let ctx { Task { await photos.remove(ctx, p) } }
+                pendingRemoval = nil
+            }
+        } message: { Text("Deja de verse en tu ficha.") }
+    }
+
+    private var locationChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(placed) { l in
+                    let on = l.id == current?.id
+                    Button { selectedLocationId = l.id } label: {
+                        Text(l.noPlace == true ? "\(l.name) · Sin local" : (l.address ?? l.name)).buddyFont(13, .bold).lineLimit(1).foregroundStyle(on ? .white : Color.verde900)
+                            .padding(.horizontal, 14).frame(height: 36)
+                            .background(on ? Color.verde900 : Color.white, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    /// Una foto de la galería: subida (con ubicación) o guardada en el teléfono.
+    private struct Tile: Identifiable { let id: String; let url: String; var remote: OwnerPhoto?; var local: URL? }
+
+    private var tiles: [Tile] {
+        if let ctx { return photos.photos(ctx.spotId).map { Tile(id: $0.id, url: $0.url, remote: $0) } }
+        return pending.list(businessId).map { Tile(id: $0.lastPathComponent, url: $0.absoluteString, local: $0) }
+    }
+
+    private var coverSection: some View {
+        let cover = tiles.first?.url
+        let b = biz
+        let category = (b?.isLinkedAccount == false && b?.category != "Cuenta negocio") ? b?.category : nil
+        // El nombre de ESTA ubicación, no el del negocio (Keyla, 2 Dic 2026).
+        let locName = ctx.flatMap { c in b?.locations?.first { $0.spotId == c.spotId }?.name }
+        let uploading = ctx.map { photos.uploading.contains($0.spotId) } ?? false
+        let card = APIPlaceCard(id: "preview", name: locName ?? b?.name ?? "", destinationId: nil, destinationName: nil,
+                                lat: 0, lng: 0, distanceMeters: nil, coverUrl: cover, coverUrls: nil, coverPhotos: nil,
+                                coverAuthorName: nil, coverAuthorAvatarUrl: nil, category: category,
+                                photoCount: 0, isNew: false, buddyCount: 0, buddies: [])
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Foto de portada").buddyFont(18, .heavy).foregroundStyle(Color.verde900)
+            Text("Es la que ven los viajeros en Inicio y en el mapa. La entrada o el local funcionan mejor.")
+                .buddyFont(13).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: 16) {
+                HomePlaceCard(card: card, large: false)
+                    .id(cover ?? "sin-portada")   // redibuja al cambiar la portada
+                    .allowsHitTesting(false)
+                    .overlay { if uploading { ProgressView() } }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Así te ven en Inicio").buddyFont(13, .semibold).foregroundStyle(Color.inkMuted)
+                    if cover == nil {
+                        // Sin foto el lugar no sale en Inicio (Keyla, 2 Dic 2026).
+                        Text("Agrega una foto para aparecer en Inicio.")
+                            .buddyFont(13, .semibold).foregroundStyle(Color.terracota600)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button { coverCapture = true } label: {
+                        Text(cover == nil ? "Poner portada" : "Cambiar portada").buddyFont(14, .bold).foregroundStyle(Color.verde900)
+                            .padding(.horizontal, 16).frame(height: 44)
+                            .overlay(Capsule().strokeBorder(Color.verde900, lineWidth: 1.5))
+                    }
+                    .buttonStyle(.pressable)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 22))
+        }
+    }
+
+    private var gallerySection: some View {
+        let list = tiles
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Tus fotos").buddyFont(18, .heavy).foregroundStyle(Color.verde900)
+                Spacer()
+                Text("\(list.count) de \(maxPhotos)").buddyFont(12, .semibold).foregroundStyle(Color.inkMuted)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(Array(list.enumerated()), id: \.element.id) { i, p in
+                    Color.clear.aspectRatio(1, contentMode: .fit)
+                        .overlay { CachedImage(urlString: p.url) { img in img.resizable().scaledToFill() } }
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(alignment: .topLeading) {
+                            if i == 0 {
+                                Text("PORTADA").font(.system(size: 9, weight: .heavy)).tracking(0.8).foregroundStyle(.white)
+                                    .padding(.horizontal, 6).padding(.vertical, 3).background(Color.verde900, in: Capsule())
+                                    .padding(6)
+                            }
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            Menu {
+                                if i != 0 {
+                                    Button { makeCover(p) } label: { Text("Poner de portada") }
+                                }
+                                Button(role: .destructive) { remove(p) } label: { Text("Eliminar foto") }
+                            } label: {
+                                Image(systemName: "ellipsis").buddyFont(13, .bold).foregroundStyle(Color.verde900)
+                                    .frame(width: 28, height: 28).background(Color.white.opacity(0.92), in: Circle())
+                                    .frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("Opciones de la foto")
+                        }
+                }
+                if list.count < maxPhotos {
+                    Button { capture = true } label: {
+                        Color.clear.aspectRatio(1, contentMode: .fit)
+                            .overlay {
+                                VStack(spacing: 6) {
+                                    Image(systemName: "plus").buddyFont(18, .bold)
+                                    Text("Agregar").buddyFont(12, .bold).lineLimit(1)
+                                }
+                                .foregroundStyle(Color.verde900)
+                            }
+                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.border, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.pressable)
+                }
+            }
+            if list.count < 3 {
+                let n = 3 - list.count
+                Text("Agrega \(n) foto\(n == 1 ? "" : "s") más. Los lugares con 3 o más fotos reciben más visitas.")
+                    .buddyFont(13, .semibold).foregroundStyle(Color.verde900)
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.paleSage, in: RoundedRectangle(cornerRadius: 14))
+            }
+            // Solo con al menos una foto (Keyla, 2 Dic 2026).
+            if !list.isEmpty {
+                if ctx == nil {
+                    Text("Guardadas en tu teléfono. Se publican cuando guardes tu ubicación.")
+                        .buddyFont(12).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Usa ⋯ en una foto para ponerla de portada o eliminarla.")
+                    .buddyFont(12).foregroundStyle(Color.inkMuted)
+            }
+        }
+    }
+
+    private func makeCover(_ p: Tile) {
+        if let ctx, let r = p.remote { Task { await photos.makeCover(ctx, r) } }
+        else if let u = p.local { pending.makeCover(businessId, u) }
+    }
+
+    private func remove(_ p: Tile) {
+        if let r = p.remote { pendingRemoval = r }
+        else if let u = p.local { pending.remove(businessId, u) }
+    }
+}
+
+/// «Negocio · Ubicación (sin local físico)» (Keyla, 2 Dic 2026): sin punto en
+/// el mapa, un círculo de la zona; aparece en listas y búsquedas de Villa Rica.
+struct BusinessNoPlaceScreen: View {
+    let businessId: String
+    let onHasPlace: () -> Void
+    @ObservedObject private var store = AccountStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var modes: Set<String> = []
+    @State private var saving = false
+    @State private var errorText: String?
+    @State private var loaded = false
+    /// Lo guardado; «Guardar» solo se activa si algo cambió (Keyla, 2 Dic 2026).
+    @State private var savedModes: Set<String>?
+    private var changed: Bool { existing == nil ? !modes.isEmpty : (!modes.isEmpty && modes != savedModes) }
+    private static let options: [(id: String, label: String, icon: String)] = [
+        ("delivery", "Delivery", "box.truck"), ("ferias", "Ferias", "tent"), ("domicilio", "A domicilio", "house")]
+
+    private var biz: ProtoBusiness? { store.businesses.first { $0.id == businessId } }
+    private var existing: BusinessLocation? { biz?.locations?.first { $0.noPlace == true } }
+    /// Ciudades donde atiende, leídas del servidor (Keyla, 2 Dic 2026: antes decía siempre "Villa Rica").
+    @ObservedObject private var coverage = CoverageStore.shared
+    private var cities: [String] { existing?.spotId.map { coverage.list($0).compactMap(\.name).filter { !$0.isEmpty } } ?? [] }
+    private var citiesText: String {
+        let c = cities.isEmpty ? ["Villa Rica"] : cities
+        return c.count == 1 ? c[0] : c.dropLast().joined(separator: ", ") + " y " + c.last!
+    }
+
+    var body: some View {
+        let villaRica = CLLocationCoordinate2D(latitude: -10.7351, longitude: -75.2676)
+        ZStack {
+            BuddyMap(camera: .constant(.region(MKCoordinateRegion(center: villaRica, latitudinalMeters: 2500, longitudinalMeters: 2500))),
+                     pins: [], showsUserLocation: false, interactive: false)
+                .allowsHitTesting(false).accessibilityHidden(true).ignoresSafeArea()
+            Color.lienzo.opacity(0.35).ignoresSafeArea()
+            GeometryReader { g in
+                ZStack {
+                    Circle().fill(Color.terracota600.opacity(0.12))
+                        .overlay(Circle().strokeBorder(Color.terracota600, style: StrokeStyle(lineWidth: 2, dash: [6, 5])))
+                        .frame(width: 280, height: 280)
+                    Text("Atiendes en \(citiesText)").buddyFont(13, .heavy).foregroundStyle(Color.verde900)
+                        .padding(.horizontal, 12).frame(height: 30)
+                        .background(Color.white, in: Capsule()).shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+                }
+                .position(x: g.size.width / 2, y: g.size.height * 0.36)
+            }
+            .accessibilityHidden(true)
+            VStack(spacing: 0) {
+                BusinessMapHeader(eyebrow: biz?.name ?? "", title: "Ubicación") { dismiss() }
+                Spacer()
+                card
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .hidesBuddyTabBar()
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            modes = Set(existing?.reachModes ?? ["delivery"])
+            if let e = existing { savedModes = Set(e.reachModes ?? []) }
+        }
+        .task { await loadModes() }
+        .task { await loadCities() }
+    }
+
+    private func loadCities() async {
+        guard let spot = existing?.spotId else { return }
+        await coverage.load(spot)
+    }
+
+    @ViewBuilder private var chips: some View {
+        ForEach(Self.options, id: \.id) { o in
+            let on = modes.contains(o.id)
+            Button {
+                if on { modes.remove(o.id) } else { modes.insert(o.id) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: o.icon).buddyFont(13, .semibold)
+                    Text(o.label).buddyFont(13, on ? .bold : .semibold).lineLimit(1).fixedSize()
+                }
+                .foregroundStyle(on ? Color.white : Color.verde900)
+                .padding(.horizontal, 13).frame(height: 36)
+                .background(on ? Color.verde900 : Color.white, in: Capsule())
+                .overlay(Capsule().strokeBorder(on ? Color.clear : Color.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(on ? .isSelected : [])
+        }
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Sin local físico").buddyFont(17, .heavy).foregroundStyle(Color.verde900)
+                    Text("Apareces en listas y búsquedas de \(citiesText), no como un punto en el mapa.")
+                        .buddyFont(13).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Text("Solo listas").buddyFont(11, .bold).foregroundStyle(Color.terracota600)
+                    .padding(.horizontal, 9).frame(height: 26).background(Color.terracota600.opacity(0.14), in: Capsule())
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("¿Cómo te encuentran los viajeros?").buddyFont(13, .heavy).foregroundStyle(Color.verde900)
+                FlowLayout(spacing: 8) { chips }
+            }
+            if let errorText { Text(errorText).font(BT.footnote).foregroundStyle(Color.errorRed) }
+            HStack(spacing: 8) {
+                Button { onHasPlace() } label: {
+                    Text("Ya tengo un local").buddyFont(14, .bold).foregroundStyle(Color.verde900)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .overlay(Capsule().strokeBorder(Color.verde900, lineWidth: 1.5))
+                }
+                .buttonStyle(.pressable)
+                Button { Task { await save() } } label: {
+                    Text(saving ? "Guardando…" : "Guardar").buddyFont(14, .bold).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .background(changed && !saving ? Color.verde900 : Color.verde900.opacity(0.35), in: Capsule())
+                }
+                .buttonStyle(.pressable)
+                .disabled(saving || !changed)
+            }
+        }
+        .padding(18)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 24))
+        .shadow(color: .black.opacity(0.12), radius: 16, y: 4)
+        .padding(.horizontal, 16).padding(.bottom, 16)
+    }
+
+    private func save() async {
+        saving = true; errorText = nil
+        defer { saving = false }
+        guard var b = biz else { return }
+        var list = b.locations ?? []
+        let sorted = Array(modes).sorted()
+        if let i = list.firstIndex(where: { $0.noPlace == true }) {
+            if let spot = list[i].spotId {
+                do { try await APIClient.shared.saveSpotPlace(spotId: spot, farmId: businessId, reachModes: sorted) }
+                catch { errorText = "No pudimos guardar. Revisa tu conexión e inténtalo otra vez."; return }
+            }
+            list[i].reachModes = sorted
+        } else {
+            do {
+                // La zona de Villa Rica (misma resolución que Inicio).
+                let r = try await APIClient.shared.resolveLocation(lat: -10.7351, lng: -75.2676)
+                let spot = try await APIClient.shared.createAreaSpot(farmId: businessId, name: b.name,
+                                                                     destinationIds: r.map { [$0.destinationId] } ?? [])
+                var loc = BusinessLocation(name: spot.name, lat: spot.lat, lng: spot.lng, spotId: spot.id)
+                loc.noPlace = true
+                loc.isMain = list.isEmpty
+                loc.reachModes = sorted
+                // Si esto falla, el lugar ya existe: se guarda en el teléfono y se reintenta al volver a guardar.
+                try? await APIClient.shared.saveSpotPlace(spotId: spot.id, farmId: businessId, reachModes: sorted)
+                list.append(loc)
+            } catch {
+                errorText = "No pudimos guardar. Revisa tu conexión e inténtalo otra vez."
+                return
+            }
+        }
+        b.locations = list
+        store.update(b)
+        savedModes = modes
+        Haptic.success()
+        dismiss()
+    }
+
+    /// Lo del servidor gana a lo del teléfono.
+    private func loadModes() async {
+        guard let spot = existing?.spotId, let info = try? await APIClient.shared.fetchSpotInfo(spotId: spot),
+              let server = info.reachModes, !server.isEmpty else { return }
+        let set = Set(server)
+        if modes == savedModes || savedModes == nil { modes = set }
+        savedModes = set
+        guard var b = biz, var locs = b.locations, let i = locs.firstIndex(where: { $0.noPlace == true }) else { return }
+        locs[i].reachModes = server.sorted(); b.locations = locs
+        store.update(b)
+    }
 }

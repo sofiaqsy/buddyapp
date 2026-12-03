@@ -36,7 +36,25 @@ struct CrearPublicarView: View {
     @State private var errorText: String? = nil
 
     private static let maxCaption = 300
-    private var here: CLLocation? { LocationService.current?.stableLocation ?? LocationService.current?.userLocation }
+    /// Igual que Inicio: el fix estable, el último, o el que el sistema ya
+    /// conoce (hasta 10 min). Sin la última opción, al abrir desde Yo todavía
+    /// no había fix y «¿Dónde fue?» quedaba vacío (Keyla, 2 Dic 2026).
+    private var here: CLLocation? {
+        guard let ls = LocationService.current else { return nil }
+        return ls.stableLocation ?? ls.userLocation ?? ls.ubicacionConocida(maxEdad: 600)
+    }
+
+    /// Espera el primer fix hasta ~5 s si el permiso está dado.
+    private func waitForHere() async -> CLLocation? {
+        for _ in 0..<20 {
+            if let here { return here }
+            guard let ls = LocationService.current,
+                  [.authorizedWhenInUse, .authorizedAlways].contains(ls.authorizationStatus) else { return nil }
+            ls.startTracking()
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        return here
+    }
     private var hasCity: Bool { destinationId != nil || pickedPlace != nil }
 
     var body: some View {
@@ -139,7 +157,10 @@ struct CrearPublicarView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(resolvingCity ? "Buscando dónde estás…" : (cityName ?? ""))
                                 .font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
-                            Text("Lo tomamos de tu ubicación").font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                            // Solo dice «tu ubicación» si de ahí salió; si la eligió en la
+                            // búsqueda, muestra su región y país (Keyla, 2 Dic 2026).
+                            Text(pickedPlace.map { $0.subtitle?.isEmpty == false ? $0.subtitle! : "Elegido por ti" } ?? "Lo tomamos de tu ubicación")
+                                .font(.system(size: 12)).foregroundStyle(Color.inkMuted)
                         }
                         Spacer()
                         Text("Cambiar").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900)
@@ -259,7 +280,7 @@ struct CrearPublicarView: View {
 
     private func resolveCity() async {
         defer { resolvingCity = false }
-        guard let here else { return }
+        guard let here = await waitForHere() else { dlog("📍 [CrearPublicacion] sin ubicación: el viajero elige la ciudad"); return }
         if let r = try? await APIClient.shared.resolveLocation(lat: here.coordinate.latitude, lng: here.coordinate.longitude) {
             destinationId = r.destinationId
             cityName = r.destinationName
@@ -267,7 +288,7 @@ struct CrearPublicarView: View {
     }
 
     private func loadNearby() async {
-        guard let here else { return }
+        guard let here = await waitForHere() else { return }
         let list = (try? await APIClient.shared.fetchNearbySpots(lat: here.coordinate.latitude, lng: here.coordinate.longitude, radius: 1500)) ?? []
         nearby = Array(list.prefix(5))
     }
