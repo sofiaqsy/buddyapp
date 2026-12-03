@@ -190,6 +190,9 @@ private struct GoogleBuddyMap: UIViewRepresentable {
             // Sin márgenes de pantalla (notch): empujaban el pin y se cortaba arriba.
             host.safeAreaRegions = []
             host.view.backgroundColor = .clear
+            // El dibujo no recibe toques: si no, se tragaba el toque y el pin
+            // no se podía elegir (Keyla, 2 Dic 2026). Google detecta el toque al marcador.
+            host.view.isUserInteractionEnabled = false
             let size = host.sizeThatFits(in: CGSize(width: 600, height: 400))
             host.view.frame = CGRect(origin: .zero, size: size)
             host.view.layoutIfNeeded()

@@ -60,7 +60,7 @@ struct BusinessHomeView: View {
                     }
                     .keptAlive(visible: section == 0)
                     BusinessProfileEditor(businessId: business.id, isLinked: isLinked,
-                                          hasProducts: isLinked ? remoteTotal > 0 : !live.products.isEmpty,
+                                          hasProducts: isLinked ? shownTotal > 0 : !live.products.isEmpty,
                                           checklistReady: !isLinked || remoteLoaded,
                                           onShowProducts: { withAnimation { section = 0 } })
                         .keptAlive(visible: section == 1)
@@ -83,7 +83,7 @@ struct BusinessHomeView: View {
         }
         .refreshable { if isLinked { await Task { await loadRemote(reset: true) }.value } }
         .alert("Cambiar precio", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
-            TextField("Precio", text: $editPrice).keyboardType(.decimalPad)
+            TextField("Precio", text: $editPrice).decimalInput($editPrice)
             Button("Guardar") {
                 if var p = editing, let v = Double(editPrice.replacingOccurrences(of: ",", with: ".")) {
                     p.price = v; replace(p)
@@ -176,6 +176,18 @@ struct BusinessHomeView: View {
     @ObservedObject private var ownerPhotos = OwnerPhotoStore.shared
     @State private var headerCategoryName: String? = nil
     @State private var headerCity: String? = nil
+    @ObservedObject private var coverage = CoverageStore.shared
+
+    /// Sin local físico: las ciudades donde atiende («Villa Rica, Oxapampa»);
+    /// con local, la ciudad del lugar (Keyla, 2 Dic 2026).
+    private var headerPlaceText: String? {
+        if let loc = mainLocation, loc.noPlace == true, let spot = loc.spotId {
+            let c = coverage.list(spot).compactMap(\.name).filter { !$0.isEmpty }
+            // Espacio que no corta: «Villa Rica» no se parte entre dos líneas.
+            if !c.isEmpty { return c.map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: ", ") }
+        }
+        return headerCity
+    }
     @State private var headerFeedCover: String? = nil
 
     private var mainLocation: BusinessLocation? {
@@ -234,8 +246,8 @@ struct BusinessHomeView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(live.name).buddyFont(24, .heavy).tracking(-0.5)
                         .foregroundStyle(Color.verde900).lineLimit(1).minimumScaleFactor(0.7)
-                    let sub = [isLinked ? headerCategoryName : live.category, headerCity].compactMap { $0 }.joined(separator: " · ")
-                    if !sub.isEmpty { Text(sub).buddyFont(13).foregroundStyle(Color.inkMuted).lineLimit(1) }
+                    let sub = [isLinked ? headerCategoryName : live.category, headerPlaceText].compactMap { $0 }.joined(separator: " · ")
+                    if !sub.isEmpty { Text(sub).buddyFont(13).foregroundStyle(Color.inkMuted).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
                     HStack(spacing: 6) {
                         statusChip
                         if isLinked {
@@ -295,6 +307,7 @@ struct BusinessHomeView: View {
             headerCategoryName = cats.first { $0.id == main }?.name
         }
         guard let loc = mainLocation, let spotId = loc.spotId else { return }
+        if loc.noPlace == true { await coverage.load(spotId) }
         await ownerPhotos.load(spotId)
         if let found = try? await APIClient.shared.searchCuratedSpots(query: loc.name),
            let hit = found.first(where: { $0.id == spotId }) {
@@ -349,7 +362,7 @@ struct BusinessHomeView: View {
             }
             SectionTitle(title: "Te falta")
             VStack(alignment: .leading, spacing: 10) {
-                check("Agregar productos", done: isLinked ? remoteTotal > 0 : !live.products.isEmpty)
+                check("Agregar productos", done: isLinked ? shownTotal > 0 : !live.products.isEmpty)
                 check("Agregar contacto", done: !live.contact.isEmpty)
                 check("Agregar fotos y horario", done: false)
             }
@@ -391,7 +404,7 @@ struct BusinessHomeView: View {
                     .font(BT.callout).padding(.horizontal, 14).frame(height: 46)
                     .background(Color.surface, in: Capsule()).cardShadow()
                 TextField("S/", text: $newPrice)
-                    .keyboardType(.decimalPad)
+                    .decimalInput($newPrice)
                     .font(BT.callout).padding(.horizontal, 14).frame(width: 80, height: 46)
                     .background(Color.surface, in: Capsule()).cardShadow()
                 Button {
@@ -460,8 +473,8 @@ struct BusinessHomeView: View {
                     Text("Productos y servicios")
                         .buddyFont(26, .heavy).tracking(-0.6).foregroundStyle(Color.verde900)
                         .accessibilityAddTraits(.isHeader)
-                    if remoteTotal > 0 {
-                        Text("\(remoteTotal)").buddyFont(13, .bold).foregroundStyle(Color.verde900)
+                    if shownTotal > 0 {
+                        Text("\(shownTotal)").buddyFont(13, .bold).foregroundStyle(Color.verde900)
                             .padding(.horizontal, 9).frame(height: 24)
                             .background(Color.paleSage, in: Capsule())
                     }
@@ -503,7 +516,7 @@ struct BusinessHomeView: View {
                         }
                     }
                 }
-            } else if remote.isEmpty {
+            } else if shownRemote.isEmpty && !remoteHasMore {
                 Text("Aún no tienes productos ni servicios.").font(BT.footnote).foregroundStyle(Color.inkMuted)
             } else {
                 if let remoteError {
@@ -511,8 +524,9 @@ struct BusinessHomeView: View {
                 }
                 // Dos grupos: productos y servicios. Un servicio es el que cobra «por persona»,
                 // «por noche»… (OfferUnits.isService), igual que en el resto de la app (2 Dic 2026).
-                let services = remote.filter(Self.isServiceOffer)
-                let goods = remote.filter { !Self.isServiceOffer($0) }
+                // Los eliminados no se muestran (Keyla, 2 Dic 2026).
+                let services = shownRemote.filter(Self.isServiceOffer)
+                let goods = shownRemote.filter { !Self.isServiceOffer($0) }
                 VStack(alignment: .leading, spacing: 16) {
                     if !goods.isEmpty {
                         ProductEyebrow(text: "Productos · \(goods.count)").padding(.bottom, -6)
@@ -546,13 +560,15 @@ struct BusinessHomeView: View {
         }
         .task(id: business.id) { offersServices = await OfferUnits.businessIsService(business.id) }
         // Eliminar = archivar en el servidor; pide confirmación (tablero «Productos · 1», 2 Dic 2026).
-        .confirmationDialog("¿Eliminar este producto?", isPresented: Binding(get: { productToArchive != nil }, set: { if !$0 { productToArchive = nil } }),
-                            titleVisibility: .visible) {
+        // Alerta centrada con el nombre (2 Dic 2026): el diálogo anterior salía como
+        // globo apuntando al primer producto de la lista y parecía borrar otro.
+        .alert(productToArchive.map(Self.isServiceOffer) == true ? "¿Eliminar este servicio?" : "¿Eliminar este producto?", isPresented: Binding(get: { productToArchive != nil }, set: { if !$0 { productToArchive = nil } })) {
+            Button("Cancelar", role: .cancel) { productToArchive = nil }
             Button("Eliminar", role: .destructive) {
                 if let p = productToArchive { Task { await archive(p) } }
                 productToArchive = nil
             }
-        } message: { Text("Deja de verse en tu ficha.") }
+        } message: { Text("«\(productToArchive?.name ?? "")» deja de verse en tu ficha.") }
     }
 
     private func archive(_ p: FincasProduct) async {
@@ -812,6 +828,10 @@ struct BusinessHomeView: View {
         .background(Color.surface)
         .clipShape(RoundedRectangle(cornerRadius: 24))
     }
+
+    /// Sin los eliminados; `remote` sigue completo para paginar con su offset.
+    private var shownRemote: [FincasProduct] { remote.filter { $0.status != "archived" } }
+    private var shownTotal: Int { max(0, remoteTotal - (remote.count - shownRemote.count)) }
 
     private func loadRemote(reset: Bool) async {
         if remoteLoading { return }

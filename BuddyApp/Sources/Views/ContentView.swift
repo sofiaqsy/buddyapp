@@ -59,10 +59,10 @@ struct RootView: View {
         TabPager(selection: $router.selectedTab,
                  locked: (router.tabDepth[router.selectedTab] ?? 0) > 0) { tab in
             switch tab {
-            case .inicio: InicioView().floatingTabBarSpace().perfTabAppear("inicio")
-            case .trips: CommunityView().floatingTabBarSpace().perfTabAppear("comunidad")
-            case .conexiones: ConexionesView().environmentObject(chatStore).floatingTabBarSpace().perfTabAppear("conexiones")
-            case .yo: YoView().environmentObject(authState).environmentObject(routeStore).floatingTabBarSpace().perfTabAppear("yo")
+            case .inicio: InicioView().floatingTabBarSpace().perfTabAppear("inicio").environment(\.buddyTab, .inicio)
+            case .trips: CommunityView().floatingTabBarSpace().perfTabAppear("comunidad").environment(\.buddyTab, .trips)
+            case .conexiones: ConexionesView().environmentObject(chatStore).floatingTabBarSpace().perfTabAppear("conexiones").environment(\.buddyTab, .conexiones)
+            case .yo: YoView().environmentObject(authState).environmentObject(routeStore).floatingTabBarSpace().perfTabAppear("yo").environment(\.buddyTab, .yo)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -76,10 +76,10 @@ struct RootView: View {
                 .offset(y: 16)
                 // Con el teclado abierto la barra se esconde: subía con el teclado
                 // y quedaba cortada encima (Keyla, 24 Nov 2026).
-                .opacity(keyboardVisible || router.hideTabBar > 0 ? 0 : 1)
-                .allowsHitTesting(!keyboardVisible && router.hideTabBar == 0)
+                .opacity(keyboardVisible || router.tabBarHidden ? 0 : 1)
+                .allowsHitTesting(!keyboardVisible && !router.tabBarHidden)
                 .animation(.easeOut(duration: 0.15), value: keyboardVisible)
-                .animation(.easeOut(duration: 0.2), value: router.hideTabBar)
+                .animation(.easeOut(duration: 0.15), value: router.tabBarHidden)
         }
         // Llega una pregunta o respuesta con la app abierta: actualizar el círculo rojo.
         .onReceive(NotificationCenter.default.publisher(for: .pushReceivedForeground)) { _ in

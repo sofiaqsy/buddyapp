@@ -60,11 +60,13 @@ extension APIClient {
     func claimFincasSpot(spotId: String, farmId: String) async throws {
         struct Ok: Decodable { let claimed: Bool? }
         let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/claim", method: "POST", body: ["farmId": farmId])
+        await refreshInicioAfterOwnerChange("ubicación agregada")
     }
 
     func releaseFincasSpot(spotId: String, farmId: String) async throws {
         struct Ok: Decodable { let released: Bool? }
         let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/claim/\(farmId)", method: "DELETE")
+        await refreshInicioAfterOwnerChange("ubicación quitada")
     }
 
     // MARK: Categorías del negocio (principal + hasta 2)
@@ -106,6 +108,8 @@ extension APIClient {
         var tags: [String]? = nil
         var attendant: Attendant? = nil
         var savedByMe: Bool? = nil
+        var reference: String? = nil
+        var reachModes: [String]? = nil
         struct Attendant: Decodable, Equatable { let name: String?; let note: String?; let replyTime: String? }
     }
 
@@ -225,6 +229,19 @@ extension APIClient {
         let body: [String: Any] = ["farmId": farmId,
                                    "hours": hours.map { ["day": $0.day, "open": $0.open, "from": $0.from, "to": $0.to] }]
         let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/hours", method: "PUT", body: body)
+        await refreshInicioAfterOwnerChange("horario")
+    }
+
+    /// Mover el punto y la referencia de una ubicación (Keyla, 2 Dic 2026).
+    func saveSpotPlace(spotId: String, farmId: String, lat: Double? = nil, lng: Double? = nil, reference: String? = nil,
+                       reachModes: [String]? = nil) async throws {
+        struct Ok: Decodable {}
+        var body: [String: Any] = ["farmId": farmId]
+        if let lat, let lng { body["lat"] = lat; body["lng"] = lng }
+        if let reference { body["reference"] = reference }
+        if let reachModes { body["reachModes"] = reachModes }
+        let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/place", method: "PUT", body: body)
+        await refreshInicioAfterOwnerChange("ubicación editada")
     }
 
     func fetchSpotInfo(spotId: String) async throws -> SpotInfo {
@@ -239,6 +256,7 @@ extension APIClient {
         struct R: Decodable { let spot: AreaSpot }
         let r: R = try await request(path: "/integrations/fincas/area-spots", method: "POST",
                                      body: ["farmId": farmId, "name": name, "destinationIds": destinationIds])
+        await refreshInicioAfterOwnerChange("ubicación sin local")
         return r.spot
     }
 

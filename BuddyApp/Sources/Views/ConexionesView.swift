@@ -1520,6 +1520,7 @@ struct BusinessInboxView: View {
     @State private var loading = true
     @State private var errorText: String? = nil
     @State private var open: BusinessChatTarget? = nil
+    @ObservedObject private var ownerPhotos = OwnerPhotoStore.shared
 
     var body: some View {
         Group {
@@ -1546,7 +1547,7 @@ struct BusinessInboxView: View {
                             VStack(spacing: 0) {
                                 ForEach(Array(list.enumerated()), id: \.element.id) { i, c in
                                     Button {
-                                        open = BusinessChatTarget(spotId: c.spotId, conversationId: c.id, title: name(c), photoUrl: c.photoUrl, category: c.category)
+                                        open = BusinessChatTarget(spotId: c.spotId, conversationId: c.id, title: name(c), photoUrl: ownerPhotos.businessPhoto(spotId: c.spotId, given: c.photoUrl), category: c.category)
                                     } label: { row(c) }
                                     .buttonStyle(.plain)
                                     if i < list.count - 1 { Rectangle().fill(ConexionesStyle.linea).frame(height: 1) }
@@ -1630,7 +1631,7 @@ struct BusinessInboxView: View {
         return HStack(alignment: .top, spacing: 12) {
             ZStack {
                 Circle().fill(Color.white)
-                if let url = c.photoUrl, business == nil {
+                if business == nil, let url = ownerPhotos.businessPhoto(spotId: c.spotId, given: c.photoUrl) {
                     CachedImage(urlString: url) { img in img.resizable().scaledToFill() } placeholder: { Color.paleSage }
                         .clipShape(Circle())
                 } else {
@@ -1639,10 +1640,12 @@ struct BusinessInboxView: View {
                 }
             }
             .frame(width: 52, height: 52)
-            .overlay(Circle().strokeBorder(unread > 0 ? Color.terracotta : .clear, lineWidth: 3))
+            .task(id: c.spotId) {
+                if business == nil, c.photoUrl == nil, let s = c.spotId { await ownerPhotos.loadIfNeeded(s) }
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(name(c)).font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
+                    Text(business == nil ? readableBusinessName(name(c)) : name(c)).font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(ConexionesStyle.when(c.lastAt)).font(.system(size: 12, weight: unread > 0 ? .bold : .regular))
                         .foregroundStyle(unread > 0 ? Color.terracota600 : Color.inkMuted)

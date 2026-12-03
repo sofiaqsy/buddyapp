@@ -90,7 +90,41 @@ struct BusinessPageView: View {
                 .opacity(photoGone ? 1 : 0).animation(.easeInOut(duration: 0.15), value: photoGone)
                 .allowsHitTesting(false)
         }
+        // Volver, guardar y compartir quedan fijos arriba al desplazar (Keyla, 2 Dic 2026).
+        .overlay(alignment: .top) {
+            HStack {
+                CircleBackButton { dismiss() }
+                Spacer()
+                HStack(spacing: 10) {
+                    if isOwner, let r = ownerEditRoute {
+                        Button { editing = r } label: {
+                            circle { Image(systemName: "pencil").buddyFont(16, .semibold).foregroundStyle(Color.verde900) }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Editar mi negocio")
+                    }
+                    if Session.isVerified && !isOwner {
+                        let saved = info?.savedByMe ?? false
+                        Button {
+                            Haptic.select(); Task { _ = await infoStore.toggleSaved(spotId) }
+                        } label: {
+                            circle {
+                                Image(systemName: saved ? "bookmark.fill" : "bookmark")
+                                    .buddyFont(16, .semibold).foregroundStyle(Color.verde900)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(info == nil)
+                        .accessibilityLabel(saved ? "Quitar de guardados" : "Guardar")
+                    }
+                    ShareLink(item: shareText) { circle { BuddyIcon(name: .compartir, size: 20, duotone: false) } }
+                        .accessibilityLabel("Compartir")
+                }
+            }
+            .padding(.horizontal, 16).padding(.top, 4)
+        }
         .background(Color.lienzo.ignoresSafeArea())
+        .edgeSwipeBack { dismiss() }
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
@@ -141,38 +175,6 @@ struct BusinessPageView: View {
         .background(gray)
         .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28))
         .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 140 } action: { photoGone = $0 }
-        .overlay(alignment: .top) {
-            HStack {
-                CircleBackButton { dismiss() }
-                Spacer()
-                HStack(spacing: 10) {
-                    if isOwner, let r = ownerEditRoute {
-                        Button { editing = r } label: {
-                            circle { Image(systemName: "pencil").buddyFont(16, .semibold).foregroundStyle(Color.verde900) }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Editar mi negocio")
-                    }
-                    if Session.isVerified && !isOwner {
-                        let saved = info?.savedByMe ?? false
-                        Button {
-                            Haptic.select(); Task { _ = await infoStore.toggleSaved(spotId) }
-                        } label: {
-                            circle {
-                                Image(systemName: saved ? "bookmark.fill" : "bookmark")
-                                    .buddyFont(16, .semibold).foregroundStyle(Color.verde900)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(info == nil)
-                        .accessibilityLabel(saved ? "Quitar de guardados" : "Guardar")
-                    }
-                    ShareLink(item: shareText) { circle { BuddyIcon(name: .compartir, size: 20, duotone: false) } }
-                        .accessibilityLabel("Compartir")
-                }
-            }
-            .padding(.horizontal, 16).padding(.top, 58)
-        }
         .overlay(alignment: .bottomTrailing) {
             if list.count > 1 {
                 Text("\(photoIndex + 1) / \(list.count)").buddyFont(12, .bold).foregroundStyle(.white)

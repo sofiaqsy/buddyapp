@@ -15,6 +15,43 @@ struct YoView: View {
     @State private var user: APIUser? = nil
     @State private var stickers: [APIUserSticker] = []
     @State private var journeys: [APIJourney] = []
+
+    /// Lugar cuya Publicación se está cargando (muestra un indicador en su tarjeta).
+    @State private var openingShareId: String? = nil
+
+    /// Abre la Publicación del lugar recomendado; si no hay trip, la ficha del lugar.
+    /// El trip de una recomendación no siempre está en «Mis fotos» (nace sin
+    /// trip_id), así que se busca también en la galería del lugar.
+    private func openShare(_ place: APIPlaceCard) {
+        func match(_ list: [APIJourney]) -> APIJourney? {
+            list.filter { ($0.spotId == place.id || $0.spot?.id == place.id) && $0.status != "cancelled" }
+                .max { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
+        }
+        func open(_ j: APIJourney?) {
+            if let j {
+                navPath.append(TripPostRoute(journey: j, authorName: user?.fullName, authorAvatar: user?.avatarUrl, spotCard: place))
+            } else {
+                navPath.append(RecommendPlaceRoute(card: place))
+            }
+        }
+        if let j = match(journeys) { open(j); return }
+        // La galería del lugar trae cada trip con su viajero: se toma el mío más
+        // reciente y se pide completo antes de abrir.
+        guard openingShareId == nil else { return }
+        openingShareId = place.id
+        Task {
+            defer { openingShareId = nil }
+            let g = try? await APIClient.shared.fetchSpotGallery(spotId: place.id)
+            let mine = g?.visits.filter { $0.travelerId == user?.id }
+                .max { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
+            if let mine, let j = try? await APIClient.shared.fetchJourney(id: mine.journeyId) {
+                navPath.append(TripPostRoute(journey: j, photoUrl: mine.photos.first,
+                                             authorName: user?.fullName, authorAvatar: user?.avatarUrl, spotCard: place))
+            } else {
+                open(nil)
+            }
+        }
+    }
     /// Lugares que recomienda — sección aparte de los viajes propios.
     @State private var shares: [APIPlaceCard] = []
     @State private var inviteBusiness: ProtoBusiness? = nil
@@ -36,10 +73,6 @@ struct YoView: View {
     @State private var tripsNextCursor: String? = nil
     @State private var tripsHasMore: Bool = false
     @State private var isLoadingMoreTrips: Bool = false
-    @State private var selectedStory: APIJourney? = nil   // detalle de publicación
-    @Namespace private var photoZoom
-    /// La publicación que se ve en el visor: al cerrar, la foto vuelve a su celda.
-    @State private var zoomId: String? = nil
     /// Long-press en un trip del grid → confirmar eliminación de la publicación.
     @State private var deletePublicationTarget: APIJourney? = nil
     @State private var isLoading = true
@@ -62,7 +95,6 @@ struct YoView: View {
     @State private var profileTab = "fotos"
     @ObservedObject private var saved = SavedStore.shared
     @ObservedObject private var savedProducts = SavedProductsStore.shared
-    @State private var savedStory: APIJourney? = nil
     @ObservedObject private var follows = FollowStore.shared
     @State private var suggestedNameForProfile = ""
     @State private var profileSocialLoading = false
@@ -187,13 +219,6 @@ struct YoView: View {
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-            // Detalle de la publicación — mismo visor que en Home
-            .fullScreenCover(item: $selectedStory) { journey in
-                // Deslizar pasa a la siguiente publicación del perfil.
-                StoryViewerSheet(journeys: journeys, start: journey, systemDismiss: PhotoZoom.systemAvailable,
-                                 onShowing: { zoomId = $0 })
-                    .photoZoomDestination(id: zoomId ?? journey.id, in: photoZoom)
-            }
             .confirmationDialog(
                 "¿Eliminar esta publicación?",
                 isPresented: Binding(
@@ -287,9 +312,6 @@ struct YoView: View {
                         .presentationDetents([.medium, .large])
                 }
             }
-            .fullScreenCover(item: $savedStory) { j in
-                StoryViewerSheet(journeys: saved.trips, start: j)
-            }
             .navigationDestination(for: EditProfileRoute.self) { _ in
                 EditProfileView(name: user?.fullName ?? "", bio: user?.bio ?? "") { name, bio in
                     user = user.map { u in var c = u; c.fullName = name; c.bio = bio; return c }
@@ -342,13 +364,21 @@ struct YoView: View {
             }
             // Recomendar: el mapa del lugar abre en Fotos con "Añadir foto".
             .navigationDestination(for: MySharesRoute.self) { _ in
-                MySharesView(travelerId: user?.id, onOpen: { navPath.append(RecommendPlaceRoute(card: $0)) },
-                             onRecommend: { showRecomendarForm = true })
+                MySharesView(travelerId: user?.id, onOpen: { openShare($0) },
+                             onRecommend: { showRecomendarForm = true },
+                             onDeleted: { id in shares.removeAll { $0.id == id } },
+                             openingId: openingShareId)
             }
             .navigationDestination(for: RecommendPlaceRoute.self) { route in
                 // La misma ficha que Inicio, desde el perfil y desde «Ver N»
                 // (Keyla, 2 Dic 2026: reusar componentes).
                 PlaceDestination(card: route.card)
+            }
+            // Lugar recomendado: abre directo su Publicación (Keyla, 2 Dic 2026).
+            .navigationDestination(for: TripPostRoute.self) { r in
+                TripCommentsView(journey: r.journey, photoUrl: r.photoUrl, post: true,
+                                 startAtComments: r.comments,
+                                 authorName: r.authorName, authorAvatar: r.authorAvatar, spotCard: r.spotCard)
             }
             .sheet(isPresented: $showCompartirLugar, onDismiss: {
                 // El journey nace con trip_id=null y sin publicar; acá solo se
@@ -795,13 +825,16 @@ struct YoView: View {
 
                     // La misma tarjeta de "Cerca de ti" en Inicio (Keyla, 25 Nov 2026).
                     ForEach(shares, id: \.id) { place in
-                        // Abre el mapa del lugar en Fotos con "Añadir foto" (Keyla, 27 Nov 2026).
+                        // Abre su Publicación directo (Keyla, 2 Dic 2026).
                         Button {
-                            navPath.append(RecommendPlaceRoute(card: place))
+                            openShare(place)
                         } label: {
-                            RecommendedPlaceTile(card: place, width: 168)
+                            RecommendedPlaceTile(card: place, width: 168, loading: openingShareId == place.id)
                         }
                         .buttonStyle(.plain)
+                        .modifier(RecommendationDeleteMenu(card: place, travelerId: user?.id) { id in
+                            shares.removeAll { $0.id == id }
+                        })
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -936,12 +969,12 @@ struct YoView: View {
     /// Mis fotos | Guardados.
     private var photosSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SegmentedTabs(options: [.init(id: "fotos", label: "Mis fotos · \(journeys.count)"),
+            SegmentedTabs(options: [.init(id: "fotos", label: tripsHasMore ? "Mis fotos" : "Mis fotos · \(journeys.count)"),
                                     .init(id: "guardados", label: saved.loaded ? "Guardados · \(saved.total)" : "Guardados")],
                           selection: $profileTab)
                 .padding(.horizontal, Spacing.edge)
             if profileTab == "fotos" { tripsSection }
-            else { YoGuardadosSection(onOpenTrip: { savedStory = $0 }) }
+            else { YoGuardadosSection(onOpenTrip: { navPath.append(TripPostRoute(journey: $0)) }) }  // misma Publicación que Inicio (Keyla, 3 Dic 2026)
         }
     }
 
@@ -974,14 +1007,14 @@ struct YoView: View {
                 ProfileTripsGrid(
                     journeys: journeys,
                     hasMore: tripsHasMore,
-                    onTap: { zoomId = $0.id; selectedStory = $0 },
+                    // Estándar de publicaciones (Keyla, 3 Dic 2026): la misma Publicación que
+                    // en Inicio, no el visor oscuro.
+                    onTap: { navPath.append(TripPostRoute(journey: $0, authorName: user?.fullName, authorAvatar: user?.avatarUrl)) },
                     onDelete: { deletePublicationTarget = $0 },
                     onReachEnd: {
                         guard !isLoadingMoreTrips else { return }
                         Task { await loadMoreTrips() }
                     },
-                    zoomNamespace: photoZoom,
-                    visibleId: selectedStory == nil ? nil : zoomId,
                     onAdd: {
                         Haptic.medium()
                         // "Editar trip": el editor del trip es la pantalla del trip
@@ -1017,7 +1050,7 @@ struct YoView: View {
                 } message: { Text("Las fotos que no publicaste se pierden.") }
                 if !showAllPhotos && journeys.count > 5 {
                     Button { showAllPhotos = true } label: {
-                        Text("Ver las \(journeys.count) fotos").font(.system(size: 14, weight: .semibold))
+                        Text(tripsHasMore ? "Ver todas las fotos" : "Ver las \(journeys.count) fotos").font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Color.verde900).underline()
                             .frame(maxWidth: .infinity).frame(minHeight: 44)
                     }
@@ -1528,7 +1561,9 @@ struct TripGridCell: View {
                     Image(uiImage: img)
                         .resizable().scaledToFill()
                 } else {
-                    CachedImage(urlString: thumbUrl ?? journey.destination?.coverUrl) { img in
+                    // La foto del post desde el primer render: CachedImage no recarga si la
+                    // URL cambia después, y se quedaba con la portada de la ciudad.
+                    CachedImage(urlString: thumbUrl ?? journey.pageThumbs?.first ?? journey.coverUrl ?? journey.destination?.coverUrl) { img in
                         img.resizable().scaledToFill()
                     } placeholder: {
                         LinearGradient(colors: [Color.tealDeep, Color.teal],

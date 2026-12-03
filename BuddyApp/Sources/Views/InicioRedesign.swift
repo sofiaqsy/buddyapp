@@ -65,6 +65,10 @@ struct HomeHeader<Search: View>: View {
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.verde900, in: UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28))
+        // Al tirar hacia abajo, arriba sigue el verde del encabezado (Keyla, 2 Dic 2026).
+        .background(alignment: .top) {
+            Color.verde900.frame(height: 1000).offset(y: -999).allowsHitTesting(false)
+        }
     }
 }
 

@@ -182,7 +182,7 @@ struct EditProfileView: View {
 struct RecommendedPlaceTile: View {
     let card: APIPlaceCard
     var width: CGFloat? = 168
-
+    var loading = false
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Color.paleSage
@@ -192,6 +192,16 @@ struct RecommendedPlaceTile: View {
                         img.resizable().scaledToFill()
                     } placeholder: {
                         Image(systemName: "mappin.and.ellipse").font(.system(size: 22)).foregroundStyle(Color.brand)
+                    }
+                }
+                .overlay {
+                    // Abriendo su Publicación (Yo y «Ver N»).
+                    if loading {
+                        ZStack {
+                            Color.black.opacity(0.25)
+                            ProgressView().tint(.white).controlSize(.large)
+                        }
+                        .accessibilityLabel("Abriendo publicación")
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -217,6 +227,9 @@ struct MySharesView: View {
     let travelerId: String?
     var onOpen: (APIPlaceCard) -> Void
     var onRecommend: () -> Void = {}
+    var onDeleted: (String) -> Void = { _ in }
+    /// Lugar cuya Publicación se está abriendo (indicador en su tarjeta).
+    var openingId: String? = nil
     @State private var items: [APIPlaceCard] = []
     @State private var loaded = false
     @State private var filter: String? = nil
@@ -296,8 +309,12 @@ struct MySharesView: View {
                                 .accessibilityAddTraits(.isHeader)
                             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], alignment: .leading, spacing: 16) {
                                 ForEach(g.places, id: \.id) { p in
-                                    Button { onOpen(p) } label: { RecommendedPlaceTile(card: p, width: nil) }
+                                    Button { onOpen(p) } label: { RecommendedPlaceTile(card: p, width: nil, loading: openingId == p.id) }
                                         .buttonStyle(.plain)
+                                        .modifier(RecommendationDeleteMenu(card: p, travelerId: travelerId) { id in
+                                            items.removeAll { $0.id == id }
+                                            onDeleted(id)
+                                        })
                                 }
                             }
                         }
@@ -325,5 +342,61 @@ struct MySharesView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+// MARK: – Eliminar una recomendación (Keyla, 2 Dic 2026)
+
+extension APIClient {
+    /// Quita la recomendación de un lugar: cancela todas MIS publicaciones de
+    /// ese lugar (DELETE /journeys/:id, que las deja `cancelled` y privadas).
+    /// /users/:id/shares solo cuenta las completadas y públicas, así que el
+    /// lugar sale del perfil sin tocar el lugar en sí.
+    func deleteMyRecommendation(spotId: String, travelerId: String) async throws {
+        let g = try await fetchSpotGallery(spotId: spotId, travelerId: travelerId, limit: 50)
+        let ids = Set(g.visits.filter { $0.travelerId == travelerId }.map(\.journeyId))
+        for id in ids { try await cancelJourney(journeyId: id) }
+        dlog("🗑️ [APIClient] recomendación eliminada spot=\(spotId.prefix(8)) publicaciones=\(ids.count)")
+    }
+}
+
+/// Mantener presionada la tarjeta de un lugar recomendado abre «Eliminar
+/// recomendación», con confirmación. Mismo menú en Yo y en «Ver N».
+struct RecommendationDeleteMenu: ViewModifier {
+    let card: APIPlaceCard
+    let travelerId: String?
+    var onDeleted: (String) -> Void
+    @State private var confirm = false
+    @State private var failed = false
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu {
+                if travelerId != nil {
+                    Button(role: .destructive) { confirm = true } label: {
+                        Label("Eliminar", systemImage: "trash")
+                    }
+                }
+            }
+            .confirmationDialog("¿Eliminar tu recomendación de \(card.name)?", isPresented: $confirm, titleVisibility: .visible) {
+                Button("Eliminar", role: .destructive) {
+                    guard let travelerId else { return }
+                    Task {
+                        do {
+                            try await APIClient.shared.deleteMyRecommendation(spotId: card.id, travelerId: travelerId)
+                            Haptic.medium()
+                            onDeleted(card.id)
+                        } catch { failed = true }
+                    }
+                }
+                Button("Cancelar", role: .cancel) {}
+            } message: {
+                Text("Se quitarán tus fotos y tu comentario de este lugar.")
+            }
+            .alert("No se pudo eliminar", isPresented: $failed) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Revisa tu conexión e inténtalo de nuevo.")
+            }
     }
 }

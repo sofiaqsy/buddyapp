@@ -571,8 +571,9 @@ struct ElegirLugarEnMapaView: View {
                         }
                     } + (mapFeature.map { [.marker(id: "lugar-del-mapa", coordinate: $0.coordinate, color: .terracotta, label: $0.title ?? "")] } ?? []),
                                         selectedId: selectedId,
-                    // Se pueden tocar los lugares del mapa (Plaza, hospedajes, cafés…).
-                    showsMapPlaces: true,
+                    // Sin los lugares sugeridos del mapa de Google: solo los de Buddy
+                    // (Keyla, 2 Dic 2026).
+                    showsMapPlaces: false,
                     onTapPin: { id in
                         guard !isSubmitting, let spot = spots.first(where: { $0.id == id }) else { return }
                         Haptic.select()
@@ -584,8 +585,10 @@ struct ElegirLugarEnMapaView: View {
                     onTapEmpty: { closeKeyboard() },
                     onMoveStart: { byUser in
                         if byUser { closeKeyboard() }
-                        // Mientras se arrastra: el pin se levanta.
-                        guard !isMoving, !programmaticMove, !detailExpanded, Date() > ignoreCameraUntil else { return }
+                        // Mientras se arrastra: el pin se levanta. Solo con el dedo: un
+                        // movimiento de la app (p. ej. al redibujar el pin elegido) borraba
+                        // la selección y no se podía elegir un lugar (Keyla, 2 Dic 2026).
+                        guard byUser, !isMoving, !programmaticMove, !detailExpanded, Date() > ignoreCameraUntil else { return }
                         isMoving = true
                         // Se aleja del lugar de Apple: su nombre ya no corresponde al punto.
                         if let f = mapFeature, let t = f.title, name == t { name = "" }
@@ -982,13 +985,12 @@ struct ElegirLugarEnMapaView: View {
         return ZStack {
             // Marca en el suelo: dónde cae realmente el punto mientras el pin flota.
             Circle().fill(Color.ink.opacity(0.25)).frame(width: 6, height: 3 * 2).scaleEffect(y: 0.5)
-            Rectangle().fill(Color.ink).frame(width: 2, height: 16)
+            // Pin naranja (Keyla, 2 Dic 2026): se distingue de los lugares verdes del mapa.
+            Rectangle().fill(Color.terracotta).frame(width: 2, height: 16)
                 .offset(y: -8 - lift)
             ZStack {
-                RoundedRectangle(cornerRadius: 10).fill(Color.ink)
-                LocationPin(size: 18)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.inkInverse)
+                RoundedRectangle(cornerRadius: 10).fill(Color.terracotta)
+                LocationPin(size: 18, color: .white)
             }
             .frame(width: 36, height: 36)
             .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
@@ -1018,9 +1020,9 @@ struct ElegirLugarEnMapaView: View {
     /// Mismo pin que el mapa normal (RecommendationPin): círculo con el ICONO de
     /// la categoría del lugar. Sin categoría cae al genérico, como allá.
     private func spotPin(label: String, glyph: String?, isSelected: Bool) -> some View {
-        // Pin del rediseño (Keyla, 1 Dic 2026). El nombre va SIEMPRE: aquí es la
-        // pista para saber si el lugar que se busca ya existe antes de crear uno nuevo.
-        BuddyDropPin(symbol: glyph ?? "building.columns", selected: isSelected, label: label, alwaysShowsLabel: true)
+        // Pin del rediseño (Keyla, 1 Dic 2026). Solo el elegido muestra su nombre:
+        // con todos los nombres el mapa se tapaba (Keyla, 2 Dic 2026).
+        BuddyDropPin(symbol: glyph ?? "building.columns", selected: isSelected, label: label, alwaysShowsLabel: false)
     }
 
     // MARK: – Dirección del centro

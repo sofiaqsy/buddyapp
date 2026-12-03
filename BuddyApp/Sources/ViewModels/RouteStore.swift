@@ -73,6 +73,14 @@ final class RouteStore: ObservableObject {
         Task { @MainActor in _ = await fetch() }
     }
 
+    /// Recarga forzada que espera el resultado (pull-to-refresh de Inicio, Keyla 2 Dic 2026).
+    @MainActor
+    func reloadNow() async {
+        guard let fetch = lastFetch else { return }
+        _ = await fetch()
+        loadedAt = Date()
+    }
+
     func buildRouteIfNeeded(near origin: CLLocationCoordinate2D) {
         guard !routeBuilt else { return }
         routeBuilt = true
@@ -167,6 +175,14 @@ final class RouteStore: ObservableObject {
         let s = RouteStore()
         registry[id] = s
         return s
+    }
+
+    /// Recarga la guía de todos los destinos ya abiertos (búsqueda y filas de
+    /// Inicio leen de aquí). Se usa tras un cambio del dueño (Keyla, 2 Dic 2026).
+    @MainActor
+    static func refreshAllAfterOwnerChange() {
+        registryLock.lock(); let stores = Array(registry.values); registryLock.unlock()
+        stores.forEach { $0.refreshAfterPhotoChange() }
     }
 
     /// Inicio llama esto al saber en qué destino está el usuario.

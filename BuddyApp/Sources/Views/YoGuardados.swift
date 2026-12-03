@@ -37,14 +37,18 @@ import CoreLocation
     func removePlace(_ card: APIPlaceCard) async {
         let before = places
         places.removeAll { $0.id == card.id }
+        // La ficha del lugar lee SpotInfoStore: que también muestre «no guardado».
+        let wasSaved = SpotInfoStore.shared.info[card.id]?.savedByMe
+        SpotInfoStore.shared.info[card.id]?.savedByMe = false
         do { try await APIClient.shared.setSpotSaved(spotId: card.id, saved: false) }
-        catch { places = before }
+        catch { places = before; if let w = wasSaved { SpotInfoStore.shared.info[card.id]?.savedByMe = w } }
     }
 }
 
 struct YoGuardadosSection: View {
     let onOpenTrip: (APIJourney) -> Void
     @ObservedObject private var store = SavedStore.shared
+    @ObservedObject private var reactions = TripReactionStore.shared
     @ObservedObject private var products = SavedProductsStore.shared
     @State private var filter = "todo"
     @State private var ask: BusinessChatTarget? = nil
@@ -66,6 +70,8 @@ struct YoGuardadosSection: View {
             }
         }
         .task { if !store.loaded { await store.load() } }
+        // Guardar o quitar desde la Publicación actualiza la lista (Keyla, 3 Dic 2026).
+        .onChange(of: reactions.savedVersion) { _, _ in Task { await store.load() } }
         .fullScreenCover(item: $ask) { t in BusinessChatView(target: t) }
         .navigationDestination(item: $openSaved) { p in SavedProductDetailLoader(saved: p) }
     }

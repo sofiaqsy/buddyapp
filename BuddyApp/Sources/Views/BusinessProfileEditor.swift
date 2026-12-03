@@ -61,6 +61,7 @@ struct BusinessProfileEditor: View {
     /// Tocó la alerta "Obligatorio": la sección se marca en rojo hasta agregar una ubicación (Keyla, 26 Nov 2026).
     @State private var flagLocations = false
     @State private var showLocationPicker = false
+    @State private var showNoPlace = false
     @State private var hoursEditing = false
     @State private var draftHours: [DayHours] = []
     // Para el visitante (migración 043, Keyla, 1 Dic 2026): pago, etiquetas y quién atiende.
@@ -142,6 +143,8 @@ struct BusinessProfileEditor: View {
     @State private var commonFrom = 8 * 60
     @State private var commonTo = 18 * 60
     @State private var hoursSavedNote = false
+    /// «Cambios guardados.» tras guardar Información general (Keyla, 2 Dic 2026).
+    @State private var generalSavedNote = false
 
     private var locationBody: some View {
         ZStack(alignment: .bottom) {
@@ -302,6 +305,11 @@ struct BusinessProfileEditor: View {
         // los productos del negocio. Se repite sin daño (el servidor lo ignora
         // si ya es suyo).
         .task { await syncLocationsFromServer(); await syncProfileWithServer(); await loadDetails(); await loadCategoriesIfNeeded() }
+        // Fotos elegidas antes de tener ubicación: se suben a la primera que se guarde.
+        .task(id: locations.compactMap(\.spotId).first) {
+            guard let loc = locations.first(where: \.isMain) ?? locations.first, let spot = loc.spotId, isLinked else { return }
+            await PendingOwnerPhotos.shared.flush(BusinessEditContext(businessId: businessId, locationId: loc.id, spotId: spot))
+        }
         .task(id: locations.compactMap(\.spotId).joined()) {
             await findOwnPlace()
             await syncClaims()
@@ -312,6 +320,13 @@ struct BusinessProfileEditor: View {
         .fullScreenCover(isPresented: $showLocationPicker) {
             NavigationStack { BusinessLocationPicker(businessId: businessId) }
         }
+        .confirmationDialog("¿Quitar esta ubicación?", isPresented: Binding(get: { locationToRemove != nil }, set: { if !$0 { locationToRemove = nil } }),
+                            titleVisibility: .visible) {
+            Button("Quitar", role: .destructive) {
+                if let id = locationToRemove { removeLocation(id) }
+                locationToRemove = nil
+            }
+        } message: { Text("También se borra su horario y deja de verse en Inicio.") }
         .onChange(of: photoItems) { _, items in Task { await importPhotos(items) } }
         .onChange(of: videoItems) { _, items in Task { await importVideos(items) } }
     }
@@ -320,7 +335,9 @@ struct BusinessProfileEditor: View {
         let spotIds = locations.compactMap(\.spotId)
         return ProfileChecklist.items(about: biz?.about, contact: biz?.contact, locations: locations,
                                       isLinked: isLinked, hasProducts: hasProducts,
-                                      hasPlacePhotos: spotIds.contains { !ownerPhotos.photos($0).isEmpty || feedCovers[$0] != nil },
+                                      // Mientras cargan las fotos cuenta como listo (igual que la categoría):
+                                      // así «TU FICHA» no salta de 4 a 5 al abrir (Keyla, 2 Dic 2026).
+                                      hasPlacePhotos: !photosLoaded || spotIds.contains { !ownerPhotos.photos($0).isEmpty || feedCovers[$0] != nil },
                                       hasCategory: !categoriesLoaded || savedMain != nil)
     }
 
@@ -335,6 +352,12 @@ struct BusinessProfileEditor: View {
                          summary: locations.isEmpty ? "Agrega dónde está tu negocio"
                             : "\(locations.count) ubicaci\(locations.count == 1 ? "ón" : "ones")\(mainCity.map { " · \($0)" } ?? "")",
                          done: !locations.isEmpty, required: true))
+                panelDivider
+                // Fotos justo después de Ubicación (Keyla, 2 Dic 2026).
+                panelRow(.fotos, PanelRowContent(icon: "camera", title: "Fotos",
+                         summary: photosRowSummary, done: photosLoaded && placePhotoCount >= 3,
+                         // Fotos también es obligatorio (Keyla, 2 Dic 2026); sin parpadeo mientras cargan.
+                         required: locations.isEmpty || photosLoaded))
                 panelDivider
                 panelRow(.descripcion, PanelRowContent(icon: "text.alignleft", title: "Descripción y categoría",
                          summary: [savedMainName, biz?.about].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
@@ -353,10 +376,6 @@ struct BusinessProfileEditor: View {
                              summary: (savedDetails?.tags ?? []).isEmpty ? "Lo que te distingue" : (savedDetails?.tags ?? []).joined(separator: " · "),
                              done: !(savedDetails?.tags ?? []).isEmpty, required: false))
                 }
-                panelDivider
-                panelRow(.fotos, PanelRowContent(icon: "camera", title: "Fotos",
-                         summary: photosRowSummary, done: placePhotoCount >= 3, required: false,
-                         pending: !locations.isEmpty && placePhotoCount < 3))
             }
             .background(Color.white, in: RoundedRectangle(cornerRadius: 22))
             .clipShape(RoundedRectangle(cornerRadius: 22))
@@ -377,8 +396,18 @@ struct BusinessProfileEditor: View {
         locations.compactMap(\.spotId).reduce(0) { $0 + ownerPhotos.photos($1).count }
     }
 
+    /// Hasta que llegan las fotos de todas las ubicaciones no se marca «Pendiente»: al abrir
+    /// la app salía «1 de 3 fotos · Pendiente» un momento (Keyla, 2 Dic 2026).
+    private var photosLoaded: Bool {
+        locations.compactMap(\.spotId).allSatisfy { ownerPhotos.isLoaded($0) }
+    }
+
     private var photosRowSummary: String {
-        if locations.isEmpty { return "Primero agrega tu ubicación" }
+        if locations.isEmpty {
+            let n = pendingPhotos.list(businessId).count
+            return n == 0 ? "Agrega al menos 3 fotos" : "\(n) foto\(n == 1 ? "" : "s") lista\(n == 1 ? "" : "s") · se publican con tu ubicación"
+        }
+        if !photosLoaded { return "Cargando fotos…" }
         let n = placePhotoCount
         if n >= 3 { return "\(n) fotos" }
         return n == 0 ? "Agrega al menos 3 fotos" : "\(n) de 3 fotos · agrega \(3 - n) más"
@@ -489,7 +518,7 @@ struct BusinessProfileEditor: View {
                 }
                 .frame(height: 8)
                 .accessibilityElement().accessibilityLabel("Ficha completa: \(done) de \(items.count)")
-                Text(items.count - done == 1 ? "Falta un paso: \(next.label.lowercased())" : "Siguiente: \(next.label.lowercased())")
+                Text(items.count - done == 1 ? "Falta un paso: \(Self.sentenceCase(next.label))" : "Siguiente: \(Self.sentenceCase(next.label))")
                     .buddyFont(16, .bold).foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(fichaHint(next)).buddyFont(13).foregroundStyle(Color(red: 0xD5/255, green: 0xDD/255, blue: 0xD8/255))
@@ -567,6 +596,24 @@ struct BusinessProfileEditor: View {
         if section == .descripcion { editBusinessBody }
         // Sin barra de pestañas encima de «Guardar cambios» (como Horario).
         else if section == .visitante || section == .etiquetas { sectionBodyRows(section).hidesBuddyTabBar() }
+        else if section == .fotos { loaders(BusinessPhotosScreen(businessId: businessId)) }
+        else if section == .ubicacion {
+            // Diseños «Negocio · Ubicación» (Keyla, 2 Dic 2026): sin ubicación, la
+            // tarjeta vacía; con una o más, «Ubicaciones».
+            if locations.isEmpty {
+                loaders(BusinessLocationEmptyScreen(businessName: biz?.name ?? "",
+                                                    onAdd: { showLocationPicker = true },
+                                                    onNoPlace: { showNoPlace = true })
+                    .navigationDestination(isPresented: $showNoPlace) {
+                        BusinessNoPlaceScreen(businessId: businessId, onHasPlace: { showNoPlace = false; showLocationPicker = true })
+                    })
+                    .hidesBuddyTabBar()
+            } else {
+                // Con una o más (con local o sin local): la lista, para poder agregar más (Keyla, 2 Dic 2026).
+                // Pantalla interna: sin barra de pestañas (Keyla, 2 Dic 2026).
+                loaders(locationsMapList).hidesBuddyTabBar()
+            }
+        }
         else { sectionBodyRows(section) }
     }
 
@@ -690,7 +737,9 @@ struct BusinessProfileEditor: View {
         let spotIds = locations.compactMap(\.spotId)
         return ProfileChecklist.next(ProfileChecklist.items(about: biz?.about, contact: biz?.contact, locations: locations,
                                            isLinked: isLinked, hasProducts: hasProducts,
-                                           hasPlacePhotos: spotIds.contains { !ownerPhotos.photos($0).isEmpty || feedCovers[$0] != nil },
+                                           // Mientras cargan las fotos cuenta como listo (igual que la categoría):
+                                      // así «TU FICHA» no salta de 4 a 5 al abrir (Keyla, 2 Dic 2026).
+                                      hasPlacePhotos: !photosLoaded || spotIds.contains { !ownerPhotos.photos($0).isEmpty || feedCovers[$0] != nil },
                                            hasCategory: !categoriesLoaded || savedMain != nil)) == nil
     }
 
@@ -698,7 +747,9 @@ struct BusinessProfileEditor: View {
         let spotIds = locations.compactMap(\.spotId)
         let items = ProfileChecklist.items(about: biz?.about, contact: biz?.contact, locations: locations,
                                            isLinked: isLinked, hasProducts: hasProducts,
-                                           hasPlacePhotos: spotIds.contains { !ownerPhotos.photos($0).isEmpty || feedCovers[$0] != nil },
+                                           // Mientras cargan las fotos cuenta como listo (igual que la categoría):
+                                      // así «TU FICHA» no salta de 4 a 5 al abrir (Keyla, 2 Dic 2026).
+                                      hasPlacePhotos: !photosLoaded || spotIds.contains { !ownerPhotos.photos($0).isEmpty || feedCovers[$0] != nil },
                                            hasCategory: !categoriesLoaded || savedMain != nil)
         let done = items.filter(\.done).count
         let next = ProfileChecklist.next(items)
@@ -793,6 +844,7 @@ struct BusinessProfileEditor: View {
     /// visita más reciente del lugar (Keyla, 21 Nov 2026: "como lo ve el visitante").
     @State private var feedCovers: [String: String] = [:]
     @ObservedObject private var ownerPhotos = OwnerPhotoStore.shared
+    @ObservedObject private var pendingPhotos = PendingOwnerPhotos.shared
     /// Destino de cada lugar: sin él no se abre el mapa con su panel.
     @State private var spotDestinations: [String: String] = [:]
     /// spotId -> ciudad del lugar ("Villa Rica"), bajo el nombre en Ubicaciones (Keyla, 26 Nov 2026).
@@ -1088,7 +1140,9 @@ struct BusinessProfileEditor: View {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(locations.sorted { $0.isMain && !$1.isMain }) { loc in
                         Group {
-                            if let r = placeRoute(loc) {
+                            if loc.noPlace != true {
+                                NavigationLink { BusinessLocationMapScreen(businessId: businessId, locationId: loc.id) } label: { locationCard(loc) }
+                            } else if let r = placeRoute(loc) {
                                 NavigationLink(value: r) { locationCard(loc) }
                             } else {
                                 NavigationLink(value: BusinessLocationRoute(businessId: businessId, locationId: loc.id)) { locationCard(loc) }
@@ -1099,7 +1153,7 @@ struct BusinessProfileEditor: View {
                             if !loc.isMain {
                                 Button { setMain(loc.id) } label: { Label("Hacer principal", systemImage: "star") }
                             }
-                            Button(role: .destructive) { removeLocation(loc.id) } label: { Label("Quitar ubicación", systemImage: "trash") }
+                            Button(role: .destructive) { locationToRemove = loc.id } label: { Label("Quitar ubicación", systemImage: "trash") }
                         }
                         .accessibilityHint("Abre su horario y fotos. Mantén presionado para más opciones.")
                     }
@@ -1146,7 +1200,155 @@ struct BusinessProfileEditor: View {
         }
     }
 
+    /// Diseño «Negocio · Varias ubicaciones» (Keyla, 2 Dic 2026): el mapa con
+    /// todos los puntos arriba y la lista de ubicaciones abajo.
+    private var locationsMapList: some View {
+        let sorted = locations.sorted { $0.isMain && !$1.isMain }
+        let placed = sorted.filter { $0.noPlace != true }
+        let lats = placed.map(\.lat), lngs = placed.map(\.lng)
+        let midCenter = CLLocationCoordinate2D(latitude: lats.isEmpty ? -10.7351 : (lats.min()! + lats.max()!) / 2,
+                                            longitude: lngs.isEmpty ? -75.2676 : (lngs.min()! + lngs.max()!) / 2)
+        let span = max(800, ((lats.max() ?? 0) - (lats.min() ?? 0)) * 111_000 * 2.6,
+                       ((lngs.max() ?? 0) - (lngs.min() ?? 0)) * 111_000 * 2.0)
+        // Los pines quedan entre el encabezado y el panel, no debajo de ellos.
+        let center = CLLocationCoordinate2D(latitude: midCenter.latitude + span / 111_000 * 0.12, longitude: midCenter.longitude)
+        return ZStack(alignment: .top) {
+            BuddyMap(camera: .constant(.region(MKCoordinateRegion(center: center, latitudinalMeters: span, longitudinalMeters: span))),
+                     pins: placed.map { loc in
+                         BuddyMapPin(id: loc.id, coordinate: CLLocationCoordinate2D(latitude: loc.lat, longitude: loc.lng),
+                                     accessibilityLabel: loc.name, anchor: .bottom) { _ in
+                             VStack(spacing: 6) {
+                                 Text(loc.name).buddyFont(12, .bold).foregroundStyle(Color.verde900)
+                                     .lineLimit(1).padding(.horizontal, 10).padding(.vertical, 5)
+                                     .background(Color.white, in: Capsule())
+                                     .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                                 BuddyDropPin(symbol: "storefront.fill")
+                             }
+                         }
+                     },
+                     showsUserLocation: false, interactive: true)
+                .frame(height: 440).frame(maxWidth: .infinity)
+                .ignoresSafeArea(edges: .top)
+            // Sin local físico y sin puntos: el área donde atiendes, como en su pantalla.
+            if placed.isEmpty && sorted.contains(where: { $0.noPlace == true }) {
+                ZStack {
+                    Circle().fill(Color.terracota600.opacity(0.12))
+                        .overlay(Circle().strokeBorder(Color.terracota600, style: StrokeStyle(lineWidth: 2, dash: [6, 5])))
+                        .frame(width: 220, height: 220)
+                    Text("Atiendes en Villa Rica").buddyFont(13, .heavy).foregroundStyle(Color.verde900)
+                        .padding(.horizontal, 12).frame(height: 30)
+                        .background(Color.white, in: Capsule()).shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+                }
+                .padding(.top, 110)
+                .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            BusinessMapHeader(eyebrow: biz?.name ?? "", title: "Ubicaciones") { dismissScreen() }
+            VStack(spacing: 0) {
+                Spacer().frame(height: 360)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Capsule().fill(Color.border).frame(width: 40, height: 5).frame(maxWidth: .infinity)
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Tus ubicaciones").buddyFont(17, .heavy).foregroundStyle(Color.verde900)
+                            Spacer()
+                            Text("Cada una aparece en el mapa").buddyFont(12).foregroundStyle(Color.inkMuted)
+                        }
+                        ForEach(sorted) { loc in locationRow(loc) }
+                        Button { showLocationPicker = true } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "plus").buddyFont(14, .bold)
+                                Text("Agregar otra ubicación").buddyFont(14, .bold)
+                            }
+                            .foregroundStyle(Color.verde900)
+                            .frame(maxWidth: .infinity).frame(height: 46)
+                            .overlay(Capsule().strokeBorder(Color.border, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                        }
+                        .buttonStyle(.pressable)
+                        if let claimError { Text(claimError).font(BT.caption1).foregroundStyle(Color.errorRed) }
+                    }
+                    .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 120)
+                }
+                .background(Color.lienzo, in: UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26))
+                .shadow(color: .black.opacity(0.12), radius: 10, y: -4)
+            }
+        }
+        .background(Color.lienzo.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(item: $editingLocation) { locationEditor($0) }
+    }
+
+    @ViewBuilder
+    private func locationRow(_ loc: BusinessLocation) -> some View {
+        let row = HStack(spacing: 12) {
+            CachedImage(urlString: placeCard(for: loc).coverUrl) { img in img.resizable().scaledToFill() }
+                placeholder: { Color.arena.overlay { Image(systemName: "storefront").foregroundStyle(Color.inkMuted) } }
+                .frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 14))
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(loc.name).buddyFont(15, .heavy).foregroundStyle(Color.verde900).lineLimit(1)
+                    if loc.isMain {
+                        Text("PRINCIPAL").buddyFont(10, .heavy).foregroundStyle(Color.brand)
+                            .padding(.horizontal, 8).frame(height: 22).background(Color.paleSage, in: Capsule())
+                    }
+                }
+                Text(loc.noPlace == true ? noPlaceSubtitle(loc) : (loc.address ?? "Punto en el mapa"))
+                    .buddyFont(12).foregroundStyle(Color.inkMuted).lineLimit(1)
+                    .task(id: loc.spotId) { await loadCities(loc) }
+                Text(loc.hours.map { HoursSummary.text($0) } ?? "Sin horario")
+                    .buddyFont(12).foregroundStyle(Color.ink).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Menu {
+                Button { editingLocation = loc } label: { Label("Editar", systemImage: "pencil") }
+                if !loc.isMain { Button { setMain(loc.id) } label: { Label("Hacer principal", systemImage: "star") } }
+                Button(role: .destructive) { locationToRemove = loc.id } label: { Label("Quitar ubicación", systemImage: "trash") }
+            } label: {
+                Image(systemName: "ellipsis").buddyFont(15, .bold).foregroundStyle(Color.verde900)
+                    .frame(width: 32, height: 32).background(Color.lienzo, in: Circle())
+            }
+            .accessibilityLabel("Opciones de \(loc.name)")
+        }
+        .padding(12)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+        .contentShape(RoundedRectangle(cornerRadius: 18))
+        Group {
+            if loc.noPlace != true {
+                NavigationLink { BusinessLocationMapScreen(businessId: businessId, locationId: loc.id) } label: { row }
+            } else {
+                // Sin local: abre su pantalla para cambiar cómo te encuentran.
+                NavigationLink { BusinessNoPlaceScreen(businessId: businessId, onHasPlace: { showLocationPicker = true }) } label: { row }
+            }
+        }
+        .buttonStyle(.pressable)
+    }
+
+    /// Ciudades donde atiende cada ubicación sin local, por spotId (Keyla, 2 Dic 2026).
+    @ObservedObject private var coverage = CoverageStore.shared
+
+    private func noPlaceSubtitle(_ loc: BusinessLocation) -> String {
+        let c = loc.spotId.map { coverage.list($0).compactMap(\.name).filter { !$0.isEmpty } } ?? []
+        guard !c.isEmpty else { return "Sin local físico" }
+        return "Sin local físico · " + c.joined(separator: ", ")
+    }
+
+    private func loadCities(_ loc: BusinessLocation) async {
+        guard loc.noPlace == true, let spot = loc.spotId else { return }
+        await coverage.load(spot)
+    }
+
+    /// «Editar» del menu ⋯: abre la misma pantalla que tocar la fila.
+    @State private var editingLocation: BusinessLocation?
+    @ViewBuilder private func locationEditor(_ loc: BusinessLocation) -> some View {
+        if loc.noPlace == true {
+            BusinessNoPlaceScreen(businessId: businessId, onHasPlace: { editingLocation = nil; showLocationPicker = true })
+        } else {
+            BusinessLocationMapScreen(businessId: businessId, locationId: loc.id)
+        }
+    }
+
     @State private var claimError: String?
+    /// Quitar una ubicación pide confirmación (Keyla, 2 Dic 2026).
+    @State private var locationToRemove: String?
     @State private var locationsRowWidth: CGFloat = 0
 
     private func syncClaims() async {
@@ -1261,7 +1463,6 @@ struct BusinessProfileEditor: View {
     // Se abre desde «Editar» en el encabezado y desde «Descripción y categoría».
     // Sin «Nombre del negocio» ni «Visible en Inicio»: el servidor aún no los guarda.
     @Environment(\.dismiss) private var dismissScreen
-    @State private var showCoverCapture = false
     @State private var bizSaving = false
 
     private var mainCoverCtx: BusinessEditContext? {
@@ -1283,7 +1484,6 @@ struct BusinessProfileEditor: View {
                                 .foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
                         }
                     }
-                    coverPicker
                     if isLinked {
                         VStack(alignment: .leading, spacing: 10) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -1339,51 +1539,7 @@ struct BusinessProfileEditor: View {
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .photoCapture(isPresented: $showCoverCapture) { datas in
-            guard let ctx = mainCoverCtx, let d = datas.first else { return }
-            // Sube la foto y la deja de portada (la misma lógica de las fotos del dueño).
-            Task {
-                let before = Set(ownerPhotos.photos(ctx.spotId).map(\.id))
-                await ownerPhotos.add(ctx, images: [d])
-                if let new = ownerPhotos.photos(ctx.spotId).last, !before.contains(new.id) {
-                    await ownerPhotos.makeCover(ctx, new)
-                }
-            }
-        }
         )
-    }
-
-    private var coverPicker: some View {
-        let ctx = mainCoverCtx
-        let url = ctx.flatMap { ownerPhotos.cover($0.spotId) }
-        let busy = ctx.map { ownerPhotos.uploading.contains($0.spotId) } ?? false
-        return VStack(spacing: 10) {
-            ZStack(alignment: .bottomTrailing) {
-                CachedImage(urlString: url) { img in img.resizable().scaledToFill() } placeholder: {
-                    BuddyIcon(name: .fincas, size: 40).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.paleSage)
-                }
-                .frame(width: 112, height: 112)
-                .clipShape(Circle())
-                .overlay { if busy { ProgressView().tint(.white).frame(width: 112, height: 112).background(Color.black.opacity(0.3), in: Circle()) } }
-                Image(systemName: "camera.fill").buddyFont(14, .semibold).foregroundStyle(Color.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.verde900, in: Circle())
-                    .overlay(Circle().stroke(Color.lienzo, lineWidth: 3))
-                    .accessibilityHidden(true)
-            }
-            .task { if let ctx { await ownerPhotos.load(ctx.spotId) } }
-            Button { showCoverCapture = true } label: {
-                Text("Cambiar foto").buddyFont(13, .bold).foregroundStyle(Color.verde900)
-                    .padding(.horizontal, 14).frame(height: 34)
-                    .background(Color.white, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(ctx == nil || busy)
-            if ctx == nil {
-                Text("Primero agrega tu ubicación para poner una foto.").buddyFont(12).foregroundStyle(Color.inkMuted)
-            }
-        }
-        .frame(maxWidth: .infinity)
     }
 
     /// Guarda lo que cambió: descripción (local y servidor) y categoría.
@@ -1443,12 +1599,15 @@ struct BusinessProfileEditor: View {
 
     private func loadCategoriesIfNeeded() async {
         guard isLinked, !categoriesLoaded else { return }
-        categoriesLoaded = true
         async let c = try? await APIClient.shared.fetchSpotCategories()
         async let f = try? await APIClient.shared.fetchFarmCategories(farmId: businessId)
         let (cats, farm) = await (c, f)
+        // Si la carga falla, no se marca como cargada: antes la ficha decía
+        // «elige tu categoría · Obligatorio» aunque el negocio ya tenía una (Keyla, 2 Dic 2026).
+        guard let farm else { dlog("🏪 [Categorías] no se pudo leer la categoría — reintento al volver"); return }
+        categoriesLoaded = true
         catalog = cats ?? []
-        savedMain = farm?.main; savedExtra = farm?.secondary ?? []
+        savedMain = farm.main; savedExtra = farm.secondary
         mainCategory = savedMain; extraCategories = savedExtra
     }
 
@@ -1544,6 +1703,8 @@ struct BusinessProfileEditor: View {
                     if isLinked { Task { await pushProfile(about: about.isEmpty ? nil : about, contact: contact.isEmpty ? nil : contact) } }
                     aboutText = about; contactText = contact
                     aboutFocused = false
+                    generalSavedNote = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { generalSavedNote = false }
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                     Haptic.success()
                 } label: {
@@ -1553,7 +1714,19 @@ struct BusinessProfileEditor: View {
             }
             .padding(.top, 4)
             .transition(.opacity)
+        } else if generalSavedNote {
+            Text("Cambios guardados.").font(BT.footnoteBold).foregroundStyle(Color.success)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 4)
+                .transition(.opacity)
+                .accessibilityAddTraits(.updatesFrequently)
         }
+    }
+
+    /// «Agrega tu WhatsApp» → «agrega tu WhatsApp»: solo la primera letra en minúscula.
+    static func sentenceCase(_ s: String) -> String {
+        guard let f = s.first else { return s }
+        return f.lowercased() + s.dropFirst()
     }
 
     private var contactCard: some View {

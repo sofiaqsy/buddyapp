@@ -61,6 +61,10 @@ struct BusinessLocation: Codable, Hashable, Identifiable {
     var videoFiles: [String]? = nil
     /// Sin local físico (Keyla, 22 Nov 2026): solo entrega; no va al mapa.
     var noPlace: Bool? = nil
+    /// Cómo llegar, en pocas palabras (Keyla, 2 Dic 2026: «Editar referencia»).
+    var reference: String? = nil
+    /// Sin local: cómo te encuentran (delivery, ferias, a domicilio). Solo en el teléfono por ahora.
+    var reachModes: [String]? = nil
 }
 
 struct BusinessLocationPickRoute: Hashable { let businessId: String }
@@ -130,6 +134,12 @@ struct BusinessLocationPicker: View {
     }
 
     var body: some View {
+        stepContent
+            // El aviso de un paso no se arrastra al siguiente (Keyla, 2 Dic 2026).
+            .onChange(of: step) { _, _ in errorText = nil }
+    }
+
+    @ViewBuilder private var stepContent: some View {
         Group {
             switch step {
             case .coverFirst: coverFirstStep
@@ -162,9 +172,9 @@ struct BusinessLocationPicker: View {
     private var whereStep: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                StepDots(current: 1, total: 3).frame(maxWidth: .infinity)
+                StepDots(current: 1, total: 2).frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("PASO 1 DE 3 · UBICACIÓN").font(.system(size: 11, weight: .bold)).tracking(1.2)
+                    Text("PASO 1 DE 2 · UBICACIÓN").font(.system(size: 11, weight: .bold)).tracking(1.2)
                         .foregroundStyle(Color.terracota600)
                     Text("¿Dónde está \(businessName ?? "tu negocio")?").font(.system(size: 28, weight: .heavy)).tracking(-0.7)
                         .foregroundStyle(Color.verde900).fixedSize(horizontal: false, vertical: true)
@@ -450,16 +460,16 @@ struct BusinessLocationPicker: View {
     @State private var coverFirstCapture = false
     @State private var galleryItem: PhotosPickerItem?
     private var coverFirstStep: some View {
-        let img = pendingCover.flatMap { UIImage(data: $0) }
         return ScrollView {
             VStack(alignment: .leading, spacing: Spacing.md) {
-                StepDots(current: 3, total: 3).frame(maxWidth: .infinity)
+                // La portada ya no va aquí: vive en Negocio · Fotos (Keyla, 2 Dic 2026).
+                StepDots(current: 2, total: 2).frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("PASO 3 DE 3 · PORTADA").font(.system(size: 11, weight: .bold)).tracking(1.2)
+                    Text("PASO 2 DE 2 · CONFIRMAR").font(.system(size: 11, weight: .bold)).tracking(1.2)
                         .foregroundStyle(Color.terracota600)
-                    Text("Elige tu foto de portada").font(.system(size: 28, weight: .heavy)).tracking(-0.7)
+                    Text("Confirma tu ubicación").font(.system(size: 28, weight: .heavy)).tracking(-0.7)
                         .foregroundStyle(Color.verde900)
-                    Text("Así te verán los viajeros en Inicio. Una foto de la entrada o del local funciona mejor.")
+                    Text("Después podrás poner tu foto de portada en Fotos.")
                         .font(.system(size: 14)).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
                 }
                 Button { withAnimation { step = .nearby } } label: {
@@ -481,41 +491,6 @@ struct BusinessLocationPicker: View {
                 }
                 .buttonStyle(.plain)
 
-                Text("Vista previa en Inicio").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.inkMuted)
-                    .padding(.top, Spacing.sm)
-                Button { coverFirstCapture = true } label: {
-                    // La misma tarjeta (y medidas) de los lugares en Inicio (Keyla, 26 Nov 2026).
-                    HomePlaceCard(card: previewCard, large: false, localImage: img)
-                        .overlay {
-                            if img == nil {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.white)
-                                    .frame(width: 52, height: 52).background(Color.brand, in: Circle())
-                                    .offset(y: -22)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(img == nil ? "Elegir foto de portada" : "Cambiar foto de portada")
-                HStack(spacing: 10) {
-                    Button { coverFirstCapture = true } label: {
-                        Label { Text("Tomar foto") } icon: { BuddyIcon(name: .fotos, size: 20) }.font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
-                            .frame(maxWidth: .infinity).frame(height: 48).background(Color.white, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    PhotosPicker(selection: $galleryItem, matching: .images) {
-                        Label { Text("Galería") } icon: { BuddyIcon(name: .fotos, size: 20) }.font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
-                            .frame(maxWidth: .infinity).frame(height: 48).background(Color.white, in: Capsule())
-                    }
-                    .onChange(of: galleryItem) { _, item in
-                        Task {
-                            if let d = try? await item?.loadTransferable(type: Data.self),
-                               let ui = UIImage(data: d), let jpg = ui.jpegData(compressionQuality: 0.85) { pendingCover = jpg }
-                        }
-                    }
-                }
-
                 if case .noPlace = pendingPick {
                     Text("¿EN QUÉ CIUDADES ATIENDES?")
                         .font(BT.eyebrow).tracking(2).foregroundStyle(Color.inkMuted)
@@ -529,9 +504,14 @@ struct BusinessLocationPicker: View {
                 if let e = ownerPhotos.errorText { Text(e).font(BT.caption1).foregroundStyle(Color.errorRed) }
 
                 let citiesOK: Bool = { if case .noPlace = pendingPick { return !noPlaceAreas.isEmpty }; return true }()
-                let ready = img != nil && pendingPick != nil && citiesOK && !finishing
+                let ready = pendingPick != nil && citiesOK && !finishing
                 if ready {
-                    Label("Al guardar, \(businessName ?? "tu negocio") aparecerá en Inicio", systemImage: "checkmark")
+                    let nombre = businessName ?? "tu negocio"
+                    let noPlace: Bool = { if case .noPlace = pendingPick { return true }; return false }()
+                    let ciudades = noPlaceAreas.compactMap(\.name).joined(separator: ", ")
+                    // Sin local no va al mapa (Keyla, 2 Dic 2026).
+                    Label(noPlace ? "Al guardar, \(nombre) aparecerá en listas y búsquedas de \(ciudades)"
+                                  : "Al guardar, \(nombre) estará en el mapa", systemImage: "checkmark")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color(red: 0x2F/255, green: 0x7A/255, blue: 0x4F/255))
                         .frame(maxWidth: .infinity)
@@ -539,7 +519,7 @@ struct BusinessLocationPicker: View {
                 Button { Task { await saveAll() } } label: {
                     HStack(spacing: 8) {
                         if finishing { ProgressView().tint(Color.inkInverse) }
-                        Text("Guardar y publicar ubicación").font(BT.headline)
+                        Text("Guardar ubicación").font(BT.headline)
                     }
                     .foregroundStyle(Color.inkInverse)
                     .frame(maxWidth: .infinity).frame(height: 52)
@@ -558,7 +538,7 @@ struct BusinessLocationPicker: View {
     }
 
     private func saveAll() async {
-        guard let pick = pendingPick, pendingCover != nil else { return }
+        guard let pick = pendingPick else { return }
         finishing = true
         committing = true
         defer { committing = false }

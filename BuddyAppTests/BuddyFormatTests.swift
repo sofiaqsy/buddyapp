@@ -49,4 +49,19 @@ final class BuddyFormatTests: XCTestCase {
         XCTAssertEqual(BuddyFormat.priceShort(20), "S/ 20")
         XCTAssertEqual(BuddyFormat.priceShort(25.9), "S/ 25.90")
     }
+
+    /// Precio y tamaño: solo números, un separador decimal (2 Dic 2026).
+    func testDecimalInputKeepsOnlyNumbers() {
+        XCTAssertEqual(DecimalInput.clean("de prueba1"), "1")
+        XCTAssertEqual(DecimalInput.clean("12,50"), "12.50")
+        XCTAssertEqual(DecimalInput.clean("1.2.3"), "1.23")
+        XCTAssertEqual(DecimalInput.clean("S/ 35.00"), "35.00")
+        XCTAssertEqual(DecimalInput.clean(""), "")
+    }
+
+    /// «Siguiente: agrega tu WhatsApp», no «whatsapp».
+    func testChecklistLabelKeepsBrandCase() {
+        XCTAssertEqual(BusinessProfileEditor.sentenceCase("Agrega tu WhatsApp"), "agrega tu WhatsApp")
+        XCTAssertEqual(BusinessProfileEditor.sentenceCase(""), "")
+    }
 }

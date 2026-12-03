@@ -11,9 +11,23 @@ final class AppRouter: ObservableObject {
     @Published var selectedTab: AppTab = .inicio
     /// Pantallas abiertas encima de cada pestaña. Con una abierta no se desliza entre
     /// pestañas: el gesto es para volver atrás o para el mapa (Keyla, 29 Nov 2026).
-    @Published var tabDepth: [AppTab: Int] = [:]
-    /// Pantallas que esconden la barra de pestañas (p. ej. Comunidad · Publicación).
-    @Published var hideTabBar = 0
+    @Published var tabDepth: [AppTab: Int] = [:] {
+        didSet {
+            // De vuelta en la pantalla principal: la barra vuelve al empezar el regreso,
+            // no cuando termina de irse el detalle (se sentía lenta, Keyla 2 Dic 2026).
+            for (t, d) in tabDepth where d == 0 && (oldValue[t] ?? 0) > 0 && (hideTabBar[t] ?? 0) > 0 {
+                hideTabBar[t] = 0
+                hideGeneration[t, default: 0] += 1
+            }
+        }
+    }
+    /// Sube cada vez que la cuenta se pone en 0 al volver: el detalle que se va tarde
+    /// no descuenta la parte de un detalle nuevo abierto enseguida.
+    var hideGeneration: [AppTab: Int] = [:]
+    /// Pantallas que esconden la barra de pestañas, contadas por pestaña: una página
+    /// abierta en Inicio ya no esconde la barra en «Tu negocio» (Keyla, 2 Dic 2026).
+    @Published var hideTabBar: [AppTab: Int] = [:]
+    var tabBarHidden: Bool { (hideTabBar[selectedTab] ?? 0) > 0 }
 
     /// "Mis trips" vive en Yo (19 Nov 2026): abre Yo y empuja Mis trips.
     @Published var pendingMyTrips = false
@@ -64,19 +78,35 @@ final class AppRouter: ObservableObject {
 // pantalla repetía su par onAppear/onDisappear). Cuenta una sola vez por pantalla,
 // aunque onAppear llegue dos veces, y devuelve su parte al irse.
 private struct HidesBuddyTabBar: ViewModifier {
-    @State private var counted = false
+    @Environment(\.buddyTab) private var tab
+    /// La pestaña en la que se contó (para devolver la parte a la misma).
+    @State private var countedTab: AppTab?
+    @State private var countedGeneration = 0
     func body(content: Content) -> some View {
         content
             .onAppear {
-                guard !counted else { return }
-                counted = true
-                AppRouter.shared.hideTabBar += 1
+                guard countedTab == nil else { return }
+                let t = tab ?? AppRouter.shared.selectedTab
+                countedTab = t
+                countedGeneration = AppRouter.shared.hideGeneration[t] ?? 0
+                AppRouter.shared.hideTabBar[t, default: 0] += 1
             }
             .onDisappear {
-                guard counted else { return }
-                counted = false
-                AppRouter.shared.hideTabBar = max(0, AppRouter.shared.hideTabBar - 1)
+                guard let t = countedTab else { return }
+                countedTab = nil
+                // Ya se devolvió al volver a la pantalla principal.
+                guard countedGeneration == (AppRouter.shared.hideGeneration[t] ?? 0) else { return }
+                AppRouter.shared.hideTabBar[t] = max(0, (AppRouter.shared.hideTabBar[t] ?? 0) - 1)
             }
+    }
+}
+
+private struct BuddyTabKey: EnvironmentKey { static let defaultValue: AppTab? = nil }
+extension EnvironmentValues {
+    /// La pestaña a la que pertenece esta pantalla.
+    var buddyTab: AppTab? {
+        get { self[BuddyTabKey.self] }
+        set { self[BuddyTabKey.self] = newValue }
     }
 }
 
@@ -100,4 +130,35 @@ extension View {
             }
         }
     }
+}
+
+
+// MARK: – Volver deslizando desde el borde
+// Respaldo del gesto del sistema: en pantallas con una galería de fotos de borde a
+// borde (lugar turístico, negocio, producto) el gesto de iOS a veces no llegaba y
+// deslizar desde la izquierda no volvía (Keyla, 2 Dic 2026). Una franja invisible
+// de 20 pt en el borde izquierdo: deslizar a la derecha más de 70 pt vuelve atrás.
+private struct EdgeSwipeBack: ViewModifier {
+    let action: () -> Void
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .leading) {
+            Color.clear
+                .frame(width: 20)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 10)
+                        .onEnded { v in
+                            if v.translation.width > 70 && abs(v.translation.height) < 80 { action() }
+                        }
+                )
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+extension View {
+    /// Deslizar a la derecha desde el borde izquierdo ejecuta `action` (normalmente `dismiss()`).
+    func edgeSwipeBack(_ action: @escaping () -> Void) -> some View { modifier(EdgeSwipeBack(action: action)) }
 }

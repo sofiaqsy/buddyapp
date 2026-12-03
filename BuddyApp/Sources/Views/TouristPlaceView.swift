@@ -70,7 +70,31 @@ struct TouristPlaceView: View {
         .scrollIndicators(.hidden)
         .ignoresSafeArea(edges: .top)
         .background(Color.white.ignoresSafeArea())
+        // Volver, guardar y compartir quedan fijos arriba al desplazar, como en la ficha
+        // del negocio (Keyla, 2 Dic 2026).
+        .overlay(alignment: .top) {
+            HStack {
+            CircleBackButton { dismiss() }
+            Spacer()
+            if Session.isVerified {
+                let saved = infoStore.info[spotId]?.savedByMe ?? false
+                circleButton(icon: saved ? "bookmark.fill" : "bookmark", label: saved ? "Guardado" : "Guardar") {
+                    Haptic.select(); Task { _ = await infoStore.toggleSaved(spotId) }
+                }
+            }
+            ShareLink(item: shareText) {
+                Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.verde900).frame(width: 44, height: 44)
+                    .background(Color.white, in: Circle())
+            }
+            .accessibilityLabel("Compartir")
+        }
+        .padding(.horizontal, Spacing.edge)
+        .padding(.top, 4)
+        }
+        .edgeSwipeBack { dismiss() }
         .toolbar(.hidden, for: .navigationBar)
+        .hidesBuddyTabBar()
         .task(id: card.id) { await load() }
         .navigationDestination(item: $community) { r in PlaceCommunityView(route: r) }
         .fullScreenCover(item: Binding(get: { viewerIndex.map { PhotoIndex(i: $0) } },
@@ -103,24 +127,6 @@ struct TouristPlaceView: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .frame(height: 360)
 
-            HStack {
-                circleButton(icon: "chevron.left", label: "Volver") { dismiss() }
-                Spacer()
-                if Session.isVerified {
-                    let saved = infoStore.info[spotId]?.savedByMe ?? false
-                    circleButton(icon: saved ? "bookmark.fill" : "bookmark", label: saved ? "Guardado" : "Guardar") {
-                        Haptic.select(); Task { _ = await infoStore.toggleSaved(spotId) }
-                    }
-                }
-                ShareLink(item: shareText) {
-                    Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Color.verde900).frame(width: 44, height: 44)
-                        .background(Color.white, in: Circle())
-                }
-                .accessibilityLabel("Compartir")
-            }
-            .padding(.horizontal, Spacing.edge)
-            .padding(.top, 60)
         }
         .overlay(alignment: .bottomTrailing) {
             if photos.count > 1 {

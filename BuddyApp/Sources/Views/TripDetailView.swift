@@ -1625,6 +1625,15 @@ struct BusinessChatView: View {
     @State private var keyboardUp = false
     @State private var otherReadAt: String? = nil
     @ObservedObject private var spotInfo = SpotInfoStore.shared
+    @ObservedObject private var ownerPhotos = OwnerPhotoStore.shared
+    /// «Ver» de la tarjeta fija: detalle del producto o, si no se puede, la página del negocio.
+    @State private var productRoute: ProductDetailRoute? = nil
+    @State private var businessCard: APIPlaceCard? = nil
+
+    /// Foto del negocio: la que trae el destino o, desde la lista, la portada cargada aparte.
+    private var businessPhoto: String? {
+        side == "traveler" ? ownerPhotos.businessPhoto(spotId: target.spotId, given: target.photoUrl) : nil
+    }
 
     var body: some View {
         if pushed {
@@ -1645,10 +1654,12 @@ struct BusinessChatView: View {
     @ViewBuilder private var chatContent: some View {
             VStack(spacing: 0) {
                 chatHeader
+                if let pinned = pinnedCard {
+                    pinnedView(pinned).padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 4)
+                }
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {
-                            if let pinned = pinnedCard { pinnedView(pinned).padding(.bottom, 10) }
                             if loading {
                                 ProgressView().tint(Color.brand).frame(maxWidth: .infinity).padding(.top, 40)
                             } else if messages.isEmpty {
@@ -1662,12 +1673,6 @@ struct BusinessChatView: View {
                             ForEach(Array(messages.enumerated()), id: \.element.id) { i, m in
                                 messageRow(i, m).id(m.id)
                             }
-                            if side == "traveler", !messages.isEmpty {
-                                Label("Pagas directamente al negocio. Buddy no cobra ni guarda pagos.", systemImage: "lock")
-                                    .buddyFont(12).foregroundStyle(Color.inkMuted)
-                                    .multilineTextAlignment(.center).frame(maxWidth: .infinity)
-                                    .padding(.horizontal, 26).padding(.top, 18)
-                            }
                         }
                         .padding(.horizontal, 14).padding(.vertical, Spacing.md)
                     }
@@ -1676,6 +1681,7 @@ struct BusinessChatView: View {
                         if let last = messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                     }
                 }
+                if side == "traveler" { paymentNote }
                 if side == "traveler", !blocked, text.isEmpty, !quickQuestions.isEmpty { quickRow }
                 composer
                     // En el teléfono el teclado tapaba el campo al abrir el chat desde «Pedir por chat» (Keyla, 2 Dic 2026).
@@ -1683,6 +1689,8 @@ struct BusinessChatView: View {
             }
             .background(ConexionesStyle.fondo.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(item: $productRoute) { r in ProductDetailView(route: r) }
+            .navigationDestination(item: $businessCard) { c in BusinessPageView(card: c) }
             .navigationDestination(isPresented: $showProfile) {
                 if let travelerId { TravelerProfileView(travelerId: travelerId, previewName: target.title) }
             }
@@ -1720,6 +1728,8 @@ struct BusinessChatView: View {
     private var subtitleLine: String {
         if side == "business" { return "Visitante" }
         let reply = target.spotId.flatMap { spotInfo.info[$0]?.attendant?.replyTime }
+            .map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
+            .map { $0.lowercased().hasPrefix("suele") ? $0 : "Suele responder en \($0)" }
         return [target.category, reply].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -1734,7 +1744,7 @@ struct BusinessChatView: View {
                 HStack(spacing: 10) {
                     ZStack {
                         Circle().fill(Color.paleSage)
-                        if let url = target.photoUrl, side == "traveler" {
+                        if let url = businessPhoto {
                             CachedImage(urlString: url) { img in img.resizable().scaledToFill() } placeholder: { Color.paleSage }
                                 .clipShape(Circle())
                         } else {
@@ -1773,7 +1783,11 @@ struct BusinessChatView: View {
         .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 12)
         .background(ConexionesStyle.fondo)
         .overlay(alignment: .bottom) { Rectangle().fill(Color(red: 0xE4/255, green: 0xE2/255, blue: 0xDA/255)).frame(height: 1) }
-        .task { if let id = target.spotId { await spotInfo.load(id) } }
+        .task {
+            guard let id = target.spotId else { return }
+            if target.photoUrl == nil { await ownerPhotos.loadIfNeeded(id) }
+            await spotInfo.load(id)
+        }
     }
 
     /// La última tarjeta de la conversación queda fija arriba: de qué se habla.
@@ -1806,7 +1820,14 @@ struct BusinessChatView: View {
                 }
             }
             Spacer(minLength: 0)
-            if c.imageUrl != nil {
+            if c.kind == "product", (c.spotId ?? target.spotId) != nil {
+                Button { Task { await openCardDetail(c) } } label: {
+                    Text("Ver").buddyFont(13, .semibold).foregroundStyle(Color.verde900)
+                        .padding(.horizontal, 12).frame(height: 32).background(ConexionesStyle.fondo, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Ver \(c.title)")
+            } else if c.imageUrl != nil {
                 Text("Ver").buddyFont(13, .semibold).foregroundStyle(Color.verde900)
                     .padding(.horizontal, 12).frame(height: 32).background(ConexionesStyle.fondo, in: Capsule())
             }
@@ -1817,6 +1838,39 @@ struct BusinessChatView: View {
         .contentShape(RoundedRectangle(cornerRadius: 18))
         .onTapGesture { if c.imageUrl != nil { cardPhoto = c } }
         .accessibilityAddTraits(c.imageUrl == nil ? [] : .isButton)
+    }
+
+    /// Abre el detalle del producto de la tarjeta; si no se encuentra, la página del negocio.
+    private func openCardDetail(_ c: BizCard) async {
+        guard let spot = (c.spotId ?? target.spotId)?.lowercased() else { return }
+        let card = SpotsStore.shared.spots.first { $0.id.lowercased() == spot }
+            ?? SavedStore.shared.places.first { $0.id.lowercased() == spot }
+            ?? SavedProductDetailLoader.minimalCard(id: spot, name: target.title)
+        guard let card else { return }
+        if let pid = c.productId {
+            var offset = 0
+            for _ in 0..<5 {
+                guard let page = try? await APIClient.shared.fetchSpotProducts(spotId: spot, offset: offset) else { break }
+                if let p = page.items.first(where: { $0.id == pid }) {
+                    productRoute = ProductDetailRoute(card: card, product: p, presId: nil); return
+                }
+                if page.hasMore != true || page.items.isEmpty { break }
+                offset += page.items.count
+            }
+        }
+        businessCard = card
+    }
+
+    /// Nota de pago, centrada encima de las preguntas rápidas (solo el visitante).
+    private var paymentNote: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "lock").font(.system(size: 14))
+            Text("Pagas directamente al negocio. Buddy no cobra ni guarda pagos.").buddyFont(12)
+        }
+        .foregroundStyle(Color.inkMuted)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 26).padding(.top, 8)
     }
 
     /// Preguntas rápidas según la categoría del negocio (Keyla, 1 Dic 2026).
@@ -1889,7 +1943,7 @@ struct BusinessChatView: View {
                 ZStack {
                     if lastOfGroup {
                         Circle().fill(Color.paleSage)
-                        if let url = target.photoUrl, side == "traveler" {
+                        if let url = businessPhoto {
                             CachedImage(urlString: url) { img in img.resizable().scaledToFill() } placeholder: { Color.paleSage }.clipShape(Circle())
                         } else {
                             Text(String(target.title.prefix(1))).buddyFont(11, .bold).foregroundStyle(Color.verde900)
@@ -2517,7 +2571,12 @@ struct PlaceOpenStatus: View {
     func toggleSaved(_ spotId: String) async -> Bool {
         let was = info[spotId]?.savedByMe ?? false
         info[spotId]?.savedByMe = !was
-        do { try await APIClient.shared.setSpotSaved(spotId: spotId, saved: !was); return true }
+        do {
+            try await APIClient.shared.setSpotSaved(spotId: spotId, saved: !was)
+            // Guardados se actualiza al guardar o quitar un lugar (Keyla, 3 Dic 2026).
+            Task { @MainActor in await SavedStore.shared.load() }
+            return true
+        }
         catch { info[spotId]?.savedByMe = was; return false }
     }
 }

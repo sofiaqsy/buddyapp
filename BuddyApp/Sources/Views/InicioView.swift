@@ -2635,7 +2635,7 @@ struct StoryViewerSheet: View {
                         TagFlow(spacing: 8) {
                             ForEach(tags, id: \.self) { t in
                                 HStack(spacing: 6) {
-                                    Image(systemName: "mappin.and.ellipse").font(.system(size: 12, weight: .semibold))
+                                    LocationPin(size: 14, color: .white)
                                     Text(t).font(.system(size: 13, weight: .medium))
                                 }
                                 .foregroundStyle(.white)
@@ -3409,6 +3409,17 @@ struct HomeRowsView: View {
         .task(id: touristDestinationId) { if let id = touristDestinationId { await loadTouristPlaces(destinationId: id) } }
     }
 
+    /// Deslizar hacia abajo en Inicio recarga los lugares y la fila de
+    /// Lugares turísticos (Keyla, 2 Dic 2026).
+    private func pullToRefresh() async {
+        await SpotsStore.shared.refresh(lat: origin.coordinate.latitude, lng: origin.coordinate.longitude, reason: "pull")
+        if let id = touristDestinationId {
+            await RouteStore.shared(forDestination: id).reloadNow()
+            await loadTouristPlaces(destinationId: id)
+        }
+        await loadLocalProducts()
+    }
+
     private var rowsBody: some View {
         GeometryReader { geo in
           ScrollViewReader { proxy in
@@ -3441,6 +3452,7 @@ struct HomeRowsView: View {
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
+            .refreshable { await pullToRefresh() }
             // La foto llega hasta arriba (detrás de la hora y la isla).
             .ignoresSafeArea(edges: .top)
             .overlay(alignment: .top) {
@@ -4070,6 +4082,16 @@ struct HomePlaceCard: View {
 
     private var distanceText: String? { Self.realDistance(card) }
 
+    @State private var page = 0
+    /// Portada primero y luego las fotos de la comunidad, sin repetir.
+    private var photoUrls: [String] {
+        var out: [String] = []
+        for u in [card.coverUrl].compactMap({ $0 }) + (card.coverUrls ?? []) where !u.isEmpty && !out.contains(u) {
+            out.append(u)
+        }
+        return out
+    }
+
     /// Distancia desde la ubicación REAL del usuario ("A 796 m"); nil sin ubicación.
     /// La usan todas las tarjetas de Inicio (también las del rediseño).
     static func realDistance(_ card: APIPlaceCard) -> String? {
@@ -4087,6 +4109,20 @@ struct HomePlaceCard: View {
             Group {
                 if let localImage {
                     Image(uiImage: localImage).resizable().scaledToFill()
+                } else if photoUrls.count > 1 {
+                    // Las fotos de quienes lo recomiendan se ven aquí, deslizando
+                    // la tarjeta; la oficial va primero (Keyla, 2 Dic 2026).
+                    TabView(selection: $page) {
+                        ForEach(Array(photoUrls.enumerated()), id: \.offset) { i, url in
+                            CachedImage(urlString: url) { img in
+                                img.resizable().scaledToFill()
+                            }
+                            .frame(width: width, height: height)
+                            .clipped()
+                            .tag(i)
+                        }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
                 } else {
                     CachedImage(urlString: card.coverUrl) { img in
                         img.resizable().scaledToFill()
@@ -4095,6 +4131,20 @@ struct HomePlaceCard: View {
             }
             .frame(width: width, height: height)
             .clipped()
+            .overlay(alignment: .bottom) {
+                if localImage == nil, photoUrls.count > 1 {
+                    HStack(spacing: 5) {
+                        ForEach(0..<min(photoUrls.count, 6), id: \.self) { i in
+                            Circle().fill(.white.opacity(i == min(page, 5) ? 1 : 0.55))
+                                .frame(width: 6, height: 6)
+                        }
+                    }
+                    .padding(.horizontal, 7).padding(.vertical, 5)
+                    .background(.black.opacity(0.25), in: Capsule())
+                    .padding(.bottom, 8)
+                    .accessibilityHidden(true)
+                }
+            }
             .overlay(alignment: .topLeading) {
                 // Entrega aquí desde otro lugar: el mismo chip, sin distancia.
                 if card.delivers == true {
@@ -4315,10 +4365,12 @@ struct LocationPinShape: Shape {
 /// `.foregroundStyle`; `size` es la altura (ancho 11:14).
 struct LocationPin: View {
     var size: CGFloat = 14
+    /// Forest green por defecto (revisión de paleta, 19 Nov 2026). Blanco solo
+    /// sobre fondos de color, como el pin naranja del mapa (Keyla, 2 Dic 2026).
+    var color: Color = .brand
     var body: some View {
-        // Siempre forest green (revisión de paleta, 19 Nov 2026).
         LocationPinShape()
-            .fill(Color.brand, style: FillStyle(eoFill: true))
+            .fill(color, style: FillStyle(eoFill: true))
             .frame(width: size * 11 / 14, height: size)
             .accessibilityHidden(true)
     }
