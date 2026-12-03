@@ -34,7 +34,6 @@ struct BusinessPageView: View {
     @State private var editing: BusinessPlaceRoute?
     @State private var showMap = false
     @State private var showTransport = false
-    @State private var transportPlace: APIPlaceCard?
     @ObservedObject private var spotsStore = SpotsStore.shared
     /// Negocios de transporte de la zona: la fila «¿Necesitas transporte?» abre su lista.
     private var transportPlaces: [APIPlaceCard] {
@@ -142,12 +141,8 @@ struct BusinessPageView: View {
             PlaceFocusMapScreen(card: card, onOpenPage: { showMap = false })
         }
         .fullScreenCover(isPresented: $showTransport) {
-            ListadoView(route: ListadoRoute(eyebrow: "Tu visita", title: "Transporte", subtitle: "Para llegar a \(readableBusinessName(card.name))"),
-                        places: transportPlaces,
-                        onOpenPlace: { transportPlace = $0 },
-                        onOpenSearch: { showTransport = false })
+            TransportListView(placeName: readableBusinessName(card.name), businesses: transportPlaces, visit: touristVisit)
         }
-        .navigationDestination(item: $transportPlace) { c in BusinessPageView(card: c) }
         .onReceive(NotificationCenter.default.publisher(for: .fincasProductsChanged)) { _ in Task { await loadProducts() } }
         .onReceive(NotificationCenter.default.publisher(for: .journeyPublished)) { _ in
             Task { gallery = try? await APIClient.shared.fetchSpotGallery(spotId: spotId) }
@@ -646,7 +641,7 @@ struct BusinessPageView: View {
                         coordinate: CLLocationCoordinate2D(latitude: card.lat ?? 0, longitude: card.lng ?? 0),
                         mapSymbol: card.category.map { CategoryIcon.symbol(for: $0) } ?? "mappin",
                         reference: info?.reference,
-                        onTransport: transportPlaces.isEmpty ? nil : { showTransport = true },
+                        onTransport: { showTransport = true },
                         onMap: { showMap = true })
     }
 
