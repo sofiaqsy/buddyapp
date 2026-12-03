@@ -32,7 +32,6 @@ struct BusinessPageView: View {
     @State private var productRoute: ProductDetailRoute?
     @State private var allProducts: BusinessProductsRoute?
     @State private var editing: BusinessPlaceRoute?
-    @State private var jumpToRoute = false
     @State private var showMap = false
     @State private var showTransport = false
     @State private var transportPlace: APIPlaceCard?
@@ -78,7 +77,7 @@ struct BusinessPageView: View {
     private var gray: Color { Color(red: 0xED/255, green: 0xED/255, blue: 0xEA/255) }
 
     var body: some View {
-        ScrollViewReader { proxy in
+        ScrollViewReader { _ in
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 galleryView
@@ -86,19 +85,18 @@ struct BusinessPageView: View {
                     titleBlock
                     if info?.touristKind != nil, let v = touristVisit {
                         // Tablero «Ficha · Negocio que también es lugar turístico» (Keyla, 3 Dic 2026):
-                        // recuadros, sobre el lugar, entrada, TU VISITA (cómo llegar, qué llevar,
-                        // horario, para tu visita) y DEL NEGOCIO (productos, fotos, comunidad).
-                        touristActions
+                        // recuadros, sobre el lugar, TU VISITA (cómo llegar, qué llevar,
+                        // entrada (Keyla, 3 Dic 2026: después de Qué llevar), horario, para tu visita) y DEL NEGOCIO (productos, fotos, comunidad).
                         TouristFactsGrid(visit: v, entryText: touristEntryText)
                         if let about = info?.about, !about.isEmpty { aboutSection(about) }
                         else if let tags = info?.tags, !tags.isEmpty { FlowLayoutTags(tags: tags) }
-                        if let e = info?.entry, e.charges, !e.rates.isEmpty { entrySection(e) }
-                        TouristDivider(text: "TU VISITA").id("como-llegar")
+                        TouristDivider(text: "TU VISITA")
                         Group {
                             if hasLocation { touristLocationSection(v) }
                             else { TouristHowToGet(visit: v, placeName: readableBusinessName(card.name)) }
                         }
                         TouristBring(visit: v)
+                        if let e = info?.entry, e.charges, !e.rates.isEmpty { entrySection(e) }
                         if let h = info?.hours, h.count == 7 { hoursSection(h) }
                         if hasVisitInfo { visitSection }
                         TouristDivider(text: "DEL NEGOCIO")
@@ -121,9 +119,6 @@ struct BusinessPageView: View {
                 // Espacio extra al final: la barra fija de abajo no tapa la última fila (fotos de viajeros).
                 .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 56)
             }
-        }
-        .onChange(of: jumpToRoute) {
-            withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo("como-llegar", anchor: .top) }
         }
         }
         .scrollIndicators(.hidden)
@@ -396,33 +391,7 @@ struct BusinessPageView: View {
         }
     }
 
-    // MARK: Lugar turístico: botones y productos en fila (tablero «Ficha · Negocio que también es lugar turístico»)
-
-    /// «Escribir» y «Cómo llegar» bajo el nombre; reemplazan la barra fija de abajo (Keyla, 3 Dic 2026).
-    @ViewBuilder private var touristActions: some View {
-        HStack(spacing: 8) {
-            if isOwner {
-                if let r = ownerEditRoute {
-                    Button { editing = r } label: { touristPill("Editar", icon: "pencil", filled: true) }.buttonStyle(.pressable)
-                }
-            } else if linked {
-                Button { openChat() } label: { touristPill("Escribir", icon: "bubble.left", filled: true) }.buttonStyle(.pressable)
-            }
-            Button { jumpToRoute.toggle() } label: { touristPill("Cómo llegar", icon: "location.fill", filled: false) }
-                .buttonStyle(.pressable)
-        }
-    }
-
-    private func touristPill(_ title: String, icon: String, filled: Bool) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: icon).font(.system(size: 15, weight: .semibold))
-            Text(title).buddyFont(15, .bold)
-        }
-        .foregroundStyle(filled ? Color.white : Color.verde900)
-        .frame(maxWidth: .infinity).frame(height: 48)
-        .background(filled ? Color.verde900 : Color.clear, in: Capsule())
-        .overlay(Capsule().stroke(Color.verde900, lineWidth: filled ? 0 : 1.5))
-    }
+    // MARK: Lugar turístico: productos en fila (tablero «Ficha · Negocio que también es lugar turístico»)
 
     private var touristProductsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -712,7 +681,7 @@ struct BusinessPageView: View {
     // MARK: Barra de abajo (como ProductDetailView)
 
     @ViewBuilder private var bottomBar: some View {
-        if info?.touristKind == nil && ((linked && !isOwner) || (isOwner && ownerEditRoute != nil)) {
+        if ((linked && !isOwner) || (isOwner && ownerEditRoute != nil)) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(readableBusinessName(card.name)).buddyFont(16, .heavy).foregroundStyle(Color.verde900).lineLimit(1)
