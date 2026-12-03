@@ -55,6 +55,20 @@ final class AppRouter: ObservableObject {
         }
     }
 
+    /// Perfil de otra persona abierto desde una notificación («empezó a seguirte»).
+    @Published var pendingTravelerProfile: String? = nil
+    func openTravelerProfile(id: String) {
+        pendingTravelerProfile = id
+        switchTo(.trips)
+    }
+
+    /// Inicio desplazado a la sección Negocios (desde el aviso de Conexiones, Keyla 3 Dic 2026).
+    @Published var pendingInicioNegocios = false
+    func openInicioNegocios() {
+        pendingInicioNegocios = true
+        switchTo(.inicio)
+    }
+
     func switchTo(_ tab: AppTab) {
         DispatchQueue.main.async {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.72)) {

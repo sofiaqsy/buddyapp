@@ -230,6 +230,8 @@ struct MySharesView: View {
     var onDeleted: (String) -> Void = { _ in }
     /// Lugar cuya Publicación se está abriendo (indicador en su tarjeta).
     var openingId: String? = nil
+    /// false: lugares de otra persona (sin Recomendar ni borrar; 3 Dic 2026).
+    var isMine = true
     @State private var items: [APIPlaceCard] = []
     @State private var loaded = false
     @State private var filter: String? = nil
@@ -264,9 +266,9 @@ struct MySharesView: View {
                     }
                     .accessibilityLabel("Volver")
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("TUS RECOMENDACIONES").font(.system(size: 11, weight: .bold)).tracking(1.2)
+                        Text(isMine ? "TUS RECOMENDACIONES" : "RECOMENDACIONES").font(.system(size: 11, weight: .bold)).tracking(1.2)
                             .foregroundStyle(Color.terracota600)
-                        Text("Lugares que recomiendas").font(.system(size: 24, weight: .heavy)).tracking(-0.5)
+                        Text(isMine ? "Lugares que recomiendas" : "Lugares que recomienda").font(.system(size: 24, weight: .heavy)).tracking(-0.5)
                             .foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
                     }
                 }
@@ -284,7 +286,7 @@ struct MySharesView: View {
                     .padding(.horizontal, -20)
                 }
 
-                Button { Haptic.medium(); onRecommend() } label: {
+                if isMine { Button { Haptic.medium(); onRecommend() } label: {
                     HStack(spacing: 14) {
                         Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(Color.verde900)
                             .frame(width: 48, height: 48).background(Color.paleSage, in: Circle())
@@ -298,7 +300,7 @@ struct MySharesView: View {
                     .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.border, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain) }
 
                 if !loaded {
                     ProgressView().tint(Color.inkMuted).frame(maxWidth: .infinity).padding(.top, 40)
@@ -311,7 +313,7 @@ struct MySharesView: View {
                                 ForEach(g.places, id: \.id) { p in
                                     Button { onOpen(p) } label: { RecommendedPlaceTile(card: p, width: nil, loading: openingId == p.id) }
                                         .buttonStyle(.plain)
-                                        .modifier(RecommendationDeleteMenu(card: p, travelerId: travelerId) { id in
+                                        .modifier(RecommendationDeleteMenu(card: p, travelerId: isMine ? travelerId : nil) { id in
                                             items.removeAll { $0.id == id }
                                             onDeleted(id)
                                         })

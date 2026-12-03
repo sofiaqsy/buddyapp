@@ -221,6 +221,8 @@ struct InicioView: View {
             scrollContent
         }
         .onChange(of: navPath.count) { _, c in AppRouter.shared.tabDepth[.inicio] = c }
+        // Ir a Negocios desde Conexiones: cierra lo que esté abierto encima de Inicio.
+        .onReceive(AppRouter.shared.$pendingInicioNegocios) { if $0 { navPath = NavigationPath() } }
         .overlay(alignment: .bottom) {
             if let msg = pioneerConfirmation {
                 HStack(spacing: Spacing.sm) {
@@ -2574,17 +2576,34 @@ struct StoryViewerSheet: View {
     @State private var commentsFor: APIJourney? = nil
     /// Abrir ya con los comentarios arriba (ícono de chat de la tarjeta).
     var startWithComments = false
+    /// Tarjeta de origen de cada publicación (por id): la foto crece desde ella y
+    /// vuelve a ella, el mismo vuelo que el visor de lugares (Keyla, 3 Dic 2026).
+    var sourceFrame: ((_ journeyId: String, _ url: String?) -> PhotoSource?)? = nil
+    /// Foto de la publicación con la que se abre (la que se veía en el post).
+    var startPhoto = 0
+    /// Botones fijos de la página de origen: aparecen mientras la foto aterriza.
+    var landingChrome: AnyView? = nil
+    private enum Phase { case opening, presented, closing }
+    @State private var phase: Phase = .presented
+    @State private var flightRect: CGRect = .zero
+    @State private var flightRadius: CGFloat = 0
+    @State private var flightImage: UIImage?
+    @State private var flightSource: PhotoSource?
+    @State private var backdropLevel: Double = 1
 
     /// Una sola publicación (como antes).
     init(journey: APIJourney) { self.init(journeys: [journey], start: journey) }
 
     /// Con miniatura de origen (zoom nativo en iOS 18+).
     init(journeys: [APIJourney], start: APIJourney, systemDismiss: Bool, startWithComments: Bool = false,
-         onShowing: @escaping (String) -> Void = { _ in }) {
+         onShowing: @escaping (String) -> Void = { _ in }, sourceFrame: ((_ journeyId: String, _ url: String?) -> PhotoSource?)? = nil) {
         self.init(journeys: journeys, start: start)
         self.systemDismiss = systemDismiss
         self.startWithComments = startWithComments
         self.onShowing = onShowing
+        self.sourceFrame = sourceFrame
+        // Con comentarios al abrir, la foto no vuela: sube el panel.
+        _phase = State(initialValue: sourceFrame == nil || startWithComments ? .presented : .opening)
     }
 
     /// Una lista (perfil, Comunidad): se abre en `start` y sigue con las demás.
@@ -2613,8 +2632,35 @@ struct StoryViewerSheet: View {
     private var destName: String { journey.destination?.name ?? journey.place?.name ?? journey.title ?? "Mi viaje" }
     private var authorName: String { (journey.users?.fullName ?? "Viajero").capitalized }
 
-    private var backdrop: Double { fading ? 0 : PhotoDismissPhysics.backdrop(forDrag: drag.height) }
-    private var chrome: Double { zoomed || fading ? 0 : max(0, 1 - Double(max(drag.height, 0)) / 150) }
+    private var backdrop: Double { fading ? 0 : backdropLevel * PhotoDismissPhysics.backdrop(forDrag: drag.height) }
+    private var flying: Bool { phase != .presented && flightImage != nil }
+    private func cachedImage(_ url: String?) -> UIImage? { url.flatMap(URL.init(string:)).flatMap { ImageCache.shared.get($0) } }
+
+    private func openFlight() async {
+        guard phase == .opening else { return }
+        guard journeys.indices.contains(startIndex),
+              let src = sourceFrame?(journeys[startIndex].id, page?.url),
+              let img = cachedImage(page?.url) else {
+            backdropLevel = 0
+            phase = .presented
+            withAnimation(.easeOut(duration: 0.2)) { backdropLevel = 1 }
+            return
+        }
+        flightSource = src
+        flightImage = img
+        flightRect = src.imageRect(aspect: PhotoGeometry.aspect(img))
+        flightRadius = src.cornerRadius
+        backdropLevel = 0
+        src.store.hidden = src.key
+        try? await Task.sleep(for: .milliseconds(16))
+        withAnimation(PhotoFlight.open, completionCriteria: .removed) {
+            flightRect = PhotoGeometry.viewerRect(img)
+            flightRadius = 0
+            backdropLevel = 1
+        } completion: { phase = .presented }
+    }
+
+    private var chrome: Double { zoomed || fading || phase != .presented ? 0 : max(0, 1 - Double(max(drag.height, 0)) / 150) }
 
     var body: some View {
         ZStack {
@@ -2627,6 +2673,10 @@ struct StoryViewerSheet: View {
                 // Con comentarios abiertos la foto sube y se achica: sigue a la vista.
                 .scaleEffect(commentsFor != nil ? 0.42 : 1)
                 .offset(y: commentsFor != nil ? -205 : 0)
+                .opacity(flying ? 0 : 1)
+
+            if flying, let img = flightImage { PhotoFlightLayer(image: img, rect: flightRect, radius: flightRadius) }
+            if flying { PhotoLandingChrome(chrome: landingChrome, visibility: 1 - backdropLevel) }
 
             VStack(spacing: 0) {
                 topBar
@@ -2697,8 +2747,10 @@ struct StoryViewerSheet: View {
                     .ignoresSafeArea(.container, edges: .bottom)
             }
         }
+        .allowsHitTesting(phase == .presented)
+        .onDisappear { flightSource?.store.hidden = nil }
         .interactiveDismissDisabled(commentsFor != nil)
-        .statusBarHidden(hidesStatusBar)
+        .statusBarHidden(hidesStatusBar && phase != .closing)
         // Fondo transparente: al arrastrar se ve la pantalla de abajo.
         .presentationBackground(.clear)
         // Vertical (Keyla, 21 Nov 2026): arriba = siguiente trip, abajo = cerrar,
@@ -2723,17 +2775,27 @@ struct StoryViewerSheet: View {
                     }
                 }
         )
-        .onChange(of: journey.id) { _, id in onShowing(id) }
+        .onChange(of: current) { _, _ in
+            if let store = flightSource?.store, let k = sourceFrame?(journey.id, page?.url)?.key { store.hidden = k }
+        }
+        .onChange(of: journey.id) { _, id in
+            onShowing(id)
+            // Se oculta la tarjeta de la publicación que se ve ahora (vuelve a SU lugar).
+            if let store = flightSource?.store ?? sourceFrame?(id, page?.url)?.store { store.hidden = sourceFrame?(id, page?.url)?.key }
+        }
         .onAppear {
             // Empieza en la primera foto de la publicación tocada.
             if !positioned {
-                current = pages.firstIndex(where: { $0.j == startIndex }) ?? 0
+                let first = pages.firstIndex(where: { $0.j == startIndex }) ?? 0
+                let n = first + startPhoto
+                current = pages.indices.contains(n) && pages[n].j == startIndex ? n : first
                 positioned = true
             }
             if startWithComments, commentsFor == nil, journeys.indices.contains(startIndex) {
                 commentsFor = journeys[startIndex]
             }
         }
+        .task { await openFlight() }
         .task { await loadThumbs() }
     }
 
@@ -2764,6 +2826,8 @@ struct StoryViewerSheet: View {
                 ZoomablePhoto(urlString: pg.url,
                               onZoomChange: { zoomed = $0 },
                               onTap: { x in step(x < 0.5 ? -1 : 1) })
+                // Toda la pantalla, igual que el vuelo: sin saltito al aterrizar (3 Dic 2026).
+                .ignoresSafeArea()
                 .tag(i)
             }
         }
@@ -2785,6 +2849,30 @@ struct StoryViewerSheet: View {
     /// Cierre suave sin transición nativa: la foto baja y se desvanece con el
     /// fondo, y recién entonces se quita la pantalla (sin el deslizar genérico).
     private func closeSmoothly() {
+        guard phase == .presented else { return }
+        if !zoomed, commentsFor == nil, let src = sourceFrame?(journey.id, page?.url), let img = cachedImage(page?.url) {
+            phase = .closing
+            flightSource = src
+            src.store.hidden = src.key
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) {
+                flightImage = img
+                flightRect = PhotoGeometry.draggedRect(img, drag: drag, scale: PhotoDismissPhysics.scale(forDrag: drag.height))
+                flightRadius = 0
+                backdropLevel = PhotoDismissPhysics.backdrop(forDrag: drag.height)
+                drag = .zero
+            }
+            withAnimation(PhotoFlight.close, completionCriteria: .removed) {
+                flightRect = src.imageRect(aspect: PhotoGeometry.aspect(img))
+                flightRadius = src.cornerRadius
+                backdropLevel = 0
+            } completion: {
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) { src.store.hidden = nil; dismiss() }
+            }
+            return
+        }
+        flightSource?.store.hidden = nil
         if systemDismiss { dismiss(); return }
         withAnimation(.easeOut(duration: 0.22)) {
             drag.height += 260
@@ -3321,8 +3409,13 @@ struct HomeRowsView: View {
     /// el feed solo trae lugares con fotos de viajeros y las cataratas no
     /// tienen. Respaldo: los del feed con esas categorías.
     @State private var guideTourist: [APIPlaceCard] = []
+    /// Negocios que activaron «Lugar turístico» (Keyla, 3 Dic 2026): también salen en esta fila.
+    @State private var touristBusinessIds: [String: String] = [:]
     private var touristPlaces: [APIPlaceCard] {
-        guideTourist.isEmpty ? local.filter { Self.touristCategories.contains(Self.categoryName($0)) } : guideTourist
+        let base = guideTourist.isEmpty ? local.filter { Self.touristCategories.contains(Self.categoryName($0)) } : guideTourist
+        var seen = Set(base.map { $0.id.lowercased() })
+        let extra = local.filter { touristBusinessIds[$0.id.lowercased()] != nil && seen.insert($0.id.lowercased()).inserted }
+        return base + extra
     }
     private var touristDestinationId: String? {
         let ids = local.compactMap(\.destinationId)
@@ -3429,6 +3522,7 @@ struct HomeRowsView: View {
         }
         .task(id: localProductsKey) { await loadLocalProducts() }
         .task(id: touristDestinationId) { if let id = touristDestinationId { await loadTouristPlaces(destinationId: id) } }
+        .task(id: touristDestinationId) { touristBusinessIds = await APIClient.shared.fetchTouristBusinesses() }
     }
 
     /// Deslizar hacia abajo en Inicio recarga los lugares y la fila de
@@ -3494,6 +3588,15 @@ struct HomeRowsView: View {
             // Tocar Inicio otra vez sube al principio, como Comunidad (Keyla, 24 Nov 2026).
             .onChange(of: reshuffleToken) { _, _ in
                 withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo("inicioTop", anchor: .top) }
+            }
+            // Desde Conexiones («Para empezar una conversación…»): baja a Negocios.
+            .onReceive(AppRouter.shared.$pendingInicioNegocios) { go in
+                guard go else { return }
+                AppRouter.shared.pendingInicioNegocios = false
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(450)) // después del cambio de pestaña
+                    withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo("inicioNegocios", anchor: UnitPoint(x: 0.5, y: 0.08)) } // ancla bajo la hora
+                }
             }
           }
         }
@@ -3840,7 +3943,7 @@ struct HomeRowsView: View {
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(rotated(touristPlaces)) { card in
-                            Button { onOpenPlace(card) } label: { TouristCard(card: card) }
+                            Button { onOpenPlace(card) } label: { TouristCard(card: card, touristKind: touristBusinessIds[card.id.lowercased()]) }
                                 .buttonStyle(.pressable)
                         }
                     }
@@ -3857,6 +3960,7 @@ struct HomeRowsView: View {
                                       subtitle: centeredOnUser ? "Fincas, tostadurías y tiendas cerca de ti"
                                                                 : "Fincas, tostadurías y tiendas que puedes visitar",
                                       onSeeAll: { openListado(Self.nearbyRoute) })
+                        .id("inicioNegocios")
                     VStack(spacing: 10) {
                         ForEach(nearby.prefix(4)) { card in
                             Button { onOpenPlace(card) } label: { BusinessRow(card: card) }

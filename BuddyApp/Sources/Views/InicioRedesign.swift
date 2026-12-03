@@ -185,10 +185,16 @@ struct CategoryShortcutRow: View {
 /// Tarjeta grande de lugar turístico: foto 280 × 196, distancia encima, nombre y categoría debajo.
 struct TouristCard: View {
     let card: APIPlaceCard
+    /// Negocio con «Lugar turístico»: se muestra su tipo (Mirador) en vez de su categoría (Fincas).
+    var touristKind: String? = nil
+    @ObservedObject private var ownerStore = OwnerPhotoStore.shared
+    /// Negocio con «Lugar turístico»: su portada del dueño, no la foto vieja del lugar (Keyla, 3 Dic 2026).
+    private var isBusiness: Bool { !HomeRowsView.touristCategories.contains(HomeRowsView.categoryName(card)) }
+    private var photo: String? { (isBusiness ? ownerStore.cover(card.id.lowercased()) : nil) ?? card.coverUrl }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            CachedImage(urlString: card.coverUrl) { img in img.resizable().scaledToFill() }
+            CachedImage(urlString: photo) { img in img.resizable().scaledToFill() }
                 placeholder: { Color.arena }
                 .frame(width: 280, height: 196)
                 .clipShape(RoundedRectangle(cornerRadius: 22))
@@ -200,10 +206,11 @@ struct TouristCard: View {
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(Color.verde900)
                     .lineLimit(1)
-                if let cat = card.category, !cat.isEmpty { CategoryTag(category: cat) }
+                if let cat = touristKind ?? card.category, !cat.isEmpty { CategoryTag(category: cat) }
             }
             .padding(.horizontal, 4)
         }
+        .task(id: card.id) { if isBusiness { await ownerStore.loadIfNeeded(card.id.lowercased()) } }
         .frame(width: 280)
     }
 }
@@ -211,10 +218,12 @@ struct TouristCard: View {
 /// Fila de negocio: foto cuadrada, nombre, categoría y distancia, con flecha.
 struct BusinessRow: View {
     let card: APIPlaceCard
+    @ObservedObject private var ownerStore = OwnerPhotoStore.shared
 
     var body: some View {
         HStack(spacing: 14) {
-            CachedImage(urlString: card.coverUrl) { img in img.resizable().scaledToFill() }
+            // Portada del dueño primero, como la ficha del negocio (Keyla, 3 Dic 2026).
+            CachedImage(urlString: ownerStore.cover(card.id.lowercased()) ?? card.coverUrl) { img in img.resizable().scaledToFill() }
                 placeholder: { Color.arena }
                 .frame(width: 76, height: 76)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -231,6 +240,7 @@ struct BusinessRow: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Color.inkMuted)
         }
+        .task(id: card.id) { await ownerStore.loadIfNeeded(card.id.lowercased()) }
         .padding(10)
         .background(Color.hueso, in: RoundedRectangle(cornerRadius: 18))
         .contentShape(RoundedRectangle(cornerRadius: 18))

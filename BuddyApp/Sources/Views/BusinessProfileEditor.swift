@@ -366,6 +366,17 @@ struct BusinessProfileEditor: View {
                          required: categoriesLoaded && savedMain == nil))
                 panelDivider
                 hoursPanelRow
+                if mainSpotId != nil {
+                    panelDivider
+                    // Entrada: precio al llegar (tablero «Negocio · Entrada», 3 Dic 2026).
+                    panelRow(.entrada, PanelRowContent(icon: "ticket", title: "Entrada",
+                             summary: entryRowSummary, done: panelEntry != nil, required: false))
+                    panelDivider
+                    // Lugar turístico (tableros «Negocio · Lugar turístico», 3 Dic 2026).
+                    panelRow(.lugar, PanelRowContent(icon: "mountain.2", title: "Lugar turístico",
+                             summary: panelTouristKind.map { "Activado · \($0)" } ?? "Desactivado",
+                             done: panelTouristKind != nil, required: false))
+                }
                 if isLinked {
                     panelDivider
                     panelRow(.visitante, PanelRowContent(icon: "person", title: "Para el visitante",
@@ -379,10 +390,26 @@ struct BusinessProfileEditor: View {
             }
             .background(Color.white, in: RoundedRectangle(cornerRadius: 22))
             .clipShape(RoundedRectangle(cornerRadius: 22))
+            .task(id: mainSpotId) { await loadPanelEntry() }
+            .onAppear { Task { await loadPanelEntry() } }
             privateContactCard
             if let errorText { Text(errorText).font(BT.footnote).foregroundStyle(Color.errorRed) }
         }
         )
+    }
+
+    @State private var panelEntry: EntryInfo? = nil
+    @State private var panelTouristKind: String? = nil
+    private var mainSpotId: String? { (locations.first(where: \.isMain) ?? locations.first)?.spotId }
+    private var entryRowSummary: String {
+        guard let e = panelEntry else { return "¿Cobras entrada? Indícalo aquí" }
+        if !e.charges { return "Gratis" }
+        return e.fromPrice.map { "Desde \(EntryInfo.money($0))" } ?? "Gratis"
+    }
+    private func loadPanelEntry() async {
+        guard let id = mainSpotId, let info = try? await APIClient.shared.fetchSpotInfo(spotId: id) else { return }
+        panelEntry = info.entry
+        panelTouristKind = info.touristKind
     }
 
     private var panelDivider: some View { Rectangle().fill(Color.lineaSuave).frame(height: 1) }
@@ -597,6 +624,13 @@ struct BusinessProfileEditor: View {
         // Sin barra de pestañas encima de «Guardar cambios» (como Horario).
         else if section == .visitante || section == .etiquetas { sectionBodyRows(section).hidesBuddyTabBar() }
         else if section == .fotos { loaders(BusinessPhotosScreen(businessId: businessId)) }
+        else if section == .entrada, let id = mainSpotId {
+            loaders(BusinessEntryScreen(spotId: id, farmId: businessId, businessName: biz?.name ?? "") { panelEntry = $0 })
+        }
+        else if section == .lugar, let id = mainSpotId {
+            loaders(BusinessTouristScreen(spotId: id, farmId: businessId, businessName: biz?.name ?? "",
+                                          entry: panelEntry) { panelTouristKind = $0 })
+        }
         else if section == .ubicacion {
             // Diseños «Negocio · Ubicación» (Keyla, 2 Dic 2026): sin ubicación, la
             // tarjeta vacía; con una o más, «Ubicaciones».
@@ -636,6 +670,7 @@ struct BusinessProfileEditor: View {
                         generalSaveBar
                     case .visitante, .etiquetas: visitorDetailsContent
                     case .horario: hoursList
+                    case .entrada, .lugar: EmptyView()
                     case .fotos: photosContent
                     }
                 }
@@ -1994,5 +2029,648 @@ struct BusinessProfileEditor: View {
     private func removeVideo(_ f: String) {
         try? FileManager.default.removeItem(at: BusinessMedia.url(f))
         updateMedia { _, _, v in v = (v ?? []).filter { $0 != f } }
+    }
+}
+
+
+// MARK: – Negocio · Entrada (tablero «Negocio · Entrada (precio al llegar)», 3 Dic 2026)
+
+struct BusinessEntryScreen: View {
+    let spotId: String
+    let farmId: String
+    let businessName: String
+    var onSaved: (EntryInfo) -> Void = { _ in }
+
+    @State private var saved: EntryInfo? = nil
+    @State private var charges = false
+    @State private var rates: [EntryInfo.Rate] = []
+    @State private var includes: [String] = []
+    @State private var customIncludes: [String] = []
+    @State private var loading = true
+    @State private var saving = false
+    @State private var savedNote = false
+    @State private var errorText: String? = nil
+    @State private var writingOther = false
+    @State private var otherText = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private static let suggested = ["Recorrido", "Una taza de café", "Guía", "Estacionamiento", "Baños"]
+
+    private var current: EntryInfo {
+        EntryInfo(charges: charges, rates: charges ? rates : [], includes: charges ? includes : [])
+    }
+    private var changed: Bool {
+        guard let s = saved else { return charges }   // sin dato guardado: cuenta como cambio si elige «Sí»
+        return !(s.charges == current.charges && s.includes == current.includes
+                 && s.rates.map { [$0.name, $0.note ?? "", String($0.price)] } == current.rates.map { [$0.name, $0.note ?? "", String($0.price)] })
+    }
+    private var canSave: Bool { !charges || (!rates.isEmpty && rates.allSatisfy { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                BusinessScreenHeader(eyebrow: businessName, title: "Entrada")
+                if loading { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("¿Cobras entrada a los visitantes?").buddyFont(15, .heavy).foregroundStyle(Color.verde900)
+                        segmented
+                    }
+                    if charges {
+                        ratesSection
+                        includesSection
+                    }
+                    infoNote
+                    if charges, let from = current.fromPrice ?? (rates.isEmpty ? nil : 0) { preview(from) }
+                    if let errorText { Text(errorText).font(BT.footnote).foregroundStyle(Color.errorRed) }
+                }
+            }
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 140)
+        }
+        .safeAreaInset(edge: .bottom) { saveBar }
+        .background(Color.lienzo.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .hidesBuddyTabBar()
+        .task { await load() }
+        .alert("¿Qué más incluye?", isPresented: $writingOther) {
+            TextField("Por ejemplo: degustación", text: $otherText)
+            Button("Agregar") {
+                let t = otherText.trimmingCharacters(in: .whitespaces)
+                if !t.isEmpty, !includes.contains(t) { includes.append(t); if !Self.suggested.contains(t) { customIncludes.append(t) } }
+                otherText = ""
+            }
+            Button("Cancelar", role: .cancel) { otherText = "" }
+        }
+    }
+
+    private var segmented: some View {
+        HStack(spacing: 0) {
+            ForEach([false, true], id: \.self) { v in
+                Button { withAnimation(.easeOut(duration: 0.15)) { charges = v } } label: {
+                    Text(v ? "Sí, cobro entrada" : "No, es gratis")
+                        .buddyFont(14, charges == v ? .bold : .semibold)
+                        .foregroundStyle(charges == v ? Color.verde900 : Color.inkMuted)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .background(charges == v ? Color.white : Color.clear, in: Capsule())
+                        .shadow(color: .black.opacity(charges == v ? 0.08 : 0), radius: 2, y: 1)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(charges == v ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(Color(hex: "E6E4DC"), in: Capsule())
+    }
+
+    private var ratesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Tarifas").buddyFont(15, .heavy).foregroundStyle(Color.verde900)
+                Text("Puedes tener una sola o varias (adultos, niños, estudiantes…).").buddyFont(12).foregroundStyle(Color.inkMuted)
+            }
+            ForEach($rates) { $r in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        TextField("Nombre (Adultos, Niños…)", text: $r.name).buddyFont(14, .bold).foregroundStyle(Color.verde900)
+                        TextField("Para quién (opcional)", text: Binding(get: { r.note ?? "" }, set: { r.note = $0.isEmpty ? nil : $0 }))
+                            .buddyFont(12).foregroundStyle(Color.inkMuted)
+                    }
+                    Spacer(minLength: 4)
+                    HStack(spacing: 4) {
+                        Text("S/").buddyFont(15, .bold).foregroundStyle(Color.inkMuted)
+                        TextField("0.00", value: $r.price, format: .number.precision(.fractionLength(2)))
+                            .keyboardType(.decimalPad).buddyFont(15, .heavy).foregroundStyle(Color.verde900)
+                            .frame(width: 64).multilineTextAlignment(.trailing)
+                    }
+                    .padding(.horizontal, 12).frame(height: 40)
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.border))
+                    Menu {
+                        Button("Eliminar tarifa", role: .destructive) { rates.removeAll { $0.id == r.id } }
+                    } label: {
+                        Image(systemName: "ellipsis").buddyFont(14, .bold).foregroundStyle(Color.verde900)
+                            .frame(width: 32, height: 32).background(Color.lienzo, in: Circle())
+                    }
+                    .accessibilityLabel("Opciones de \(r.name)")
+                }
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+            }
+            Button { rates.append(EntryInfo.Rate(name: rates.isEmpty ? "Adultos" : "", note: nil, price: 0)) } label: {
+                HStack(spacing: 6) { Image(systemName: "plus").buddyFont(14, .bold); Text("Agregar tarifa").buddyFont(14, .bold) }
+                    .foregroundStyle(Color.verde900).frame(maxWidth: .infinity).frame(height: 46)
+                    .overlay(Capsule().strokeBorder(Color.border, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var includesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            (Text("¿Qué incluye? ").font(.system(size: 15, weight: .heavy)) + Text("(opcional)").font(.system(size: 15, weight: .medium)).foregroundColor(Color.inkMuted))
+                .foregroundStyle(Color.verde900)
+            FlowLayout(spacing: 8) {
+                ForEach(Self.suggested + customIncludes, id: \.self) { t in
+                    let on = includes.contains(t)
+                    Button { if on { includes.removeAll { $0 == t } } else { includes.append(t) } } label: {
+                        HStack(spacing: 5) {
+                            if on { Image(systemName: "checkmark").buddyFont(11, .heavy) }
+                            Text(t).buddyFont(13, on ? .bold : .semibold)
+                        }
+                        .foregroundStyle(on ? Color.white : Color.verde900)
+                        .padding(.horizontal, 13).frame(height: 36)
+                        .background(on ? Color.verde900 : Color.white, in: Capsule())
+                        .overlay(Capsule().strokeBorder(on ? Color.clear : Color.border))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button { writingOther = true } label: {
+                    Text("+ Escribir otro").buddyFont(13, .semibold).foregroundStyle(Color.verde900)
+                        .padding(.horizontal, 13).frame(height: 36)
+                        .background(Color.white, in: Capsule()).overlay(Capsule().strokeBorder(Color.border))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var infoNote: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "info.circle").buddyFont(16).foregroundStyle(Color.verde900)
+            Text("La entrada se paga al llegar, sin reserva. Si tu visita necesita fecha y hora (por ejemplo, un tour guiado), créala como servicio en «Productos y servicios».")
+                .buddyFont(13).foregroundStyle(Color.verde900).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(hex: "E3ECE4"), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func preview(_ from: Double) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("ASÍ LO VERÁN").buddyFont(11, .bold).tracking(1.2).foregroundStyle(Color.terracota600)
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: "ticket").buddyFont(12)
+                    Text(from == 0 ? "Entrada gratis" : "Entrada desde \(EntryInfo.money(from))").buddyFont(12, .bold)
+                }
+                .foregroundStyle(Color.verde900).padding(.horizontal, 10).frame(height: 28)
+                .background(Color.white, in: Capsule())
+                Text("en tu ficha").buddyFont(12).foregroundStyle(Color.inkMuted)
+            }
+        }
+    }
+
+    private var saveBar: some View {
+        let enabled = changed && canSave && !saving && !loading
+        return VStack(spacing: 8) {
+            if savedNote && !changed { Text("Guardado.").buddyFont(12).foregroundStyle(Color.inkMuted) }
+            else if charges && rates.isEmpty { Text("Agrega al menos una tarifa.").buddyFont(12).foregroundStyle(Color.inkMuted) }
+            Button { Task { await save() } } label: {
+                Text(saving ? "Guardando…" : "Guardar cambios").buddyFont(16, .bold).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 52)
+                    .background(enabled ? Color.verde900 : Color.verde900.opacity(0.35), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+        }
+        .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 12)
+        .background(Color.white.shadow(.drop(color: .black.opacity(0.06), radius: 8, y: -4)),
+                    in: UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
+    }
+
+    private func load() async {
+        defer { loading = false }
+        guard let info = try? await APIClient.shared.fetchSpotInfo(spotId: spotId) else { return }
+        if let e = info.entry {
+            saved = e; charges = e.charges; rates = e.rates; includes = e.includes
+            customIncludes = e.includes.filter { !Self.suggested.contains($0) }
+        }
+    }
+
+    private func save() async {
+        saving = true; errorText = nil
+        defer { saving = false }
+        let e = current
+        do {
+            try await APIClient.shared.saveSpotEntry(spotId: spotId, farmId: farmId, entry: e)
+            saved = e; savedNote = true; Haptic.success(); onSaved(e)
+            // Al guardar vuelve solo al panel (Keyla, 3 Dic 2026).
+            dismiss()
+        } catch {
+            errorText = "No se pudo guardar. Revisa tu conexión e inténtalo de nuevo."; Haptic.error()
+        }
+    }
+}
+
+
+// MARK: – Negocio · Lugar turístico (tableros «desactivado» y «activado», Keyla 3 Dic 2026)
+// Mismas piezas que «Entrada»: encabezado, segmentado, chips, nota verde, «Así lo verán» y barra de guardar.
+
+struct BusinessTouristScreen: View {
+    let spotId: String
+    let farmId: String
+    let businessName: String
+    /// Entrada guardada en su propia fila: solo se muestra en la vista previa.
+    var entry: EntryInfo? = nil
+    var onSaved: (String?) -> Void = { _ in }
+
+    typealias Draft = APIClient.TouristDraft
+    typealias Step = APIClient.VisitInfo.Step
+
+    @State private var loadedEntry: EntryInfo? = nil
+    @State private var saved = Draft()
+    @State private var d = Draft()
+    @State private var customKinds: [String] = []
+    @State private var customBring: [String] = []
+    @State private var walkText = ""
+    @State private var loading = true
+    @State private var saving = false
+    @State private var errorText: String? = nil
+    @State private var writingKind = false
+    @State private var writingBring = false
+    @State private var stepEditing: Int? = nil      // índice; -1 = paso nuevo
+    @State private var stepTitle = ""
+    @State private var stepDetail = ""
+    @State private var otherText = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private static let kinds = ["Mirador", "Catarata", "Sendero", "Laguna", "Cueva"]
+    private static let bringSuggested = ["Zapatillas cómodas", "Repelente", "Agua", "Ropa de lluvia", "Bloqueador"]
+    private static let difficulties = [("facil", "Fácil"), ("moderada", "Media"), ("dificil", "Difícil")]
+    private static let bestTimes = ["Mañana", "Tarde", "Todo el día"]
+
+    private var current: Draft {
+        var c = d
+        c.walkMinutes = Int(walkText.trimmingCharacters(in: .whitespaces))
+        c.safetyNote = c.safetyNote?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        return c
+    }
+    private var changed: Bool { current != saved }
+    private var canSave: Bool { !d.enabled || d.kind != nil }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                BusinessScreenHeader(eyebrow: businessName, title: "Lugar turístico")
+                if loading { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) } else {
+                    switchCard
+                    if d.enabled {
+                        kindSection
+                        factsSection
+                        stepsSection
+                        bringSection
+                        safetySection
+                        note("La entrada se edita en «Entrada» y la descripción en «Descripción y categoría». Aquí no se repiten.")
+                        preview
+                    } else {
+                        unlocksCard
+                        note("Mientras esté desactivado, apareces como negocio (pin verde). Tu entrada, productos y servicios no cambian.")
+                    }
+                    if let errorText { Text(errorText).font(BT.footnote).foregroundStyle(Color.errorRed) }
+                }
+            }
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 140)
+        }
+        .safeAreaInset(edge: .bottom) { saveBar }
+        .background(Color.lienzo.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .hidesBuddyTabBar()
+        .task { await load() }
+        .alert("Tipo de lugar", isPresented: $writingKind) {
+            TextField("Por ejemplo: bosque", text: $otherText)
+            Button("Agregar") {
+                if let t = otherText.trimmingCharacters(in: .whitespaces).nonEmpty {
+                    if !Self.kinds.contains(t) && !customKinds.contains(t) { customKinds.append(t) }
+                    d.kind = t
+                }
+                otherText = ""
+            }
+            Button("Cancelar", role: .cancel) { otherText = "" }
+        }
+        .alert("¿Qué más llevar?", isPresented: $writingBring) {
+            TextField("Por ejemplo: linterna", text: $otherText)
+            Button("Agregar") {
+                if let t = otherText.trimmingCharacters(in: .whitespaces).nonEmpty, !d.bring.contains(t) {
+                    d.bring.append(t)
+                    if !Self.bringSuggested.contains(t) { customBring.append(t) }
+                }
+                otherText = ""
+            }
+            Button("Cancelar", role: .cancel) { otherText = "" }
+        }
+        .alert(stepEditing == -1 ? "Agregar paso" : "Editar paso", isPresented: Binding(get: { stepEditing != nil }, set: { if !$0 { stepEditing = nil } })) {
+            TextField("Desde la Plaza de Villa Rica", text: $stepTitle)
+            TextField("Mototaxi · 10 min (opcional)", text: $stepDetail)
+            Button("Guardar") { commitStep() }
+            Button("Cancelar", role: .cancel) { stepEditing = nil }
+        }
+    }
+
+    // MARK: Interruptor
+
+    private var switchCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Image(systemName: "mountain.2").buddyFont(20).foregroundStyle(Color.terracota600)
+                    .frame(width: 44, height: 44).background(Color(hex: "FBE7DA"), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Mi negocio es un lugar turístico").buddyFont(15, .heavy).foregroundStyle(Color.verde900)
+                    Text(d.enabled ? "Activado" : "Desactivado").buddyFont(12, d.enabled ? .bold : .regular)
+                        .foregroundStyle(d.enabled ? Color.success : Color.inkMuted)
+                }
+                Spacer(minLength: 4)
+                Toggle("Mi negocio es un lugar turístico", isOn: Binding(get: { d.enabled },
+                                                                          set: { v in withAnimation(.easeOut(duration: 0.15)) { d.enabled = v } }))
+                    .labelsHidden().tint(Color.success)
+            }
+            Text("Actívalo si los viajeros vienen a conocer el lugar, no solo a comprar. Por ejemplo, un mirador, una catarata o un sendero dentro de tu terreno.")
+                .buddyFont(13).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(d.enabled ? Color.success : Color.clear, lineWidth: 2))
+    }
+
+    private var unlocksCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Al activarlo podrás completar:").buddyFont(13, .bold).foregroundStyle(Color.verde900)
+            ForEach(["Tipo de lugar", "Caminata, dificultad y mejor momento", "Cómo llegar, paso a paso", "Qué llevar y avisos de seguridad"], id: \.self) { t in
+                HStack(spacing: 10) {
+                    Circle().fill(Color.border).frame(width: 6, height: 6)
+                    Text(t).buddyFont(14).foregroundStyle(Color.inkMuted)
+                }
+            }
+        }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.border, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+    }
+
+    // MARK: Campos
+
+    private func title(_ t: String, optional: Bool = false, subtitle: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            (Text(t).font(.system(size: 15, weight: .heavy))
+             + (optional ? Text(" (opcional)").font(.system(size: 15, weight: .medium)).foregroundColor(Color.inkMuted) : Text("")))
+                .foregroundStyle(Color.verde900)
+            if let subtitle { Text(subtitle).buddyFont(12).foregroundStyle(Color.inkMuted) }
+        }
+    }
+
+    private func chip(_ t: String, on: Bool, check: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if check && on { Image(systemName: "checkmark").buddyFont(11, .heavy) }
+                Text(t).buddyFont(13, on ? .bold : .semibold)
+            }
+            .foregroundStyle(on ? Color.white : Color.verde900)
+            .padding(.horizontal, 13).frame(height: 36)
+            .background(on ? Color.verde900 : Color.white, in: Capsule())
+            .overlay(Capsule().strokeBorder(on ? Color.clear : Color.border))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private var kindSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            title("Tipo de lugar")
+            FlowLayout(spacing: 8) {
+                ForEach(Self.kinds + customKinds, id: \.self) { k in chip(k, on: d.kind == k) { d.kind = k } }
+                chip("+ Otro", on: false) { writingKind = true }
+            }
+        }
+    }
+
+    private func segmented<T: Hashable>(_ options: [(T, String)], selection: Binding<T?>) -> some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.0) { value, label in
+                let on = selection.wrappedValue == value
+                Button { withAnimation(.easeOut(duration: 0.15)) { selection.wrappedValue = on ? nil : value } } label: {
+                    Text(label).buddyFont(13, on ? .bold : .semibold)
+                        .foregroundStyle(on ? Color.verde900 : Color.inkMuted)
+                        .frame(maxWidth: .infinity).frame(height: 40)
+                        .background(on ? Color.white : Color.clear, in: Capsule())
+                        .shadow(color: .black.opacity(on ? 0.08 : 0), radius: 2, y: 1)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(Color(hex: "E6E4DC"), in: Capsule())
+    }
+
+    private var factsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            title("Datos para la visita", subtitle: "Aparecen como recuadros arriba de tu ficha.")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Caminata desde la entrada").buddyFont(13, .bold).foregroundStyle(Color.verde900)
+                HStack {
+                    TextField("0", text: $walkText).keyboardType(.numberPad).buddyFont(15, .bold).foregroundStyle(Color.verde900)
+                    Text("min").buddyFont(13, .semibold).foregroundStyle(Color.inkMuted)
+                }
+                .padding(.horizontal, 14).frame(height: 48)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.border))
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Dificultad").buddyFont(13, .bold).foregroundStyle(Color.verde900)
+                segmented(Self.difficulties, selection: $d.difficulty)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Mejor momento").buddyFont(13, .bold).foregroundStyle(Color.verde900)
+                segmented(Self.bestTimes.map { ($0, $0) }, selection: $d.bestTime)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("¿Hay señal de celular?").buddyFont(13, .bold).foregroundStyle(Color.verde900)
+                segmented([(true, "Sí"), (false, "No")], selection: $d.hasSignal)
+            }
+        }
+    }
+
+    private var stepsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            title("Cómo llegar", subtitle: "Paso a paso desde un punto conocido.")
+            ForEach(Array(d.steps.enumerated()), id: \.offset) { i, st in
+                HStack(spacing: 12) {
+                    Text("\(i + 1)").buddyFont(13, .heavy).foregroundStyle(.white)
+                        .frame(width: 28, height: 28).background(Color.verde900, in: Circle())
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(st.title).buddyFont(14, .bold).foregroundStyle(Color.verde900)
+                        if let det = st.detail { Text(det).buddyFont(12).foregroundStyle(Color.inkMuted) }
+                    }
+                    Spacer(minLength: 4)
+                    Menu {
+                        Button("Editar") { stepTitle = st.title; stepDetail = st.detail ?? ""; stepEditing = i }
+                        Button("Eliminar paso", role: .destructive) { d.steps.remove(at: i) }
+                    } label: {
+                        Image(systemName: "ellipsis").buddyFont(14, .bold).foregroundStyle(Color.verde900)
+                            .frame(width: 32, height: 32).background(Color.lienzo, in: Circle())
+                    }
+                    .accessibilityLabel("Opciones del paso \(i + 1)")
+                }
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+            }
+            HStack(spacing: 12) {
+                LocationPin(size: 13, color: .white)
+                    .frame(width: 28, height: 28).background(Color(hex: "C8642F"), in: Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(businessName).buddyFont(14, .bold).foregroundStyle(Color.verde900)
+                    Text("Último paso").buddyFont(12).foregroundStyle(Color.inkMuted)
+                }
+                Spacer(minLength: 4)
+                Text("Tu ubicación").buddyFont(11, .bold).foregroundStyle(Color.inkMuted)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+            if d.steps.count < 5 {
+                Button { stepTitle = ""; stepDetail = ""; stepEditing = -1 } label: {
+                    HStack(spacing: 6) { Image(systemName: "plus").buddyFont(14, .bold); Text("Agregar paso").buddyFont(14, .bold) }
+                        .foregroundStyle(Color.verde900).frame(maxWidth: .infinity).frame(height: 46)
+                        .overlay(Capsule().strokeBorder(Color.border, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func commitStep() {
+        defer { stepEditing = nil }
+        guard let t = stepTitle.trimmingCharacters(in: .whitespaces).nonEmpty, let i = stepEditing else { return }
+        let st = Step(title: t, detail: stepDetail.trimmingCharacters(in: .whitespaces).nonEmpty)
+        if i >= 0 && i < d.steps.count { d.steps[i] = st } else { d.steps.append(st) }
+    }
+
+    private var bringSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            title("Qué llevar", optional: true)
+            FlowLayout(spacing: 8) {
+                ForEach(Self.bringSuggested + customBring, id: \.self) { t in
+                    let on = d.bring.contains(t)
+                    chip(t, on: on, check: true) { if on { d.bring.removeAll { $0 == t } } else { d.bring.append(t) } }
+                }
+                chip("+ Escribir otro", on: false) { writingBring = true }
+            }
+        }
+    }
+
+    private var safetySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            title("Aviso de seguridad", optional: true)
+            TextField("Ej.: el sendero se pone resbaloso cuando llueve.",
+                      text: Binding(get: { d.safetyNote ?? "" }, set: { d.safetyNote = String($0.prefix(200)) }), axis: .vertical)
+                .lineLimit(3...6).buddyFont(14).foregroundStyle(Color.verde900)
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .frame(minHeight: 72, alignment: .topLeading)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.border))
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "info.circle").buddyFont(16).foregroundStyle(Color.verde900)
+            Text(text).buddyFont(13).foregroundStyle(Color.verde900).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(hex: "E3ECE4"), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    // MARK: Así lo verán
+
+    private var entryLabel: String {
+        guard let e = loadedEntry ?? entry else { return "—" }
+        guard e.charges, let from = e.fromPrice else { return "Gratis" }
+        return (e.rates.count > 1 ? "Desde " : "") + EntryInfo.money(from)
+    }
+
+    private var preview: some View {
+        let c = current
+        let facts: [(String, String, String)] = [
+            ("ticket", "Entrada", entryLabel),
+            ("figure.walk", "Caminata", c.walkMinutes.map { "\($0) min" } ?? "—"),
+            ("mountain.2", "Dificultad", c.difficulty.map(APIClient.VisitInfo.label(difficulty:)) ?? "—"),
+            ("sun.max", "Mejor momento", c.bestTime ?? "—"),
+        ]
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("ASÍ LO VERÁN").buddyFont(11, .bold).tracking(1.2).foregroundStyle(Color.terracota600)
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("LUGAR TURÍSTICO · \((c.kind ?? "[tipo]").uppercased())").buddyFont(11, .bold).tracking(1.2).foregroundStyle(Color.terracota600)
+                    Text(businessName).buddyFont(20, .heavy).foregroundStyle(Color.verde900)
+                }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(facts, id: \.1) { icon, label, value in
+                        HStack(spacing: 8) {
+                            Image(systemName: icon).buddyFont(15).foregroundStyle(Color.verde900).frame(width: 18)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(label).buddyFont(11).foregroundStyle(Color.inkMuted)
+                                Text(value).buddyFont(13, .heavy).foregroundStyle(Color.verde900).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(10).background(Color.lienzo, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                }
+                HStack(spacing: 6) {
+                    Circle().fill(Color(hex: "E8894E")).frame(width: 12, height: 12)
+                    Text("En el mapa, con pin de lugar turístico").buddyFont(12).foregroundStyle(Color.inkMuted)
+                }
+            }
+            .padding(14)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+        }
+    }
+
+    // MARK: Guardar
+
+    private var saveBar: some View {
+        let enabled = changed && canSave && !saving && !loading
+        return VStack(spacing: 8) {
+            if d.enabled && d.kind == nil { Text("Elige el tipo de lugar.").buddyFont(12).foregroundStyle(Color.inkMuted) }
+            Button { Task { await save() } } label: {
+                Text(saving ? "Guardando…" : "Guardar cambios").buddyFont(16, .bold).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 52)
+                    .background(enabled ? Color.verde900 : Color.verde900.opacity(0.35), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+        }
+        .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 12)
+        .background(Color.white.shadow(.drop(color: .black.opacity(0.06), radius: 8, y: -4)),
+                    in: UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
+    }
+
+    private func load() async {
+        defer { loading = false }
+        async let infoReq = try? APIClient.shared.fetchSpotInfo(spotId: spotId)
+        async let visitReq = try? APIClient.shared.fetchVisitInfo(spotId: spotId)
+        let (info, visit) = await (infoReq, visitReq)
+        loadedEntry = info?.entry
+        var s = Draft()
+        s.enabled = info?.touristKind != nil
+        s.kind = info?.touristKind
+        if let v = visit ?? nil {
+            s.walkMinutes = v.walkMinutes; s.difficulty = v.difficulty; s.bestTime = v.bestTime
+            s.hasSignal = v.hasSignal; s.steps = v.steps; s.bring = v.bring; s.safetyNote = v.safetyNote
+        }
+        if let k = s.kind, !Self.kinds.contains(k) { customKinds = [k] }
+        customBring = s.bring.filter { !Self.bringSuggested.contains($0) }
+        walkText = s.walkMinutes.map(String.init) ?? ""
+        saved = s; d = s
+    }
+
+    private func save() async {
+        saving = true; errorText = nil
+        defer { saving = false }
+        let c = current
+        do {
+            try await APIClient.shared.saveSpotTourist(spotId: spotId, farmId: farmId, draft: c)
+            saved = c; Haptic.success(); onSaved(c.enabled ? c.kind : nil)
+            dismiss()   // vuelve solo al panel, como «Entrada»
+        } catch {
+            errorText = "No se pudo guardar. Revisa tu conexión e inténtalo de nuevo."; Haptic.error()
+        }
     }
 }

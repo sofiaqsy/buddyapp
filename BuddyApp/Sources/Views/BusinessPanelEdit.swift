@@ -1532,6 +1532,7 @@ struct ProductDetailView: View {
     @State private var qty = 1
     @State private var photoIndex = 0
     @State private var viewer: PhotoSet?
+    @State private var photoFrames = PhotoFrames()
     @State private var others: [FincasProduct] = []
     @State private var chatTarget: BusinessChatTarget?
     @State private var reserve: ServiceReserveRoute?
@@ -1545,7 +1546,7 @@ struct ProductDetailView: View {
     }
     /// La foto ya subió bajo la hora: se pinta el fondo detrás de la barra de estado.
     @State private var photoGone = false
-    struct PhotoSet: Identifiable { let id = UUID(); let photos: [String]; let start: Int }
+    struct PhotoSet: Identifiable { let id = UUID(); let photos: [String]; let start: Int; var zoom: String = "g" }
 
     private var product: FincasProduct { route.product }
     private var card: APIPlaceCard { route.card }
@@ -1612,7 +1613,31 @@ struct ProductDetailView: View {
                 .allowsHitTesting(false)
         }
         // Volver, guardar y compartir quedan fijos arriba al desplazar (Keyla, 2 Dic 2026).
-        .overlay(alignment: .top) {
+        .overlay(alignment: .top) { pinnedTopBar }
+        .background(Color.lienzo.ignoresSafeArea())
+        .edgeSwipeBack { dismiss() }
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+        .toolbar(.hidden, for: .navigationBar)
+        .hidesBuddyTabBar()
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .onAppear { if presId == nil { presId = route.presId ?? shown.first?.id } }
+        .task { await loadOthers() }
+        .onChange(of: presId) { _, _ in photoIndex = 0 }
+        .fullScreenCover(item: Binding(get: { viewer }, set: { v in presentPhotoViewer { viewer = v } })) { v in
+            // Igual que todas las fotos (Keyla, 3 Dic 2026): crece desde la foto tocada y,
+            // al cerrar (X o deslizar hacia abajo), vuelve a la foto que se está viendo.
+            PlacePhotoViewer(photos: v.photos, inicial: v.start,
+                             onShowing: { n in if v.zoom == "g" { photoIndex = n } },
+                             sourceFrame: { n in v.photos.indices.contains(n) ? photoFrames.source("\(v.zoom)|\(v.photos[n])") : nil },
+                             landingChrome: AnyView(pinnedTopBar))
+        }
+        .navigationDestination(item: $chatTarget) { t in BusinessChatView(target: t, pushed: true) }
+        .navigationDestination(item: $reserve) { r in ServiceReserveView(route: r) }
+    }
+
+
+    /// Volver, guardar y compartir. El visor de fotos dibuja una copia que aparece al aterrizar la foto.
+    private var pinnedTopBar: some View {
                 HStack {
                     CircleBackButton { dismiss() }
                     Spacer()
@@ -1626,19 +1651,6 @@ struct ProductDetailView: View {
                 }
                 .padding(.horizontal, 16).padding(.top, 4)
             }
-        .background(Color.lienzo.ignoresSafeArea())
-        .edgeSwipeBack { dismiss() }
-        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
-        .toolbar(.hidden, for: .navigationBar)
-        .hidesBuddyTabBar()
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .onAppear { if presId == nil { presId = route.presId ?? shown.first?.id } }
-        .task { await loadOthers() }
-        .onChange(of: presId) { _, _ in photoIndex = 0 }
-        .fullScreenCover(item: $viewer) { v in PlacePhotoViewer(photos: v.photos, inicial: v.start) }
-        .navigationDestination(item: $chatTarget) { t in BusinessChatView(target: t, pushed: true) }
-        .navigationDestination(item: $reserve) { r in ServiceReserveView(route: r) }
-    }
 
     // MARK: Fotos
 
@@ -1661,10 +1673,11 @@ struct ProductDetailView: View {
                             // Foto entera, con sus proporciones reales, sobre el gris del tablero (Keyla, 2 Dic 2026).
                             CachedImage(urlString: u) { img in img.resizable().scaledToFit() } placeholder: { Color.paleSage }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .photoFrame("g|\(u)", in: photoFrames, fit: true)
                                 .padding(.top, 54)
                                 .background(Color(red: 0xED/255, green: 0xED/255, blue: 0xEA/255))
                                 .contentShape(Rectangle())
-                                .onTapGesture { viewer = PhotoSet(photos: list, start: i) }
+                                .onTapGesture { presentPhotoViewer { viewer = PhotoSet(photos: list, start: i) } }
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("Foto \(i + 1) de \(list.count)")
                                 .accessibilityAddTraits(.isButton)

@@ -110,6 +110,9 @@ extension APIClient {
         var savedByMe: Bool? = nil
         var reference: String? = nil
         var reachModes: [String]? = nil
+        var entry: EntryInfo? = nil
+        /// Negocio · Lugar turístico (migración 056): nil = desactivado.
+        var touristKind: String? = nil
         struct Attendant: Decodable, Equatable { let name: String?; let note: String?; let replyTime: String? }
     }
 
@@ -138,6 +141,11 @@ extension APIClient {
         /// Horario de 7 días (migración 045); alwaysOpen = abierto todo el día.
         var hours: [DayHours]? = nil
         var alwaysOpen: Bool? = nil
+        /// Entrada gratis: el texto dice «Gratis» o «Libre».
+        var isFree: Bool {
+            guard let f = entryFee?.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) else { return false }
+            return f.contains("gratis") || f.contains("libre")
+        }
         var hasFacts: Bool { entryFee != nil || walkMinutes != nil || difficulty != nil || bestTime != nil }
         static func label(difficulty d: String) -> String {
             switch d { case "facil": return "Fácil"; case "moderada": return "Moderada"; case "dificil": return "Difícil"; default: return d.capitalized }
@@ -242,6 +250,53 @@ extension APIClient {
         if let reachModes { body["reachModes"] = reachModes }
         let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/place", method: "PUT", body: body)
         await refreshInicioAfterOwnerChange("ubicación editada")
+    }
+
+    /// Negocio · Entrada (Keyla, 3 Dic 2026): precio al llegar, sin reserva.
+    func saveSpotEntry(spotId: String, farmId: String, entry: EntryInfo) async throws {
+        struct Ok: Decodable { let entry: EntryInfo }
+        let body: [String: Any] = ["farmId": farmId, "charges": entry.charges,
+                                   "rates": entry.rates.map { ["name": $0.name, "note": ($0.note as Any?) ?? NSNull(), "price": $0.price] as [String: Any] },
+                                   "includes": entry.includes]
+        let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/entry", method: "PUT", body: body)
+    }
+
+    /// Negocio · Lugar turístico (Keyla, 3 Dic 2026). Entrada y descripción no van aquí.
+    struct TouristDraft: Equatable {
+        var enabled = false
+        var kind: String? = nil
+        var walkMinutes: Int? = nil
+        var difficulty: String? = nil
+        var bestTime: String? = nil
+        var hasSignal: Bool? = nil
+        var steps: [VisitInfo.Step] = []
+        var bring: [String] = []
+        var safetyNote: String? = nil
+    }
+
+    func saveSpotTourist(spotId: String, farmId: String, draft d: TouristDraft) async throws {
+        struct Ok: Decodable {}
+        var body: [String: Any] = ["farmId": farmId, "enabled": d.enabled]
+        if d.enabled {
+            body["kind"] = d.kind ?? ""
+            body["walk_minutes"] = d.walkMinutes ?? NSNull()
+            body["difficulty"] = d.difficulty ?? NSNull()
+            body["best_time"] = d.bestTime ?? NSNull()
+            body["has_signal"] = d.hasSignal ?? NSNull()
+            body["steps"] = d.steps.map { ["title": $0.title, "detail": ($0.detail as Any?) ?? NSNull()] as [String: Any] }
+            body["bring"] = d.bring
+            body["safety_note"] = d.safetyNote ?? NSNull()
+        }
+        let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/tourist", method: "PUT", body: body)
+        await refreshInicioAfterOwnerChange("lugar turístico editado")
+    }
+
+    /// Negocios con «Lugar turístico» activado: id (minúsculas) → tipo. Vacío si falla.
+    func fetchTouristBusinesses() async -> [String: String] {
+        struct Item: Decodable { let id: String; let kind: String }
+        struct R: Decodable { let items: [Item] }
+        guard let r: R = try? await request(path: "/places/tourist-businesses") else { return [:] }
+        return Dictionary(r.items.map { ($0.id.lowercased(), $0.kind) }, uniquingKeysWith: { a, _ in a })
     }
 
     func fetchSpotInfo(spotId: String) async throws -> SpotInfo {
@@ -409,4 +464,22 @@ struct OwnerPhoto: Decodable, Identifiable, Hashable {
 struct CoverageDestination: Decodable, Identifiable, Hashable {
     let id: String
     let name: String?
+}
+
+
+/// Entrada de un negocio (spot.entry): tarifas que se pagan al llegar.
+struct EntryInfo: Codable, Equatable {
+    var charges: Bool
+    var rates: [Rate]
+    var includes: [String]
+    struct Rate: Codable, Equatable, Identifiable {
+        var id = UUID()
+        var name: String
+        var note: String?
+        var price: Double
+        enum CodingKeys: String, CodingKey { case name, note, price }
+    }
+    /// «Desde S/ 5» = la tarifa más baja mayor que cero (si todas son 0, «Gratis»).
+    var fromPrice: Double? { rates.map(\.price).filter { $0 > 0 }.min() }
+    static func money(_ v: Double) -> String { v == 0 ? "Gratis" : String(format: "S/ %.2f", v) }
 }

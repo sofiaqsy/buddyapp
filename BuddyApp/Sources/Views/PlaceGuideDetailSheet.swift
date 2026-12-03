@@ -146,7 +146,7 @@ struct PlaceGuideDetailSheet: View {
     private func openPhoto(_ url: String) {
         guard !justDragged else { return }
         zoomUrl = url
-        visorFoto = VisorFotoInicio(indice: allPhotos.firstIndex(of: url) ?? 0)
+        presentPhotoViewer { visorFoto = VisorFotoInicio(indice: allPhotos.firstIndex(of: url) ?? 0) }
     }
 
     @State private var photoPendingDeletion: GalleryPhoto? = nil
@@ -359,8 +359,7 @@ struct PlaceGuideDetailSheet: View {
             // solo (producto tocado en Inicio) no se podía cerrar deslizando.
             // Un solo cierre: la foto vuelve con zoom a su tarjeta. Antes se desvanecía
             // y además el zoom la traía de vuelta grande (Keyla, 26 Nov 2026: "feels weird").
-            PlacePhotoViewer(photos: set.photos, inicial: set.start, systemDismiss: false,
-                             zoomsBack: PhotoZoom.systemAvailable,
+            PlacePhotoViewer(photos: set.photos, inicial: set.start,
                              onShowing: { i in
                                  guard set.photos.indices.contains(i) else { return }
                                  if let id = entryFor(photo: set.photos[i]) { productShownId = id }
@@ -373,8 +372,12 @@ struct PlaceGuideDetailSheet: View {
                                  if let price = e.pres?.price { parts.append(Self.soles(price)) }
                                  if let label = e.pres?.label, !label.isEmpty { parts.append(label) }
                                  return (e.product.name, parts.isEmpty ? nil : parts.joined(separator: " · "))
+                             },
+                             sourceFrame: { i in
+                                 guard set.photos.indices.contains(i) else { return nil }
+                                 let id = entryFor(photo: set.photos[i]) ?? set.productId
+                                 return PhotoFrames.shared.source(PhotoFrames.key("product-\(id)", productZoom))
                              })
-                .photoZoomDestination(id: "product-\(productShownId ?? set.productId)", in: productZoom)
         }
         .task(id: place.id) {
             isLoadingGallery = true
@@ -391,9 +394,11 @@ struct PlaceGuideDetailSheet: View {
             PlaceFullGallerySheet(placeName: place.name, photos: allPhotos)
         }
         .fullScreenCover(item: $visorFoto) { inicio in
-            PlacePhotoViewer(photos: allPhotos, inicial: inicio.indice, systemDismiss: PhotoZoom.systemAvailable,
-                             onShowing: { i in if allPhotos.indices.contains(i) { zoomUrl = allPhotos[i] } })
-                .photoZoomDestination(id: zoomUrl ?? (allPhotos.indices.contains(inicio.indice) ? allPhotos[inicio.indice] : ""), in: photoZoom)
+            PlacePhotoViewer(photos: allPhotos, inicial: inicio.indice,
+                             onShowing: { i in if allPhotos.indices.contains(i) { zoomUrl = allPhotos[i] } },
+                             sourceFrame: { i in
+                                 allPhotos.indices.contains(i) ? PhotoFrames.shared.source(PhotoFrames.key(allPhotos[i], photoZoom)) : nil
+                             })
         }
         .fullScreenCover(item: $editingJourney) { journey in
             // publishesOnSave: acá no existe el paso posterior de "publicar el
@@ -555,6 +560,7 @@ struct PlaceGuideDetailSheet: View {
             }
         }
     }
+
 
     private func infoActionButton(_ title: String, icon: BuddyIconName, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -728,7 +734,7 @@ struct PlaceGuideDetailSheet: View {
         // Un instante para que la tarjeta exista y el visor crezca desde ella.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
             productShownId = entryId(e.product, e.pres)
-            productViewer = ProductPhotoSet(photos: all, productId: e.product.id, start: start)
+            presentPhotoViewer { productViewer = ProductPhotoSet(photos: all, productId: e.product.id, start: start) }
         }
     }
 
@@ -782,7 +788,7 @@ struct PlaceGuideDetailSheet: View {
                     let all = allProductPhotos
                     let start = cover.flatMap { c in all.firstIndex(of: c) } ?? 0
                     productShownId = entryId(p, pres)
-                    productViewer = ProductPhotoSet(photos: all, productId: p.id, start: start)
+                    presentPhotoViewer { productViewer = ProductPhotoSet(photos: all, productId: p.id, start: start) }
                 } else if editCtx != nil { Task { await openOwnerEditor(p, pres: pres) } } else { askAbout(p) }
             } label: {
                 CachedImage(urlString: cover) { img in
@@ -795,7 +801,7 @@ struct PlaceGuideDetailSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
             .buttonStyle(.plain)
-            .photoZoomSource(id: "product-\(entryId(p, pres))", in: productZoom)
+            .photoZoomSource(id: "product-\(entryId(p, pres))", in: productZoom, cornerRadius: 10)
             .accessibilityLabel(pres.map { "\(p.name), \($0.label)" } ?? p.name)
             // Guardar el producto (Yo · Guardados, migración 049). Solo visitantes.
             // Sin Guardar en la tarjeta: se guarda desde el detalle (Keyla, 2 Dic 2026).
@@ -865,7 +871,7 @@ struct PlaceGuideDetailSheet: View {
         return HStack(alignment: .top, spacing: 12) {
             // La foto abre el mismo visor de pantalla completa que las demás fotos.
             Button {
-                if !photos.isEmpty { productViewer = ProductPhotoSet(photos: photos, productId: p.id) }
+                if !photos.isEmpty { presentPhotoViewer { productViewer = ProductPhotoSet(photos: photos, productId: p.id) } }
             } label: {
                 CachedImage(urlString: p.coverUrl) { img in
                     img.resizable().scaledToFill()
@@ -877,7 +883,7 @@ struct PlaceGuideDetailSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.plain)
-            .photoZoomSource(id: "product-\(p.id)", in: productZoom)
+            .photoZoomSource(id: "product-\(p.id)", in: productZoom, cornerRadius: 12)
             .disabled(photos.isEmpty)
             .accessibilityLabel("Ver fotos de \(p.name)")
             Button { askAbout(p) } label: {
@@ -1016,7 +1022,9 @@ struct PlaceGuideDetailSheet: View {
 
             // Sin local físico no hay botón verde (Keyla, 22 Nov 2026): se pregunta
             // con la burbuja de cada producto o en Información.
-            if !actionOpensChat {
+            // Lugar turístico: sin «Cómo llegar» en ninguna ficha (Keyla, 3 Dic 2026).
+            if !actionOpensChat && !(actionTitle == "Cómo llegar"
+                && HomeRowsView.touristCategories.contains(place.categoryName ?? "")) {
             Button {
                 guard !justDragged else { return }
                 Haptic.light()
@@ -1291,7 +1299,7 @@ struct PlaceGuideDetailSheet: View {
         Color.arena.frame(width: width, height: height)
             .overlay(CachedImage(urlString: url) { img in img.resizable().scaledToFill() } placeholder: { Color.arena })
             .clipShape(RoundedRectangle(cornerRadius: radius))
-            .photoZoomSource(id: url, in: photoZoom)
+            .photoZoomSource(id: url, in: photoZoom, cornerRadius: radius)
     }
 
     private func placePhotosSection(width w: CGFloat) -> some View {
@@ -1338,8 +1346,8 @@ struct PlaceGuideDetailSheet: View {
                         let all = allProductPhotos
                         guard !all.isEmpty else { return }
                         productShownId = entryId(item.entry.product, item.entry.pres)
-                        productViewer = ProductPhotoSet(photos: all, productId: item.entry.product.id,
-                                                        start: all.firstIndex(of: item.url) ?? 0)
+                        presentPhotoViewer { productViewer = ProductPhotoSet(photos: all, productId: item.entry.product.id,
+                                                        start: all.firstIndex(of: item.url) ?? 0) }
                     } label: { photoTile(item.url, width: side, height: side, radius: 14) }
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.entry.product.name)
@@ -1429,21 +1437,21 @@ struct PlaceGuideDetailSheet: View {
                                 .overlay(CachedImage(urlString: url) { img in img.resizable().scaledToFill() }
                                          placeholder: { Rectangle().fill(Color.sandLight) })
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                                .photoZoomSource(id: url, in: photoZoom)
+                                .photoZoomSource(id: url, in: photoZoom, cornerRadius: 10)
                         }
                         .buttonStyle(.plain)
                         .id(url)
                     }
                     ForEach(galleryPhotos.filter { !ownerUrls.contains($0.url) }) { photo in
                         Button {
-                            zoomUrl = photo.url; visorFoto = VisorFotoInicio(indice: allPhotos.firstIndex(of: photo.url) ?? 0)
+                            presentPhotoViewer { zoomUrl = photo.url; visorFoto = VisorFotoInicio(indice: allPhotos.firstIndex(of: photo.url) ?? 0) }
                         } label: {
                             Color.clear.frame(width: cardSide, height: photoRowHeight)
                                 .overlay(CachedImage(urlString: photo.url) { img in
                                     img.resizable().scaledToFill()
                                 } placeholder: { Rectangle().fill(Color.sandLight) })
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                                .photoZoomSource(id: photo.url, in: photoZoom)
+                                .photoZoomSource(id: photo.url, in: photoZoom, cornerRadius: 10)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Foto del lugar")
@@ -1479,7 +1487,7 @@ struct PlaceGuideDetailSheet: View {
                         ForEach(galleryPhotos) { photo in
                             Button {
                                 guard !justDragged else { return }
-                                zoomUrl = photo.url; visorFoto = VisorFotoInicio(indice: allPhotos.firstIndex(of: photo.url) ?? 0)
+                                presentPhotoViewer { zoomUrl = photo.url; visorFoto = VisorFotoInicio(indice: allPhotos.firstIndex(of: photo.url) ?? 0) }
                             } label: {
                                 CachedImage(urlString: photo.url) { img in
                                     img.resizable().scaledToFill()
@@ -1488,7 +1496,7 @@ struct PlaceGuideDetailSheet: View {
                                 }
                                 .frame(width: cardSide, height: photoRowHeight)
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                                .photoZoomSource(id: photo.url, in: photoZoom)
+                                .photoZoomSource(id: photo.url, in: photoZoom, cornerRadius: 10)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Foto del lugar")
@@ -1629,3 +1637,4 @@ struct PlaceGuideDetailSheet: View {
         .padding(.horizontal, 40)
     }
 }
+

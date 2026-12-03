@@ -1575,15 +1575,12 @@ struct BusinessInboxView: View {
         if let u = c.unread { return u }
         return BizPending.pending([c], asBusiness: business != nil)
     }
-    private func isService(_ c: BizConversation) -> Bool { HomeRowsView.isServiceCategory(c.category ?? "") }
 
     private var filtered: [BizConversation] {
         let q = query.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).trimmingCharacters(in: .whitespaces)
         return items.filter { c in
             switch filter {
             case "sinleer": if unreadCount(c) == 0 { return false }
-            case "negocios": if isService(c) { return false }
-            case "servicios": if !isService(c) { return false }
             default: break
             }
             guard !q.isEmpty else { return true }
@@ -1610,9 +1607,8 @@ struct BusinessInboxView: View {
 
     private var filterChips: some View {
         let unreadTotal = items.reduce(0) { $0 + (unreadCount($1) > 0 ? 1 : 0) }
-        let opts: [(String, String)] = business == nil
-            ? [("todas", "Todas"), ("sinleer", "Sin leer"), ("negocios", "Negocios"), ("servicios", "Servicios")]
-            : [("todas", "Todas"), ("sinleer", "Sin leer")]
+        // Solo Todas y Sin leer (Keyla, 3 Dic 2026: se quitaron Negocios y Servicios).
+        let opts: [(String, String)] = [("todas", "Todas"), ("sinleer", "Sin leer")]
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(opts, id: \.0) { key, label in
@@ -1681,6 +1677,11 @@ struct BusinessInboxView: View {
         .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])).foregroundStyle(Color(red: 0xCF/255, green: 0xCD/255, blue: 0xC4/255)))
+        // Tocar el aviso lleva a Inicio, a la sección Negocios (Keyla, 3 Dic 2026).
+        .contentShape(Rectangle())
+        .onTapGesture { AppRouter.shared.openInicioNegocios() }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Abre Negocios en Inicio")
     }
 
     private func empty(icon: String, title: String, text: String) -> some View {

@@ -31,6 +31,8 @@ struct TripCommentsView: View {
     @State private var text = ""
     @State private var replyTo: APIClient.TripComment? = nil
     @State private var sending = false
+    /// Tocar la foto o el nombre del autor abre su perfil (Keyla, 3 Dic 2026).
+    @State private var openAuthorProfile = false
     @State private var error: String? = nil
     @State private var reporting: APIClient.TripComment? = nil
     @State private var blocking: APIClient.TripComment? = nil
@@ -41,6 +43,9 @@ struct TripCommentsView: View {
 
     private var author: String { (journey.users?.fullName ?? authorName ?? "Viajero").capitalized }
     private var avatarURL: String? { journey.users?.avatarUrl ?? authorAvatar }
+    /// El autor; también el tuyo: tu perfil se abre en modo vista, como lo ven
+    /// los demás (Keyla, 3 Dic 2026). nil cuando la publicación no trae autor.
+    private var authorProfileId: String? { journey.users?.id ?? journey.userId }
     private var place: String { journey.destination?.name ?? journey.place?.name ?? "" }
 
     /// Comentarios con sus respuestas debajo.
@@ -83,6 +88,8 @@ struct TripCommentsView: View {
 
     // MARK: Publicación (pantalla completa, empujada)
     @State private var showViewer = false
+    /// Dónde está cada foto del post: el visor crece desde ella y vuelve a ella.
+    @State private var photoFrames = PhotoFrames()
     @ObservedObject private var reactions = TripReactionStore.shared
     private static let fondo = Color.lienzo
     @State private var photoPage = 0
@@ -120,7 +127,13 @@ struct TripCommentsView: View {
         .hidesBuddyTabBar()
         .task { await load() }
         .onChange(of: items.count) { _, n in onCount?(n) }
-        .fullScreenCover(isPresented: $showViewer) { StoryViewerSheet(journey: journey) }
+        .fullScreenCover(isPresented: $showViewer) {
+            var v = StoryViewerSheet(journeys: [journey], start: journey, systemDismiss: false,
+                                     sourceFrame: { _, url in url.flatMap { photoFrames.source("post|\($0)") } })
+            let _ = (v.startPhoto = photoPage)
+            let _ = (v.landingChrome = AnyView(postTopBar))
+            v
+        }
         .navigationDestination(item: $openSpot) { card in PlaceDestination(card: card) }
         .modifier(dialogs)
     }
@@ -132,16 +145,30 @@ struct TripCommentsView: View {
                     .frame(width: 44, height: 44).background(Color.white, in: Circle())
             }
             .accessibilityLabel("Volver a Comunidad")
-            Circle().fill(Color.paleSage).frame(width: 40, height: 40)
-                .overlay(CachedImage(urlString: avatarURL) { img in
-                    img.resizable().scaledToFill().frame(width: 40, height: 40).clipShape(Circle())
-                } placeholder: { Text(String(author.prefix(1))).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.brand) })
-            VStack(alignment: .leading, spacing: 1) {
-                Text(author).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
-                Text([place, RelativeAgo.text(journey.createdAt)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
+            Button { openAuthorProfile = true } label: {
+                HStack(spacing: 10) {
+                    Circle().fill(Color.paleSage).frame(width: 40, height: 40)
+                        .overlay(CachedImage(urlString: avatarURL) { img in
+                            img.resizable().scaledToFill().frame(width: 40, height: 40).clipShape(Circle())
+                        } placeholder: { Text(String(author.prefix(1))).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.brand) })
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(author).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
+                        Text([place, RelativeAgo.text(journey.createdAt)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
             }
-            Spacer(minLength: 4)
+            .buttonStyle(.plain)
+            .allowsHitTesting(authorProfileId != nil)
+            .accessibilityHint("Abre el perfil")
+            .navigationDestination(isPresented: $openAuthorProfile) {
+                if let id = authorProfileId {
+                    TravelerProfileView(travelerId: id, previewName: journey.users?.fullName ?? authorName,
+                                        previewAvatarUrl: avatarURL)
+                }
+            }
             if let uid = journey.users?.id ?? journey.userId,
                uid.lowercased() != Session.travelerId?.lowercased() {
                 FollowButton(travelerId: uid)
@@ -163,7 +190,7 @@ struct TripCommentsView: View {
         return VStack(spacing: 10) {
             TabView(selection: $photoPage) {
                 ForEach(Array(photos.enumerated()), id: \.offset) { i, url in
-                    Button { Haptic.light(); showViewer = true } label: { photoSlide(url) }
+                    Button { Haptic.light(); presentPhotoViewer { showViewer = true } } label: { photoSlide(url) }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Ver foto en pantalla completa")
                         .tag(i)
@@ -198,6 +225,7 @@ struct TripCommentsView: View {
             }
             .overlay {
                 CachedImage(urlString: url) { img in img.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
+                    .photoFrame("post|\(url)", in: photoFrames, fit: true)
             }
             .frame(height: 470).clipped()
     }

@@ -12,6 +12,7 @@ import Foundation
 // newMessage         → openChatForMatch(id) + switchToTab(.conexiones)
 // buddyApproved      → openBuddyProfile  + switchToTab(.yo)
 // firstHelpCompleted → switchToTab(.conexiones)
+// newFollower        → openTravelerProfile(follower_id) en Comunidad
 // ─────────────────────────────────────────────────────────────────────────────
 
 enum NotificationRouter {
@@ -49,6 +50,14 @@ enum NotificationRouter {
         case .tripLiked:
             // Tus trips publicados están en Yo.
             switchTab(.yo)
+
+        case .newFollower:
+            // El perfil de quien te sigue, en Comunidad (allí viven los perfiles).
+            if let id = userInfo["follower_id"] as? String {
+                AppRouter.shared.openTravelerProfile(id: id)
+            } else {
+                switchTab(.trips)
+            }
         }
     }
 

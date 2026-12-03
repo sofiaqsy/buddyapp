@@ -35,6 +35,10 @@ enum NotificationType: String {
     /// Priority: Low — máximo uno por persona y trip cada 24 h (servidor).
     case tripLiked          = "trip_liked"
 
+    /// Alguien empezó a seguirte (Keyla, 3 Dic 2026). Abre su perfil en Comunidad.
+    /// Priority: Low — máximo uno por persona cada 24 h (servidor).
+    case newFollower        = "new_follower"
+
     init?(userInfo: [AnyHashable: Any]) {
         guard let raw = userInfo["type"] as? String else { return nil }
         self.init(rawValue: raw)

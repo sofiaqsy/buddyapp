@@ -23,6 +23,7 @@ struct TravelerProfileView: View {
     @State private var isLoadingMore = false
     @State private var selectedStory: APIJourney? = nil
     @State private var loadedOnce = false
+    @State private var showAllShares = false
     @Namespace private var photoZoom
     @State private var zoomId: String? = nil
     @State private var openPlace: APIPlaceCard? = nil
@@ -43,6 +44,8 @@ struct TravelerProfileView: View {
                     } else if failed && user == nil {
                         retry
                     } else {
+                        ProfileTopCategoriesRow(title: "Lo que más recomienda", shares: shares)
+                            .padding(.horizontal, Spacing.edge)
                         if !shares.isEmpty { sharesSection }
                         if !trips.isEmpty { tripsSection }
                         if shares.isEmpty && trips.isEmpty { emptyState }
@@ -57,6 +60,8 @@ struct TravelerProfileView: View {
             .navigationBarTitleDisplayMode(.inline)
             // Sin el «Back» del sistema en inglés: solo la flecha (y el gesto de volver sigue).
             .toolbarRole(.editor)
+            // Pantalla interior: sin la barra de pestañas, desde cualquier entrada (3 Dic 2026).
+            .hidesBuddyTabBar()
             // Estándar de publicaciones (Keyla, 1 Dic 2026): todo trip abre Publicación.
             .navigationDestination(item: Binding(
                 get: { selectedStory.map { TripPostRoute(journey: $0) } },
@@ -64,6 +69,9 @@ struct TravelerProfileView: View {
                 TripCommentsView(journey: r.journey, post: true)
             }
             .navigationDestination(item: $openPlace) { PlaceDestination(card: $0) }
+            .navigationDestination(isPresented: $showAllShares) {
+                MySharesView(travelerId: travelerId, onOpen: { openPlace = $0 }, isMine: false)
+            }
             // Una sola vez: volver de un lugar o una foto no recarga el perfil ni
             // mueve lo que se estaba viendo (Keyla, 21 Nov 2026).
             .task {
@@ -75,47 +83,18 @@ struct TravelerProfileView: View {
 
     // MARK: – Cabecera
 
+    /// Mismo encabezado que Yo · Tu perfil (Keyla, 3 Dic 2026): foto (se abre en
+    /// grande), nombre, desde cuándo viaja y, donde Yo tiene Editar, Seguir.
     private var header: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            HStack(spacing: Spacing.md) {
-                // Igual que la cabecera de Yo: avatar grande sobre pale sage.
-                Circle().fill(Color.paleSage).frame(width: 88, height: 88)
-                    .overlay {
-                        CachedImage(urlString: user?.avatarUrl ?? previewAvatarUrl) { img in
-                            img.resizable().scaledToFill().frame(width: 88, height: 88).clipShape(Circle())
-                        } placeholder: {
-                            Text(String(displayName.prefix(1)).uppercased())
-                                .font(.system(size: 34, weight: .semibold))
-                                .foregroundStyle(Color.brand)
-                        }
-                    }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(displayName)
-                        .font(.system(.title2).weight(.bold))
-                        .foregroundStyle(Color.ink)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.85)
-                    if let sub = subtitleLine {
-                        Text(sub)
-                            .font(BT.caption1)
-                            .foregroundStyle(Color.inkMuted)
-                    }
-                    // Seguir (Comunidad · «Personas que sigo», Keyla 1 Dic 2026).
-                    // No en el propio perfil ni para invitados.
-                    if Session.isVerified, travelerId.lowercased() != Session.travelerId?.lowercased() {
-                        FollowButton(travelerId: travelerId).padding(.top, 6)
-                    }
+        ProfileIdentityHeader(avatarUrl: user?.avatarUrl ?? previewAvatarUrl,
+                              name: displayName,
+                              subtitle: subtitleLine) {
+            HStack(spacing: 6) {
+                if let bio = user?.bio, !bio.isEmpty { ProfileStatusPill(text: bio) }
+                // No en el propio perfil ni para invitados.
+                if Session.isVerified, travelerId.lowercased() != Session.travelerId?.lowercased() {
+                    FollowButton(travelerId: travelerId, compact: true)
                 }
-                Spacer(minLength: 0)
-            }
-            if let bio = user?.bio, !bio.isEmpty {
-                // Texto plano, sin tarjeta: en un perfil ajeno no se edita y una
-                // tarjeta blanca parecía un campo para escribir (Keyla, 20 Nov 2026).
-                Text(bio)
-                    .font(BT.callout)
-                    .foregroundStyle(Color.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(.horizontal, Spacing.edge)
@@ -129,35 +108,40 @@ struct TravelerProfileView: View {
             return parts.joined(separator: " · ")
         }
         if let since = user?.memberSince {
-            return "Viaja con Buddy desde \(BuddyFormat.monthYear.string(from: since))"
+            return "Viajando desde \(BuddyFormat.monthYear.string(from: since))"
         }
         return nil
     }
 
     // MARK: – Secciones
 
+    /// Como «Lugares que recomiendas» en Yo, sin la tarjeta Recomendar.
     private var sharesSection: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            SectionTitle(title: "Lugares que recomienda", count: shares.count)
-                .padding(.horizontal, Spacing.edge)
+        VStack(alignment: .leading, spacing: Spacing.md) {
+            ProfileSectionHeader(eyebrow: "RECOMENDACIONES", title: "Lugares que recomienda") {
+                if shares.count > 1 {
+                    Button { showAllShares = true } label: { ProfileSeeAllPill(count: shares.count) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Ver los \(shares.count) lugares que recomienda")
+                }
+            }
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
                     ForEach(shares) { place in
-                        // Abre el lugar, como en Yo.
-                        NearbyPlaceCard(place: place, subtitleOverride: place.photoLabel) {
-                            openPlace = place
-                        }
+                        Button { openPlace = place } label: { RecommendedPlaceTile(card: place, width: 168) }
+                            .buttonStyle(.plain)
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Spacing.edge)
             }
         }
     }
 
+    /// La misma grilla de fotos que Yo.
     private var tripsSection: some View {
-        VStack(alignment: .leading, spacing: Spacing.lg) {
-            SectionTitle(title: "Publicaciones", count: trips.count)
-                .padding(.horizontal, Spacing.edge)
+        VStack(alignment: .leading, spacing: Spacing.md) {
+            ProfileSectionHeader(title: "Fotos") { EmptyView() }
             ProfileTripsGrid(journeys: trips, hasMore: tripsHasMore,
                              onTap: { zoomId = $0.id; selectedStory = $0 },
                              onReachEnd: { Task { await loadMoreTrips() } },

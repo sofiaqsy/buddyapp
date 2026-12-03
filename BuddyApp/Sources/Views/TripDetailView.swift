@@ -301,7 +301,7 @@ struct TripDetailView: View {
             ZStack(alignment: .bottom) {
                 mapView
                     .ignoresSafeArea()
-                    .navigationDestination(item: $businessPage) { BusinessPageView(card: $0) }
+                    .navigationDestination(item: $businessPage) { PlaceDestination(card: $0) }
 
                 backAndShareBar
                     .padding(.top, geo.safeAreaInsets.top + 8)
@@ -1329,11 +1329,11 @@ struct PlaceFullGallerySheet: View {
                             .clipped()
                             .contentShape(Rectangle())
                             .photoZoomSource(id: i, in: photoZoom)
-                            .onTapGesture { zoomIndex = i; visorFoto = VisorFotoInicio(indice: i) }
+                            .onTapGesture { presentPhotoViewer { zoomIndex = i; visorFoto = VisorFotoInicio(indice: i) } }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel("Foto \(i + 1) de \(photos.count)")
                             .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { zoomIndex = i; visorFoto = VisorFotoInicio(indice: i) }
+                            .accessibilityAction { presentPhotoViewer { zoomIndex = i; visorFoto = VisorFotoInicio(indice: i) } }
                     }
                 }
             }
@@ -1346,9 +1346,9 @@ struct PlaceFullGallerySheet: View {
             }
         }
         .fullScreenCover(item: $visorFoto) { inicio in
-            PlacePhotoViewer(photos: photos, inicial: inicio.indice, systemDismiss: PhotoZoom.systemAvailable,
-                             onShowing: { zoomIndex = $0 })
-                .photoZoomDestination(id: zoomIndex, in: photoZoom)
+            PlacePhotoViewer(photos: photos, inicial: inicio.indice,
+                             onShowing: { zoomIndex = $0 },
+                             sourceFrame: { PhotoFrames.shared.source(PhotoFrames.key($0, photoZoom)) })
         }
     }
 }
@@ -1386,9 +1386,27 @@ struct PlacePhotoViewer: View {
     var caption: ((Int) -> (title: String, detail: String?)?)? = nil
     /// Arrastre propio, pero al cerrar vuelve con zoom a la miniatura.
     var zoomsBack = false
+    /// Dónde está en pantalla la foto de origen de cada página (Keyla, 3 Dic 2026):
+    /// el visor crece desde ella y, al cerrar, la foto vuela de vuelta a su lugar.
+    var sourceFrame: ((Int) -> PhotoSource?)? = nil
+    /// Botones fijos de la página de origen: se ven encima de la foto que vuela.
+    var landingChrome: AnyView? = nil
+
+    /// Estados del vuelo compartido (Keyla, 3 Dic 2026, "como Facebook"):
+    /// opening → presented (⇄ arrastre) → closing. Sin toques fuera de presented.
+    private enum Phase { case opening, presented, closing }
+    @State private var phase: Phase
+    /// La única copia que vuela: marco, radio y la imagen ya cargada.
+    @State private var flightRect: CGRect = .zero
+    @State private var flightRadius: CGFloat = 0
+    @State private var flightImage: UIImage?
+    @State private var flightSource: PhotoSource?
 
     init(photos: [String], inicial: Int, systemDismiss: Bool = false, zoomsBack: Bool = false, onShowing: @escaping (Int) -> Void = { _ in },
-         caption: ((Int) -> (title: String, detail: String?)?)? = nil) {
+         caption: ((Int) -> (title: String, detail: String?)?)? = nil, sourceFrame: ((Int) -> PhotoSource?)? = nil, landingChrome: AnyView? = nil) {
+        self.sourceFrame = sourceFrame
+        self.landingChrome = landingChrome
+        _phase = State(initialValue: sourceFrame == nil ? .presented : .opening)
         self.zoomsBack = zoomsBack
         self.photos = photos
         self.inicial = inicial
@@ -1398,9 +1416,50 @@ struct PlacePhotoViewer: View {
         _current = State(initialValue: photos.indices.contains(inicial) ? inicial : 0)
     }
 
-    private var backdrop: Double { fading ? 0 : PhotoDismissPhysics.backdrop(forDrag: drag.height) }
+    private var flying: Bool { phase != .presented && flightImage != nil }
+    @State private var backdropLevel: Double = 1
+    private var backdrop: Double { fading ? 0 : backdropLevel * PhotoDismissPhysics.backdrop(forDrag: drag.height) }
+
+    private func image(at n: Int) -> UIImage? {
+        guard photos.indices.contains(n), let u = URL(string: photos[n]) else { return nil }
+        return ImageCache.shared.get(u)
+    }
+    private func viewerRect(_ img: UIImage) -> CGRect { PhotoGeometry.viewerRect(img) }
+    private func currentRect(_ img: UIImage) -> CGRect { PhotoGeometry.draggedRect(img, drag: drag, scale: shrink) }
+    private var springOpen: Animation { PhotoFlight.open }
+    private var springClose: Animation { PhotoFlight.close }
+
+    @ViewBuilder private var flightLayer: some View {
+        if flying, let img = flightImage { PhotoFlightLayer(image: img, rect: flightRect, radius: flightRadius) }
+    }
+
+    private func open() async {
+        guard phase == .opening else { return }
+        guard let src = sourceFrame?(current), let img = image(at: current) else {
+            // Sin original en pantalla o sin imagen cargada: aparece con un fundido.
+            backdropLevel = 0
+            phase = .presented
+            withAnimation(.easeOut(duration: 0.2)) { backdropLevel = 1 }
+            return
+        }
+        flightSource = src
+        flightImage = img
+        flightRect = src.imageRect(aspect: img.size.width / max(img.size.height, 1))
+        flightRadius = src.cornerRadius
+        backdropLevel = 0
+        src.store.hidden = src.key
+        // Un cuadro encima del original antes de crecer: sin salto.
+        try? await Task.sleep(for: .milliseconds(16))
+        withAnimation(springOpen, completionCriteria: .removed) {
+            flightRect = viewerRect(img)
+            flightRadius = 0
+            backdropLevel = 1
+        } completion: {
+            phase = .presented
+        }
+    }
     private var shrink: CGFloat { PhotoDismissPhysics.scale(forDrag: drag.height) }
-    private var chrome: Double { zoomed || fading ? 0 : max(0, 1 - Double(max(drag.height, 0)) / 150) }
+    private var chrome: Double { zoomed || fading || phase != .presented ? 0 : max(0, 1 - Double(max(drag.height, 0)) / 150) }
 
     private var overlayBars: some View {
         VStack(spacing: 0) {
@@ -1422,12 +1481,25 @@ struct PlacePhotoViewer: View {
         ZStack {
             Color.black.opacity(backdrop).ignoresSafeArea()
             pager.offset(drag).scaleEffect(shrink)
+                .opacity(phase == .presented || flightImage == nil ? 1 : 0)
+            flightLayer
+            // Los botones de la página aparecen mientras la foto aterriza (Keyla, 3 Dic 2026).
+            if phase != .presented { PhotoLandingChrome(chrome: landingChrome, visibility: 1 - backdropLevel) }
             overlayBars
         }
-        .statusBarHidden()
+        .allowsHitTesting(phase == .presented)
+        .task { await open() }
+        .onDisappear { flightSource?.store.hidden = nil }
+        .statusBarHidden(phase != .closing)
         .presentationBackground(.clear)
         .simultaneousGesture(closeDrag)
-        .onChange(of: current) { _, n in prefetchAround(n); onShowing(n) }
+        .onChange(of: current) { _, n in
+            prefetchAround(n); onShowing(n)
+            // Se oculta el original de la foto que se ve ahora (vuelve a SU lugar).
+            if let store = flightSource?.store ?? sourceFrame?(n)?.store {
+                store.hidden = sourceFrame?(n)?.key
+            }
+        }
         .accessibilityAction(named: "Siguiente foto") { step(1) }
         .accessibilityAction(named: "Foto anterior") { step(-1) }
     }
@@ -1438,6 +1510,9 @@ struct PlacePhotoViewer: View {
                 ZoomablePhoto(urlString: url,
                               onZoomChange: { zoomed = $0 },
                               onTap: { x in step(x < 0.5 ? -1 : 1) })
+                // Toda la pantalla, igual que el vuelo (PhotoGeometry.viewerRect): con el
+                // área segura la foto quedaba 14 pt más abajo y saltaba al aterrizar (3 Dic 2026).
+                .ignoresSafeArea()
                 .tag(i)
             }
         }
@@ -1467,6 +1542,35 @@ struct PlacePhotoViewer: View {
     private func closeSmoothly() {
         // Con miniatura de origen: la transición de zoom lleva la foto desde
         // donde está el dedo hasta su miniatura, sin bajar primero (Keyla, 25 Nov 2026).
+        // La foto vuela de vuelta a su miniatura, desde donde la dejó el dedo.
+        guard phase == .presented else { return }
+        if !zoomed, let src = sourceFrame?(current), let img = image(at: current) {
+            phase = .closing
+            flightSource = src
+            src.store.hidden = src.key
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) {
+                flightImage = img
+                flightRect = currentRect(img)      // desde donde soltó el dedo
+                flightRadius = 0
+                backdropLevel = PhotoDismissPhysics.backdrop(forDrag: drag.height)
+                drag = .zero
+            }
+            withAnimation(springClose, completionCriteria: .removed) {
+                flightRect = src.imageRect(aspect: img.size.width / max(img.size.height, 1))
+                flightRadius = src.cornerRadius
+                backdropLevel = 0
+            } completion: {
+                // Aterrizó justo encima: se muestra el original y se quita el visor en el mismo cuadro.
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) {
+                    src.store.hidden = nil
+                    dismiss()
+                }
+            }
+            return
+        }
+        flightSource?.store.hidden = nil
         if systemDismiss || zoomsBack { dismiss(); return }
         withAnimation(.easeOut(duration: 0.22)) { drag.height += 260; fading = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
@@ -1690,7 +1794,7 @@ struct BusinessChatView: View {
             .background(ConexionesStyle.fondo.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(item: $productRoute) { r in ProductDetailView(route: r) }
-            .navigationDestination(item: $businessCard) { c in BusinessPageView(card: c) }
+            .navigationDestination(item: $businessCard) { c in PlaceDestination(card: c) }
             .navigationDestination(isPresented: $showProfile) {
                 if let travelerId { TravelerProfileView(travelerId: travelerId, previewName: target.title) }
             }
@@ -1698,12 +1802,11 @@ struct BusinessChatView: View {
             // deslizar hacia abajo cierra (Keyla, 25 Nov 2026).
             .fullScreenCover(item: Binding(get: { cardPhoto.flatMap { c in c.imageUrl.map { PhotoURL(url: $0, card: c) } } },
                                            set: { if $0 == nil { cardPhoto = nil } })) { p in
-                PlacePhotoViewer(photos: [p.url], inicial: 0, systemDismiss: false, zoomsBack: PhotoZoom.systemAvailable, caption: { _ in
+                // Crece desde la miniatura de la tarjeta y vuelve a ella al cerrar.
+                PlacePhotoViewer(photos: [p.url], inicial: 0, caption: { _ in
                     let detail = [p.card.price, p.card.subtitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                     return (p.card.title, detail.isEmpty ? nil : detail)
-                })
-                // Crece desde la miniatura de la tarjeta y vuelve a ella al cerrar.
-                .photoZoomDestination(id: p.url, in: cardZoom)
+                }, sourceFrame: { _ in PhotoFrames.shared.source(PhotoFrames.key(p.url, cardZoom)) })
             }
             .alert(side == "traveler" ? "¿Bloquear a este negocio?" : "¿Bloquear a esta persona?", isPresented: $confirmBlock) {
                 Button("Cancelar", role: .cancel) {}
@@ -1807,7 +1910,7 @@ struct BusinessChatView: View {
                 }
             }
             .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 12))
-            .photoZoomSource(id: c.imageUrl ?? "", in: cardZoom)
+            .photoZoomSource(id: c.imageUrl ?? "", in: cardZoom, cornerRadius: 12)
             VStack(alignment: .leading, spacing: 2) {
                 Text(c.kind == "product" ? "PREGUNTAS SOBRE" : "CONSULTA SOBRE").buddyFont(10, .bold).tracking(1)
                     .foregroundStyle(Color.terracota600)
@@ -1836,7 +1939,7 @@ struct BusinessChatView: View {
         .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
         .shadow(color: .black.opacity(0.06), radius: 5, y: 2)
         .contentShape(RoundedRectangle(cornerRadius: 18))
-        .onTapGesture { if c.imageUrl != nil { cardPhoto = c } }
+        .onTapGesture { if c.imageUrl != nil { presentPhotoViewer { cardPhoto = c } } }
         .accessibilityAddTraits(c.imageUrl == nil ? [] : .isButton)
     }
 
@@ -2002,7 +2105,7 @@ struct BusinessChatView: View {
             .background(Color.paleSage)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .contentShape(RoundedRectangle(cornerRadius: 10))
-            .photoZoomSource(id: c.imageUrl ?? "", in: cardZoom)
+            .photoZoomSource(id: c.imageUrl ?? "", in: cardZoom, cornerRadius: 10)
             VStack(alignment: .leading, spacing: 2) {
                 Text(c.kind == "product" ? (target.draft == nil ? "Pregunta sobre este producto" : (target.autoSend ? "Tu solicitud" : "Tu pedido")) : "Consulta sobre este lugar")
                     .font(BT.caption1).foregroundStyle(Color.inkMuted)
@@ -2019,7 +2122,7 @@ struct BusinessChatView: View {
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.hairline, lineWidth: 1))
         // Toda la tarjeta abre la foto a pantalla completa (Keyla, 25 Nov 2026).
         .contentShape(RoundedRectangle(cornerRadius: 14))
-        .onTapGesture { if c.imageUrl != nil { cardPhoto = c } }
+        .onTapGesture { if c.imageUrl != nil { presentPhotoViewer { cardPhoto = c } } }
         .accessibilityAddTraits(c.imageUrl == nil ? [] : .isButton)
     }
 

@@ -232,3 +232,49 @@ struct ListadoCard: View {
         }
     }
 }
+
+/// El mapa del listado con UN lugar ya elegido: pin naranja con nombre y su tarjeta abajo.
+/// Lo abre el mapa pequeño de «Cómo llegar» en la ficha (Keyla, 3 Dic 2026).
+struct PlaceFocusMapScreen: View {
+    let card: APIPlaceCard
+    let onOpenPage: () -> Void
+    @State private var camera: MapCameraPosition
+    @State private var selectedId: String?
+
+    init(card: APIPlaceCard, onOpenPage: @escaping () -> Void) {
+        self.card = card
+        self.onOpenPage = onOpenPage
+        let c = CLLocationCoordinate2D(latitude: card.lat ?? 0, longitude: card.lng ?? 0)
+        _camera = State(initialValue: .region(MKCoordinateRegion(center: c, latitudinalMeters: 900, longitudinalMeters: 900)))
+        _selectedId = State(initialValue: card.id)
+    }
+
+    var body: some View {
+        BuddyMap(
+            camera: $camera,
+            pins: [BuddyMapPin(id: card.id, coordinate: CLLocationCoordinate2D(latitude: card.lat ?? 0, longitude: card.lng ?? 0),
+                               accessibilityLabel: card.name, anchor: .bottom) { selected in
+                BuddyDropPin(symbol: CategoryIcon.symbol(for: card.category ?? ""), selected: selected, label: card.name)
+            }],
+            selectedId: selectedId,
+            onTapPin: { id in Haptic.select(); selectedId = selectedId == id ? nil : id },
+            onTapEmpty: { selectedId = nil }
+        )
+        .ignoresSafeArea()
+        .overlay(alignment: .topLeading) {
+            CircleBackButton(action: onOpenPage)
+                .background(Color.white, in: Circle())
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                .padding(.leading, Spacing.edge).padding(.top, 8)
+        }
+        .overlay(alignment: .bottom) {
+            if selectedId != nil {
+                Button(action: onOpenPage) { BusinessRow(card: card).background(Color.white, in: RoundedRectangle(cornerRadius: 18)) }
+                    .buttonStyle(.pressable)
+                    .padding(Spacing.edge)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: selectedId)
+    }
+}
