@@ -10,6 +10,20 @@ private func plainDistance(_ card: APIPlaceCard) -> String? {
     HomePlaceCard.realDistance(card)?.replacingOccurrences(of: "A ", with: "")
 }
 
+/// Una opción del selector «Tu destino» (Keyla, 2 Dic 2026).
+struct HomeDestinationOption: Identifiable {
+    let id: String
+    let title: String
+    let selected: Bool
+    let select: () -> Void
+}
+
+/// Destino elegido en Inicio: Villa Rica por defecto, o la ciudad donde está el usuario.
+@MainActor final class HomeOriginChoice: ObservableObject {
+    static let shared = HomeOriginChoice()
+    @Published var useMyCity = false
+}
+
 /// Encabezado verde: logo, píldora de ubicación, «Tu destino», nombre, frase y buscador.
 struct HomeHeader<Search: View>: View {
     let topInset: CGFloat
@@ -17,7 +31,22 @@ struct HomeHeader<Search: View>: View {
     let slogan: String?
     let locationLabel: String
     let onTapLocation: () -> Void
+    /// Opciones del selector de destino (Villa Rica + la ciudad del usuario). Vacío: botón simple.
+    var destinationOptions: [HomeDestinationOption] = []
     @ViewBuilder let search: () -> Search
+
+    private var locationPill: some View {
+        HStack(spacing: 6) {
+            BuddyIcon(name: .distancia, size: 15, color: .terracota300, duotone: false)
+            Text(locationLabel).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+        }
+        .foregroundStyle(Color.salvia100)
+        .padding(.horizontal, 11)
+        .frame(height: 34)
+        .background(Color.white.opacity(0.06), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -25,21 +54,22 @@ struct HomeHeader<Search: View>: View {
                 Image("BuddyLogoWhite").resizable().scaledToFit().frame(height: 28)
                     .accessibilityLabel("Buddy")
                 Spacer()
-                Button(action: onTapLocation) {
-                    HStack(spacing: 6) {
-                        BuddyIcon(name: .distancia, size: 15, color: .terracota300, duotone: false)
-                        Text(locationLabel).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
-                    }
-                    .foregroundStyle(Color.salvia100)
-                    .padding(.horizontal, 11)
-                    .frame(height: 34)
-                    .background(Color.white.opacity(0.06), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                if destinationOptions.isEmpty {
+                    Button(action: onTapLocation) { locationPill }
+                        .buttonStyle(.pressable)
+                        .accessibilityLabel(locationLabel)
+                        .accessibilityHint("Ubicación")
+                } else {
+                    Menu {
+                        ForEach(destinationOptions) { o in
+                            Button { Haptic.select(); o.select() } label: {
+                                if o.selected { Label(o.title, systemImage: "checkmark") } else { Text(o.title) }
+                            }
+                        }
+                    } label: { locationPill }
+                    .accessibilityLabel(locationLabel)
+                    .accessibilityHint("Elige tu destino")
                 }
-                .buttonStyle(.pressable)
-                .accessibilityLabel(locationLabel)
-                .accessibilityHint("Ubicación")
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("TU DESTINO")

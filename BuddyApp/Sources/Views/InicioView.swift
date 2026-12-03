@@ -983,8 +983,19 @@ struct InicioView: View {
 
     /// Trae el destino resuelto por id: la lista corta (fetchDestinations, 5)
     /// no siempre lo incluye y no trae el eslogan.
+    /// Lejos de Villa Rica el encabezado es Villa Rica: su eslogan también
+    /// (Keyla, 2 Dic 2026). El id sale de los lugares de Villa Rica ya cargados.
+    private var heroDestinationId: String? {
+        let far = locationService.userLocation.map { $0.distance(from: HomeRowsView.villaRicaCenter) <= Double(HomeRowsView.localRadiusMeters) } != true
+        if far {
+            return spotsStore.spots.first { ($0.destinationName ?? "").localizedCaseInsensitiveContains("Villa Rica") }?.destinationId
+                ?? resolvedLocation?.destinationId
+        }
+        return resolvedLocation?.destinationId
+    }
+
     private func loadHeroCover() async {
-        guard let id = resolvedLocation?.destinationId, heroDestination?.id != id else { return }
+        guard let id = heroDestinationId, heroDestination?.id != id else { return }
         if let dest = try? await APIClient.shared.fetchDestination(id: id) {
             heroDestination = dest
         }
@@ -1010,7 +1021,7 @@ struct InicioView: View {
             heroSlogan: heroDestination?.slogan
         )
         .padding(.horizontal, -Spacing.edge)
-        .task(id: resolvedLocation?.destinationId) { await loadHeroCover() }
+        .task(id: heroDestinationId) { await loadHeroCover() }
     }
 
     @ViewBuilder private func stringDestination(route: String) -> some View {
@@ -3363,13 +3374,22 @@ struct HomeRowsView: View {
         guard let u = LocationService.current?.userLocation else { return false }
         return u.distance(from: Self.villaRicaCenter) <= Double(Self.localRadiusMeters)
     }
-    private var origin: CLLocation { userInVillaRica ? LocationService.current!.userLocation! : Self.villaRicaCenter }
+    @ObservedObject private var originChoice = HomeOriginChoice.shared
+    /// Lejos de Villa Rica y eligió su ciudad en «Tu destino» (Keyla, 2 Dic 2026):
+    /// Inicio muestra los lugares de donde está.
+    private var showingMyCity: Bool {
+        originChoice.useMyCity && LocationService.current?.userLocation != nil && !userInVillaRica
+    }
+    /// Todo se mide desde el usuario (en Villa Rica o en su ciudad elegida).
+    private var centeredOnUser: Bool { userInVillaRica || showingMyCity }
+    private var origin: CLLocation { centeredOnUser ? LocationService.current!.userLocation! : Self.villaRicaCenter }
     private var originCards: [APIPlaceCard] {
         if userInVillaRica { return cards }
+        let from = origin
         return cards.map { c -> APIPlaceCard in
             var c = c
             if let la = c.lat, let lo = c.lng {
-                c.distanceMeters = Int(Self.villaRicaCenter.distance(from: CLLocation(latitude: la, longitude: lo)))
+                c.distanceMeters = Int(from.distance(from: CLLocation(latitude: la, longitude: lo)))
             }
             return c
         }
@@ -3384,6 +3404,8 @@ struct HomeRowsView: View {
         // categoría con "A domicilio".
         let all = originCards
         let near = all.filter { $0.delivers == true || ($0.distanceMeters ?? 0) <= Self.localRadiusMeters }
+        // En su propia ciudad se muestra solo lo de allí, aunque sea poco.
+        if showingMyCity { return near }
         return near.isEmpty ? all : near
     }
 
@@ -3426,9 +3448,11 @@ struct HomeRowsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     // Encabezado verde del rediseño (Keyla, 1 Dic 2026): sin foto de portada.
-                    HomeHeader(topInset: geo.safeAreaInsets.top, placeName: placeName ?? "Villa Rica",
-                               slogan: heroSlogan, locationLabel: locationLabel,
-                               onTapLocation: tapLocationPill) { searchField }
+                    HomeHeader(topInset: geo.safeAreaInsets.top,
+                               placeName: showingMyCity ? (cityResolver.city ?? "Tu ubicación") : (placeName ?? "Villa Rica"),
+                               slogan: showingMyCity ? nil : heroSlogan, locationLabel: locationLabel,
+                               onTapLocation: tapLocationPill,
+                               destinationOptions: destinationOptions) { searchField }
                         // Al subir, una franja tapa la hora para que el contenido no se lea debajo.
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { heroScroll = $0 }
                         .id("inicioTop")
@@ -3762,6 +3786,23 @@ struct HomeRowsView: View {
         return cityResolver.city.map { "Estás en \($0)" } ?? "Tu ubicación"
     }
 
+    /// «Tu destino»: Villa Rica primero y elegido por defecto; si el usuario está en
+    /// otra ciudad, su ciudad como segunda opción (Keyla, 2 Dic 2026).
+    private var destinationOptions: [HomeDestinationOption] {
+        guard let me = LocationService.current?.userLocation, !userInVillaRica else { return [] }
+        cityResolver.resolve(me)
+        let city = cityResolver.city ?? "Tu ubicación"
+        let choice = originChoice
+        return [
+            HomeDestinationOption(id: "villarica", title: "Villa Rica", selected: !choice.useMyCity) {
+                choice.useMyCity = false
+            },
+            HomeDestinationOption(id: "mine", title: "\(city) (tu ubicación)", selected: choice.useMyCity) {
+                choice.useMyCity = true
+            }
+        ]
+    }
+
     private func tapLocationPill() {
         // Sin ubicación: pedirla. Con ubicación: el Inicio ya es de Villa Rica.
         if LocationService.current?.userLocation == nil { LocationService.current?.requestPermission() }
@@ -3813,7 +3854,7 @@ struct HomeRowsView: View {
             if !nearby.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
                     HomeSectionHeader(eyebrow: "Visita", title: "Negocios",
-                                      subtitle: userInVillaRica ? "Fincas, tostadurías y tiendas cerca de ti"
+                                      subtitle: centeredOnUser ? "Fincas, tostadurías y tiendas cerca de ti"
                                                                 : "Fincas, tostadurías y tiendas que puedes visitar",
                                       onSeeAll: { openListado(Self.nearbyRoute) })
                     VStack(spacing: 10) {
