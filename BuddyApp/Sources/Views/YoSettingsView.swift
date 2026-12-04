@@ -34,7 +34,7 @@ struct YoSettingsView: View {
                 HStack(spacing: 12) {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
-                            .frame(width: 44, height: 44).background(Color.white, in: Circle())
+                            .frame(width: 44, height: 44).background(Color.white, in: Circle()).backHitArea()
                     }
                     .accessibilityLabel("Volver al perfil")
                     Text("Ajustes").font(.system(size: 26, weight: .heavy)).foregroundStyle(Color.verde900)
@@ -262,7 +262,7 @@ struct MySharesView: View {
                 HStack(spacing: 14) {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
-                            .frame(width: 44, height: 44).background(Color.white, in: Circle())
+                            .frame(width: 44, height: 44).background(Color.white, in: Circle()).backHitArea()
                     }
                     .accessibilityLabel("Volver")
                     VStack(alignment: .leading, spacing: 2) {

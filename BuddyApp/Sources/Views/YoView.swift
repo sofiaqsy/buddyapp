@@ -2249,9 +2249,22 @@ struct CircleBackButton: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
-        .buttonStyle(GlassCircleButtonStyle())
+        .buttonStyle(BackHitAreaStyle())
         .accessibilityLabel("Atrás")
     }
+}
+
+/// El mismo círculo de 44 pt, pero el toque cuenta hasta 12 pt alrededor (68 pt):
+/// volver costaba acertar (Keyla, 4 Dic 2026). El espacio del diseño no cambia.
+struct BackHitAreaStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        GlassCircleButtonStyle().makeBody(configuration: configuration).backHitArea()
+    }
+}
+
+extension View {
+    /// Toque 12 pt más grande alrededor de un botón volver, sin cambiar su tamaño ni el diseño.
+    func backHitArea() -> some View { padding(12).contentShape(Rectangle()).padding(-12) }
 }
 
 /// Lo mismo dentro de una barra de navegación: solo el chevron (iOS lo pinta en círculo).
@@ -2260,6 +2273,7 @@ struct ToolbarBackButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "chevron.left").font(.system(size: 16, weight: .bold))
+                .frame(width: 44, height: 44).backHitArea()
         }
         .accessibilityLabel("Atrás")
     }

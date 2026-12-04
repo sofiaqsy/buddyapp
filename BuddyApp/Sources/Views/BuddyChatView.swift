@@ -330,7 +330,7 @@ struct BuddyChatView: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(Color.ink)
                         .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                        .backHitArea()
                 }
                 .buttonStyle(.pressable)
                 .padding(.leading, -10)   // mantiene el glifo cerca del borde pese al target 44

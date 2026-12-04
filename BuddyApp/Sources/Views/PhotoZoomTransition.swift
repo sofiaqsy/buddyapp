@@ -194,3 +194,18 @@ struct PhotoFlightLayer: View {
             .allowsHitTesting(false)
     }
 }
+
+/// Fondo de la foto entera en las fichas (Keyla, 4 Dic 2026, «relleno desenfocado»):
+/// la misma foto, agrandada y desenfocada, llena el espacio que la foto entera deja libre.
+struct BlurredPhotoFill: View {
+    let url: String
+    var body: some View {
+        Color(red: 0xED/255, green: 0xED/255, blue: 0xEA/255)
+            .overlay(CachedImage(urlString: url) { img in img.resizable().scaledToFill() } placeholder: { Color.clear }
+                .blur(radius: 26, opaque: true))
+            .overlay(Color.black.opacity(0.12))
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}

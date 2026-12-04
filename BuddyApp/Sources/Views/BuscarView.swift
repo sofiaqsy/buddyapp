@@ -76,6 +76,7 @@ struct BuscarView: View {
             Button { dismiss() } label: {
                 BuddyIcon(name: .atras, size: 22, duotone: false)
                     .frame(width: 44, height: 44)
+                    .backHitArea()
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Volver")

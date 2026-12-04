@@ -100,6 +100,7 @@ struct CompartirLugarSheet: View {
                         else { withAnimation { step = startsOnMap ? .map : .choose } }
                     } label: {
                         Image(systemName: "chevron.left").fontWeight(.semibold)
+                            .frame(width: 44, height: 44).backHitArea()
                     }
                     .accessibilityLabel("Atrás")
                 }
@@ -1427,7 +1428,7 @@ struct RecomendarLugarView: View {
             } label: {
                 Image(systemName: step == .lugar ? "xmark" : "chevron.left")
                     .font(.system(size: 17, weight: .bold)).foregroundStyle(Color.verde900)
-                    .frame(width: 44, height: 44).background(.white, in: Circle())
+                    .frame(width: 44, height: 44).background(.white, in: Circle()).backHitArea()
             }
             .accessibilityLabel(step == .lugar ? "Cancelar" : "Volver")
             Spacer()

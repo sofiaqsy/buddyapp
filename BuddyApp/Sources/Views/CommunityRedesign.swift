@@ -220,7 +220,7 @@ struct CommunityCityView: View {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(Color.verde900).frame(width: 44, height: 44)
-                            .background(Color.white, in: Circle())
+                            .background(Color.white, in: Circle()).backHitArea()
                     }
                     .buttonStyle(.pressable)
                     .accessibilityLabel("Volver a Comunidad")

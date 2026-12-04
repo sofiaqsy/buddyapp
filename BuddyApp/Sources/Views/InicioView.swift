@@ -2654,7 +2654,7 @@ struct StoryViewerSheet: View {
         backdropLevel = 0
         src.store.hidden = src.key
         try? await Task.sleep(for: .milliseconds(16))
-        withAnimation(PhotoFlight.open, completionCriteria: .removed) {
+        withAnimation(PhotoFlight.open, completionCriteria: .logicallyComplete) {
             flightRect = PhotoGeometry.viewerRect(img)
             flightRadius = 0
             backdropLevel = 1
@@ -2865,7 +2865,7 @@ struct StoryViewerSheet: View {
                 backdropLevel = PhotoDismissPhysics.backdrop(forDrag: drag.height)
                 drag = .zero
             }
-            withAnimation(PhotoFlight.close, completionCriteria: .removed) {
+            withAnimation(PhotoFlight.close, completionCriteria: .logicallyComplete) {
                 flightRect = src.imageRect(aspect: PhotoGeometry.aspect(img))
                 flightRadius = src.cornerRadius
                 backdropLevel = 0

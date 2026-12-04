@@ -504,7 +504,7 @@ struct TripDetailView: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Circle())
             }
-            .buttonStyle(GlassCircleButtonStyle())
+            .buttonStyle(BackHitAreaStyle())
             .accessibilityLabel("Volver")
             }
 
@@ -1450,7 +1450,7 @@ struct PlacePhotoViewer: View {
         src.store.hidden = src.key
         // Un cuadro encima del original antes de crecer: sin salto.
         try? await Task.sleep(for: .milliseconds(16))
-        withAnimation(springOpen, completionCriteria: .removed) {
+        withAnimation(springOpen, completionCriteria: .logicallyComplete) {
             flightRect = viewerRect(img)
             flightRadius = 0
             backdropLevel = 1
@@ -1556,7 +1556,7 @@ struct PlacePhotoViewer: View {
                 backdropLevel = PhotoDismissPhysics.backdrop(forDrag: drag.height)
                 drag = .zero
             }
-            withAnimation(springClose, completionCriteria: .removed) {
+            withAnimation(springClose, completionCriteria: .logicallyComplete) {
                 flightRect = src.imageRect(aspect: img.size.width / max(img.size.height, 1))
                 flightRadius = src.cornerRadius
                 backdropLevel = 0
@@ -1842,7 +1842,7 @@ struct BusinessChatView: View {
         HStack(spacing: 10) {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.left").buddyFont(18, .semibold).foregroundStyle(Color.verde900)
-                    .frame(width: 44, height: 44).background(Color.white, in: Circle())
+                    .frame(width: 44, height: 44).background(Color.white, in: Circle()).backHitArea()
             }
             .accessibilityLabel("Volver a conexiones")
             Button { if side == "business", travelerId != nil { showProfile = true } } label: {

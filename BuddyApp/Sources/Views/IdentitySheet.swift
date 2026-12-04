@@ -313,6 +313,7 @@ private struct IdentityNameStep: View {
                         .background(Color.surface).clipShape(Circle())
                         .overlay(Circle().strokeBorder(Color.border, lineWidth: 1))
                         .foregroundStyle(Color.ink)
+                        .backHitArea()
                 }
                 .buttonStyle(.plain)
                 Spacer()

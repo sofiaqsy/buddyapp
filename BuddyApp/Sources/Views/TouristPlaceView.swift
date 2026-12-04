@@ -90,7 +90,7 @@ struct TouristPlaceView: View {
         // El esqueleto va debajo de la franja de volver deslizando: tapaba el gesto.
         // Ya guardada: nunca se dibuja el esqueleto. Quitarlo al instante durante la
         // animación de entrada dejaba una copia invisible que tapaba el botón volver.
-        .overlay { if !ready && PageCache.tourist[spotId] == nil { PageLoader { dismiss() } } }
+        .overlay { if !ready && PageCache.tourist[spotId] == nil { PageLoader(tourist: true) { dismiss() } } }
         .edgeSwipeBack { dismiss() }
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
@@ -113,7 +113,8 @@ struct TouristPlaceView: View {
     /// Volver, guardar y compartir. El visor dibuja una copia que aparece al aterrizar la foto.
     private var topBar: some View {
             HStack {
-            CircleBackButton { dismiss() }
+            // Blanco como guardar y compartir: el fondo desenfocado puede ser oscuro.
+            circleButton(icon: "chevron.left", label: "Volver") { dismiss() }.backHitArea()
             Spacer()
             if Session.isVerified {
                 let saved = infoStore.info[spotId]?.savedByMe ?? false
@@ -142,11 +143,13 @@ struct TouristPlaceView: View {
                     Color.arena.tag(0)
                 } else {
                     ForEach(Array(photos.enumerated()), id: \.offset) { i, url in
-                        Color.arena
-                            .overlay(CachedImage(urlString: url) { img in img.resizable().scaledToFill() } placeholder: { Color.arena })
-                            .clipped()
+                        // Foto entera, con sus proporciones reales, como en la página del negocio (Keyla, 4 Dic 2026).
+                        CachedImage(urlString: url) { img in img.resizable().scaledToFit() } placeholder: { Color.arena }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .photoFrame("\(i)", in: heroFrames, fit: true)
+                            .padding(.top, 54).padding(.bottom, 28)   // bajo los botones y sobre la hoja que sube 28 pt
+                            .background(BlurredPhotoFill(url: url))
                             .contentShape(Rectangle())
-                            .photoFrame("\(i)", in: heroFrames)
                             .onTapGesture { presentPhotoViewer { viewerIndex = i } }
                             .tag(i)
                             .accessibilityLabel("Foto de \(card.name)")
@@ -154,7 +157,7 @@ struct TouristPlaceView: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: 330)
+            .frame(height: 430)
 
         }
         .overlay(alignment: .bottomTrailing) {

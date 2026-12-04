@@ -112,7 +112,7 @@ struct TripCanvasEditorView: View {
                         bookVM.exitEdit(canvasSize: canvasSize)
                     } label: {
                         Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
-                            .frame(width: 44, height: 44).background(.white.opacity(0.12), in: Circle())
+                            .frame(width: 44, height: 44).background(.white.opacity(0.12), in: Circle()).backHitArea()
                     }
                     .accessibilityLabel("Volver a elegir fotos")
                     Text("Página \(bookVM.currentPageIndex + 1) de \(max(1, bookVM.pages.count))")

@@ -81,7 +81,7 @@ struct CrearPublicarView: View {
         HStack(spacing: 12) {
             Button { onBack() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
-                    .frame(width: 44, height: 44).background(Color.white, in: Circle())
+                    .frame(width: 44, height: 44).background(Color.white, in: Circle()).backHitArea()
             }
             .accessibilityLabel("Volver a editar")
             VStack(alignment: .leading, spacing: 0) {

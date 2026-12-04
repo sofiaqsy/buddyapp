@@ -1712,7 +1712,7 @@ struct ProductDetailView: View {
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .photoFrame("g|\(u)", in: photoFrames, fit: true)
                                 .padding(.top, 54)
-                                .background(Color(red: 0xED/255, green: 0xED/255, blue: 0xEA/255))
+                                .background(BlurredPhotoFill(url: u))
                                 .contentShape(Rectangle())
                                 .onTapGesture { presentPhotoViewer { viewer = PhotoSet(photos: list, start: i) } }
                                 .accessibilityElement(children: .ignore)
@@ -3217,6 +3217,8 @@ struct TransportListView: View {
             }
             .background(Color.hueso.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
+            // Deslizar desde el borde vuelve a la ficha, como en el negocio y el lugar (4 Dic 2026).
+            .edgeSwipeBack { dismiss() }
             .navigationDestination(item: $detail) { r in ProductDetailView(route: r) }
             .navigationDestination(item: $reserve) { r in ServiceReserveView(route: r) }
         }
@@ -3271,8 +3273,11 @@ struct TransportListView: View {
                     Color.paleSage.aspectRatio(1, contentMode: .fit)
                         .overlay(CachedImage(urlString: cover) { img in img.resizable().scaledToFill() } placeholder: {
                             BuddyIcon(name: .eventos, size: 28)
-                        })
+                        }.allowsHitTesting(false))
                         .clipShape(RoundedRectangle(cornerRadius: 18))
+                        // El recorte no limita el toque: una foto alta tapaba el botón volver
+                        // y abría el detalle en vez de cerrar (bucle, 4 Dic 2026).
+                        .contentShape(RoundedRectangle(cornerRadius: 18))
                         .overlay(alignment: .topLeading) {
                             Text("Servicio").buddyFont(11, .bold).foregroundStyle(Color(hex: "8A3F14"))
                                 .padding(.horizontal, 8).frame(height: 24)

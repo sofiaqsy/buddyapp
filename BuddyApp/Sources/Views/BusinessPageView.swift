@@ -227,7 +227,7 @@ struct BusinessPageView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .photoFrame("g|\(u)", in: photoFrames, fit: true)
                             .padding(.top, 54)
-                            .background(gray)
+                            .background(BlurredPhotoFill(url: u))
                             .contentShape(Rectangle())
                             .onTapGesture { presentPhotoViewer { viewer = PhotoSet(photos: list, start: i) } }
                             .accessibilityElement(children: .ignore)
@@ -798,29 +798,39 @@ struct BusinessPageView: View {
 
 /// Pantalla de carga de una ficha: fondo, botón volver y el indicador al centro.
 struct PageLoader: View {
+    /// true en el lugar turístico: la hoja sube 28 pt sobre la foto, como la página real.
+    var tourist = false
     let onBack: () -> Void
     var body: some View {
-        // Esqueleto con la forma de la ficha (Keyla, 3 Dic 2026): foto, título, datos y texto.
+        // Esqueleto con la forma de cada ficha (Keyla, 3 y 4 Dic 2026): la foto entera mide
+        // 430 pt como la galería real; debajo, las mismas secciones que la página.
         VStack(alignment: .leading, spacing: 0) {
-            SkeletonBox().frame(height: 300)
+            SkeletonBox().frame(height: 430)
+                .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: tourist ? 0 : 28, bottomTrailingRadius: tourist ? 0 : 28))
             VStack(alignment: .leading, spacing: 14) {
                 SkeletonBox(cornerRadius: 4).frame(width: 150, height: 12)
                 SkeletonBox(cornerRadius: 8).frame(width: 250, height: 32)
                 SkeletonBox(cornerRadius: 4).frame(width: 210, height: 14)
-                SkeletonBox(cornerRadius: 4).frame(width: 130, height: 14)
-                VStack(spacing: 10) {
-                    HStack(spacing: 10) { tile; tile }
-                    HStack(spacing: 10) { tile; tile }
+                if tourist {
+                    // Sobre el lugar
+                    SkeletonBox(cornerRadius: 6).frame(width: 150, height: 22).padding(.top, 18)
+                    SkeletonBox(cornerRadius: 4).frame(height: 14)
+                    SkeletonBox(cornerRadius: 4).frame(height: 14)
+                    SkeletonBox(cornerRadius: 4).frame(width: 200, height: 14)
+                    // Lo que dicen los viajeros
+                    SkeletonBox(cornerRadius: 4).frame(width: 100, height: 12).padding(.top, 14)
+                    SkeletonBox(cornerRadius: 6).frame(width: 230, height: 22)
+                    SkeletonBox(cornerRadius: 26).frame(maxWidth: .infinity).frame(height: 46)
+                } else {
+                    // Cómo llegar: título y la tarjeta con el mapa pequeño
+                    SkeletonBox(cornerRadius: 6).frame(width: 150, height: 24).padding(.top, 22)
+                    SkeletonBox(cornerRadius: 20).frame(maxWidth: .infinity).frame(height: 180)
                 }
-                .padding(.top, 12)
-                SkeletonBox(cornerRadius: 6).frame(width: 170, height: 22).padding(.top, 18)
-                SkeletonBox(cornerRadius: 4).frame(height: 14)
-                SkeletonBox(cornerRadius: 4).frame(width: 260, height: 14)
             }
-            .padding(.horizontal, 20).padding(.top, 24)
+            .padding(.horizontal, 20).padding(.top, tourist ? 24 : 20)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.lienzo, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
-            .offset(y: -28)
+            .background(Color.lienzo, in: UnevenRoundedRectangle(topLeadingRadius: tourist ? 28 : 0, topTrailingRadius: tourist ? 28 : 0))
+            .offset(y: tourist ? -28 : 0)
             Spacer(minLength: 0)
         }
         .ignoresSafeArea(edges: .top)
