@@ -505,6 +505,8 @@ struct ConexionesView: View {
         chatStore.connections.filter { $0.match.status == "completed" }
     }
 
+    @State private var tabReloading = false
+
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
@@ -537,7 +539,7 @@ struct ConexionesView: View {
                         BusinessInboxView(business: nil, onExplore: { router.switchTo(.inicio) })
                     // Spinner SOLO antes de la primera carga — después, vacío
                     // significa empty state y las recargas son silenciosas
-                    } else if !chatStore.hasLoadedOnce && chatStore.connections.isEmpty {
+                    } else if tabReloading || (!chatStore.hasLoadedOnce && chatStore.connections.isEmpty) {
                         ChatListSkeleton()
                     // Un buddy aprobado nunca ve el empty state: su sección de
                     // oportunidades es fija y tiene que estar ahí aunque hoy no
@@ -553,6 +555,12 @@ struct ConexionesView: View {
             .background(ConexionesStyle.fondo.ignoresSafeArea())
         }
         .task { if authState.isLoggedIn { await chatStore.load() } }
+        // Como Inicio: tocar Conexiones otra vez recarga (Keyla, 4 Dic 2026).
+        .onReceive(NotificationCenter.default.publisher(for: .tabReselected)) { note in
+            guard note.object as? Int == AppTab.conexiones.rawValue, authState.isLoggedIn else { return }
+            tabReloading = true   // esqueleto mientras recarga, como Inicio (Keyla, 4 Dic 2026)
+            Task { async let minimo: Void = { try? await Task.sleep(nanoseconds: 600_000_000) }(); await chatStore.load(); _ = await minimo; tabReloading = false }
+        }
         // "Solicitudes de ayuda" no tiene canal push propio (a diferencia de las
         // ofertas oficiales, que llegan por notificación) — se refresca sola
         // cada 20s mientras el tab está en pantalla. Se cancela solo al salir.
@@ -1399,6 +1407,52 @@ struct AvailableHelpCard: View {
 
 /// Esqueleto de Conexiones (Keyla, 3 Dic 2026): filas de chat con avatar,
 /// nombre, hora y último mensaje, como la lista real.
+/// Esqueleto de la bandeja con negocios: misma forma que la pantalla real
+/// (buscador, Todas / Sin leer, filas dentro de una tarjeta blanca de radio 22).
+/// Keyla, 4 Dic 2026: el esqueleto debe parecerse a la pantalla real.
+struct BusinessInboxSkeleton: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.inkMuted.opacity(0.4))
+                SkeletonBox(cornerRadius: 4).frame(width: 190, height: 12)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16).frame(height: 48)
+            .background(Color.white, in: Capsule())
+            HStack(spacing: 8) {
+                SkeletonBox(cornerRadius: 17).frame(width: 66, height: 34)
+                SkeletonBox(cornerRadius: 17).frame(width: 76, height: 34)
+            }
+            VStack(spacing: 0) {
+                ForEach(0..<3, id: \.self) { i in
+                    HStack(alignment: .top, spacing: 12) {
+                        SkeletonBox(cornerRadius: 26).frame(width: 52, height: 52)
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                SkeletonBox(cornerRadius: 4).frame(width: CGFloat([110, 140, 90][i]), height: 14)
+                                Spacer()
+                                SkeletonBox(cornerRadius: 4).frame(width: 34, height: 10)
+                            }
+                            SkeletonBox(cornerRadius: 4).frame(width: CGFloat([200, 170, 220][i]), height: 10)
+                            SkeletonBox(cornerRadius: 4).frame(width: CGFloat([120, 150, 100][i]), height: 12)
+                        }
+                        .padding(.top, 4)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 14)
+                    if i < 2 { Rectangle().fill(ConexionesStyle.linea).frame(height: 1) }
+                }
+            }
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 22))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Spacing.edge).padding(.top, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Cargando conversaciones")
+    }
+}
+
 struct ChatListSkeleton: View {
     var showsSearch = false
     var body: some View {
@@ -1562,7 +1616,7 @@ struct BusinessInboxView: View {
                 empty(icon: "hourglass", title: "Tu negocio está en revisión",
                       text: "Cuando lo aprobemos, aquí verás las preguntas de los visitantes.")
             } else if loading {
-                ChatListSkeleton(showsSearch: false)
+                BusinessInboxSkeleton()
             } else if items.isEmpty, business == nil {
                 visitorEmpty
             } else if items.isEmpty, let business {
@@ -1598,6 +1652,11 @@ struct BusinessInboxView: View {
             }
         }
         .task(id: business?.id ?? "visitor") { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .tabReselected)) { note in
+            guard note.object as? Int == AppTab.conexiones.rawValue else { return }
+            loading = true   // esqueleto mientras recarga, como Inicio (Keyla, 4 Dic 2026)
+            Task { async let minimo: Void = { try? await Task.sleep(nanoseconds: 600_000_000) }(); await load(); _ = await minimo; loading = false }
+        }
         .fullScreenCover(item: $open, onDismiss: { Task { await load() } }) { t in BusinessChatView(target: t) }
     }
 

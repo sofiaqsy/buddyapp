@@ -1308,7 +1308,8 @@ struct NewServiceView: View {
     enum Field { case name, price, desc }
 
     private var priceValue: Double? { Double(price.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) }
-    private var canPublish: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && (priceValue ?? -1) >= 0 }
+    // La foto es obligatoria, como en los productos (Keyla, 4 Dic 2026).
+    private var canPublish: Bool { photo != nil && !name.trimmingCharacters(in: .whitespaces).isEmpty && (priceValue ?? -1) >= 0 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1372,7 +1373,8 @@ struct NewServiceView: View {
         }
         .keyboardDoneBar()
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ProductBottomBar(title: "Publicar servicio", enabled: canPublish, busy: busy) {
+            ProductBottomBar(hint: photo == nil ? "Agrega una foto para publicar" : nil,
+                             title: "Publicar servicio", enabled: canPublish, busy: busy) {
                 focus = nil
                 Task { await publish() }
             }

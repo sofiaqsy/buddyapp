@@ -397,8 +397,33 @@ struct BusinessProfileEditor: View {
             .onAppear { Task { await loadPanelEntry() } }
             privateContactCard
             if let errorText { Text(errorText).font(BT.footnote).foregroundStyle(Color.errorRed) }
+            // Quitar el negocio de esta cuenta (Keyla, 4 Dic 2026). El negocio sigue en fincas.
+            Button { confirmRemoveBusiness = true } label: {
+                Text("Quitar negocio").buddyFont(15, .bold).foregroundStyle(Color.errorRed)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .disabled(removingBusiness)
+            .padding(.top, 8)
+            .confirmationDialog("¿Quitar «\(biz?.name ?? "este negocio")»?", isPresented: $confirmRemoveBusiness, titleVisibility: .visible) {
+                Button("Quitar negocio", role: .destructive) { Task { await removeBusiness() } }
+            } message: { Text("Deja de verse en tu cuenta y ya no podrás administrarlo desde Buddy.") }
         }
         )
+    }
+
+    @State private var confirmRemoveBusiness = false
+    @State private var removingBusiness = false
+    @Environment(\.dismiss) private var dismissPanel
+
+    private func removeBusiness() async {
+        removingBusiness = true; defer { removingBusiness = false }
+        do {
+            try await AccountStore.shared.removeBusiness(id: businessId)
+            dismissPanel()
+        } catch {
+            errorText = "No pudimos quitar el negocio. Intenta de nuevo."
+        }
     }
 
     @State private var panelEntry: EntryInfo? = nil
