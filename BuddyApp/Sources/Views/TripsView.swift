@@ -669,47 +669,75 @@ struct TripSelectorCard: View {
 /// las fotos a su id y se publica.
 @MainActor
 extension TripDraftStore {
-    /// «Nuevo trip» desde cualquier entrada (Yo y Comunidad, Keyla 1 Dic 2026): el trip
-    /// en curso si hay uno; si no, el borrador en el teléfono, directo a la cámara.
-    /// «Nuevo trip» siempre empieza vacío (Keyla, 1 Dic 2026): no reabre el
-    /// borrador ni el trip en curso. Un borrador sin fotos se borra; uno con
-    /// fotos se conserva en el teléfono (no se borra nada del usuario sin avisar).
-    @MainActor static func nuevoTripTarget() -> APIJourney {
-        TripDraftStore.shared.startNew()
+    /// «Editar publicación» (Yo) y «+» (Comunidad) abren lo que está en curso
+    /// (Keyla, 3 Dic 2026, igual que Android): el trip del servidor en curso o el
+    /// borrador del teléfono con sus fotos, en su primera página. Solo si no hay
+    /// nada en curso empieza un borrador nuevo, directo a la cámara (1 Dic 2026).
+    /// Nunca se empieza un borrador vacío encima de uno con fotos.
+    @MainActor static func nuevoTripTarget(store: TripDraftStore = .shared,
+                                           journeys: [APIJourney]? = nil) -> APIJourney {
+        store.refresh()
+        let journeys = journeys ?? JourneysStore.shared.journeys
+        return inProgress(in: journeys, draft: store.journeyWithPhotos) ?? store.startNew()
+    }
+
+    /// Lo que la celda de Yo muestra como «Editar publicación»: el trip del
+    /// servidor en curso; si no hay, el borrador con fotos. La misma regla abre
+    /// el editor, así la celda y lo que se abre siempre coinciden.
+    static func inProgress(in journeys: [APIJourney], draft: APIJourney?) -> APIJourney? {
+        journeys.first { $0.tripId != nil && ["active", "planning"].contains($0.status) } ?? draft
     }
 }
 
 final class TripDraftStore: ObservableObject {
     static let shared = TripDraftStore()
     private static let key = "tripDraftId"
-    @Published private(set) var draftId: String? = UserDefaults.standard.string(forKey: key)
+    private let defaults: UserDefaults
+    @Published private(set) var draftId: String?
     @Published private(set) var hasPhotos = false
 
-    private init() {
+    /// `defaults` solo cambia en las pruebas (un UserDefaults aparte, para no tocar
+    /// el borrador de verdad del simulador).
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        draftId = defaults.string(forKey: Self.key)
         refresh()
-        NotificationCenter.default.addObserver(forName: .memoirPageSaved, object: nil, queue: .main) { _ in
-            Task { @MainActor in TripDraftStore.shared.refresh() }
+        NotificationCenter.default.addObserver(forName: .memoirPageSaved, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
         }
     }
 
     static func isDraft(_ id: String) -> Bool { id.hasPrefix("draft-") }
+
+    /// Una página con algo del usuario: fotos o un fondo propio (no las tiras
+    /// de fondo por defecto `bg_strip_*`). Misma regla en el editor y aquí, para
+    /// que un borrador con contenido nunca se trate como vacío.
+    static func pageHasContent(_ page: CollagePage) -> Bool {
+        !page.itemSnapshots.isEmpty || (page.backgroundImageFile.map { !$0.hasPrefix("bg_strip_") } ?? false)
+    }
+
+    /// Lo guardado en el teléfono para ese trip tiene contenido del usuario.
+    static func hasContent(journeyId: String) -> Bool {
+        MemoirPersistence.shared.load(journeyId: journeyId).contains(where: pageHasContent)
+    }
 
     /// El borrador actual o uno nuevo.
     func currentOrNew() -> APIJourney {
         if let id = draftId { return Self.journey(id) }
         let id = "draft-" + UUID().uuidString.lowercased()
         draftId = id
-        UserDefaults.standard.set(id, forKey: Self.key)
+        defaults.set(id, forKey: Self.key)
         return Self.journey(id)
     }
 
-    /// Borrador nuevo y vacío. El anterior se borra solo si no tenía fotos.
+    /// Borrador nuevo y vacío. El anterior se borra solo si estaba de verdad
+    /// vacío; con contenido sus archivos se conservan.
     func startNew() -> APIJourney {
         refresh()
         if let id = draftId, !hasPhotos { MemoirPersistence.shared.deleteAll(journeyId: id) }
         draftId = nil
         hasPhotos = false
-        UserDefaults.standard.removeObject(forKey: Self.key)
+        defaults.removeObject(forKey: Self.key)
         return currentOrNew()
     }
 
@@ -718,7 +746,7 @@ final class TripDraftStore: ObservableObject {
 
     func refresh() {
         guard let id = draftId else { hasPhotos = false; return }
-        hasPhotos = MemoirPersistence.shared.load(journeyId: id).contains { !$0.itemSnapshots.isEmpty }
+        hasPhotos = Self.hasContent(journeyId: id)
     }
 
     /// Publicado (las fotos ya se movieron) o descartado.
@@ -726,7 +754,7 @@ final class TripDraftStore: ObservableObject {
         if deleteFiles, let id = draftId { MemoirPersistence.shared.deleteAll(journeyId: id) }
         draftId = nil
         hasPhotos = false
-        UserDefaults.standard.removeObject(forKey: Self.key)
+        defaults.removeObject(forKey: Self.key)
     }
 
     static func journey(_ id: String) -> APIJourney {
@@ -1416,10 +1444,7 @@ struct TripEditorSheet: View {
         self.isTripWorkspace = isTripWorkspace
         self.onDismiss = onDismiss
         _bookVM = StateObject(wrappedValue: TripBookViewModel(journeyId: journey.id))
-        let saved = MemoirPersistence.shared.load(journeyId: journey.id)
-        _cameraFirst = State(initialValue: isTripWorkspace && !saved.contains { pg in
-            !pg.itemSnapshots.isEmpty || (pg.backgroundImageFile.map { !$0.hasPrefix("bg_strip_") } ?? false)
-        })
+        _cameraFirst = State(initialValue: isTripWorkspace && !TripDraftStore.hasContent(journeyId: journey.id))
     }
 
     private func publish() {
@@ -1500,9 +1525,7 @@ struct TripEditorSheet: View {
                 if isTripWorkspace {
                     // Páginas vacías que quedaron si la app se cerró a mitad: fuera.
                     // Solo páginas de verdad vacías: sin fotos y con el fondo por defecto (o ninguno).
-                    let withPhotos = bookVM.pages.filter { pg in
-                        !pg.itemSnapshots.isEmpty || (pg.backgroundImageFile.map { !$0.hasPrefix("bg_strip_") } ?? false)
-                    }
+                    let withPhotos = bookVM.pages.filter(TripDraftStore.pageHasContent)
                     if withPhotos.count != bookVM.pages.count, !withPhotos.isEmpty {
                         bookVM.pages = withPhotos
                         let jId = journey.id
@@ -2629,7 +2652,8 @@ struct CommunityView: View {
                             }
                             .buttonStyle(.pressable)
                             .accessibilityLabel(searching ? "Cerrar búsqueda" : "Buscar en la comunidad")
-                            // Mismo flujo de 3 pasos que Yo «Nuevo trip» (Keyla, 1 Dic 2026).
+                            // Mismo flujo que Yo (Keyla, 1 y 3 Dic 2026): reabre el borrador con
+                            // fotos o el trip en curso; sin nada en curso, la cámara.
                             Button { Haptic.select(); newTrip = TripDraftStore.nuevoTripTarget() } label: {
                                 Image(systemName: "plus").font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
                                     .frame(width: 44, height: 44).background(Color.verde900, in: Circle())

@@ -963,8 +963,8 @@ struct YoView: View {
                     },
                     onAdd: {
                         Haptic.medium()
-                        // "Editar trip": el editor del trip es la pantalla del trip
-                        // (Keyla, 28 Nov 2026): Agregar fotos · Guardar · Publicar.
+                        // "Editar publicación" reabre el borrador con sus fotos o el trip
+                        // en curso (Keyla, 3 Dic 2026); "Subir foto" empieza en la cámara.
                         tripEditorJourney = TripDraftStore.nuevoTripTarget()
                     },
                     onCancelTrip: { cancelTripTarget = $0 },
@@ -2064,8 +2064,7 @@ struct ProfileTripsGrid: View {
     @ObservedObject private var journeysStore = JourneysStore.shared
     @ObservedObject private var draftStore = TripDraftStore.shared
     private var currentTrip: APIJourney? {
-        journeysStore.journeys.first { $0.tripId != nil && ["active", "planning"].contains($0.status ?? "") }
-            ?? draftStore.journeyWithPhotos
+        TripDraftStore.inProgress(in: journeysStore.journeys, draft: draftStore.journeyWithPhotos)
     }
 
     var body: some View {
