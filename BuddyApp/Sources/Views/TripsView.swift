@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 // MARK: - TripsView (feed)
 
@@ -1927,6 +1928,9 @@ struct TravelerStoriesSection: View {
     @State private var seenIds = Set<String>()
     /// El reloadToken con el que ya se cargó: aparecer de nuevo no recarga.
     @State private var loadedToken: Int? = nil
+    /// Recarga en silencio tras publicar: lo ya visto sigue en pantalla y arriba
+    /// aparece «Actualizando…» (Keyla, 4 Dic 2026: «Recientes» no se actualizaba).
+    @State private var isRefreshing = false
 
     private var lat: Double? { LocationService.current?.userLocation?.coordinate.latitude }
     private var lng: Double? { LocationService.current?.userLocation?.coordinate.longitude }
@@ -1958,7 +1962,19 @@ struct TravelerStoriesSection: View {
                 .padding(.vertical, Spacing.xl)
             } else if !stories.isEmpty {
                 // Filas tipo Inicio (Keyla, 19 Nov 2026): carruseles por tema.
-                StoriesRowsView(stories: stories, query: query)
+                VStack(spacing: 0) {
+                    if isRefreshing {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Actualizando…").font(BT.footnote).foregroundStyle(Color.inkMuted)
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 8)
+                        .transition(.opacity)
+                        .accessibilityElement(children: .combine)
+                    }
+                    StoriesRowsView(stories: stories, query: query)
+                }
+                .animation(.easeOut(duration: 0.2), value: isRefreshing)
             } else {
                 VStack(alignment: .leading, spacing: Spacing.md) {
                     VStack(spacing: 8) {
@@ -1981,6 +1997,13 @@ struct TravelerStoriesSection: View {
             guard loadedToken != reloadToken else { return }
             loadedToken = reloadToken
             await load()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .journeyPublished).merge(with: NotificationCenter.default.publisher(for: .uploadsFinished))) { _ in
+            Task {
+                isRefreshing = true
+                await load()
+                isRefreshing = false
+            }
         }
     }
 
@@ -2843,7 +2866,10 @@ final class TripReactionStore: ObservableObject {
                 if kind == "save" { savedVersion += 1 }
             } catch {
                 states[j.id] = before
-                notice = "No pudimos guardar tu cambio. Revisa tu conexión."
+                // «Revisa tu conexión» solo si de verdad falló la red (Keyla, 4 Dic 2026).
+                notice = error is URLError
+                    ? "No pudimos guardar tu cambio. Revisa tu conexión."
+                    : "No pudimos guardar tu cambio. Intenta de nuevo."
             }
         }
     }

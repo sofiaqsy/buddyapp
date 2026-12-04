@@ -662,7 +662,7 @@ struct TripCommentsView: View {
             text = ""; replyTo = nil; Haptic.success()
             await load()
         } catch {
-            self.error = "No se pudo enviar. Revisa tu conexión."
+            self.error = error is URLError ? "No se pudo enviar. Revisa tu conexión." : "No se pudo enviar. Intenta de nuevo."
         }
     }
 

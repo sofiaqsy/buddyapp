@@ -109,6 +109,8 @@ extension Notification.Name {
     static let switchToTab     = Notification.Name("switchToTab")
     static let journeyActivated  = Notification.Name("journeyActivated")
     static let journeyPublished  = Notification.Name("journeyPublished")
+    /// Terminó de subir la foto de una publicación: Comunidad recarga «Recientes».
+    static let uploadsFinished   = Notification.Name("uploadsFinished")
     static let journeyCancelled  = Notification.Name("journeyCancelled")
     /// Se agregó o quitó una foto de un lugar. Aparte de journeyPublished
     /// porque esto NO es publicar: reusar aquella mostraría el toast de

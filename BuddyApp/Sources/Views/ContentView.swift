@@ -549,6 +549,7 @@ final class UploadStatus: ObservableObject {
     func finished() {
         guard case .uploading = phase else { return }
         phase = .done
+        NotificationCenter.default.post(name: .uploadsFinished, object: nil)
         hideTask?.cancel()
         hideTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
