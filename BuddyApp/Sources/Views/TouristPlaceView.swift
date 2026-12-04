@@ -86,11 +86,12 @@ struct TouristPlaceView: View {
         .background(Color.lienzo.ignoresSafeArea())
         // Volver, guardar y compartir quedan fijos arriba al desplazar, como en la ficha
         // del negocio (Keyla, 2 Dic 2026).
+        // El esqueleto va debajo de la barra real: el botón volver no se mueve al cargar (Keyla, 4 Dic 2026).
+        .overlay { if !ready && PageCache.tourist[spotId] == nil { PageLoader(tourist: true) { dismiss() } } }
         .overlay(alignment: .top) { topBar }
         // El esqueleto va debajo de la franja de volver deslizando: tapaba el gesto.
         // Ya guardada: nunca se dibuja el esqueleto. Quitarlo al instante durante la
         // animación de entrada dejaba una copia invisible que tapaba el botón volver.
-        .overlay { if !ready && PageCache.tourist[spotId] == nil { PageLoader(tourist: true) { dismiss() } } }
         .edgeSwipeBack { dismiss() }
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
@@ -114,7 +115,14 @@ struct TouristPlaceView: View {
     private var topBar: some View {
             HStack {
             // Blanco como guardar y compartir: el fondo desenfocado puede ser oscuro.
-            circleButton(icon: "chevron.left", label: "Volver") { dismiss() }.backHitArea()
+            Button { Haptic.light(); dismiss() } label: {
+                Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.verde900).frame(width: 44, height: 44)
+                    .background(Color.white, in: Circle())
+                    .backHitArea()   // dentro de la etiqueta: así cuenta como parte del botón
+            }
+            .buttonStyle(.pressable)
+            .accessibilityLabel("Volver")
             Spacer()
             if Session.isVerified {
                 let saved = infoStore.info[spotId]?.savedByMe ?? false

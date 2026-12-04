@@ -107,7 +107,7 @@ struct TripCanvasEditorView: View {
             // Top bar: volver · «Foto 1 de 2» · quitar esta foto
             VStack {
                 HStack(spacing: 12) {
-                    Button {
+                    Button { Haptic.light()
                         activePanel = .none
                         bookVM.exitEdit(canvasSize: canvasSize)
                     } label: {

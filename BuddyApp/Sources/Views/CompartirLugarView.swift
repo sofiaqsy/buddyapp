@@ -95,7 +95,7 @@ struct CompartirLugarSheet: View {
                 // Botón atrás estándar en todos los pasos (Keyla, 25 Nov 2026):
                 // en el mapa vuelve al paso 1; en el paso 1 cierra.
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button {
+                    Button { Haptic.light()
                         if step == .choose || (startsOnMap && step == .map) { dismiss() }
                         else { withAnimation { step = startsOnMap ? .map : .choose } }
                     } label: {
@@ -1423,7 +1423,7 @@ struct RecomendarLugarView: View {
 
     private var header: some View {
         HStack {
-            Button {
+            Button { Haptic.light()
                 if step == .lugar { dismiss() } else { step = Step(rawValue: step.rawValue - 1) ?? .lugar }
             } label: {
                 Image(systemName: step == .lugar ? "xmark" : "chevron.left")

@@ -144,7 +144,7 @@ struct TripCommentsView: View {
 
     private var postTopBar: some View {
         HStack(spacing: 10) {
-            Button { close() } label: {
+            Button { Haptic.light(); close() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
                     .frame(width: 44, height: 44).background(Color.white, in: Circle()).backHitArea()
             }

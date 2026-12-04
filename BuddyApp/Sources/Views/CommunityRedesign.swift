@@ -217,7 +217,7 @@ struct CommunityCityView: View {
                 }
                 .frame(height: 260)
                 .overlay(alignment: .topLeading) {
-                    Button { dismiss() } label: {
+                    Button { Haptic.light(); dismiss() } label: {
                         Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(Color.verde900).frame(width: 44, height: 44)
                             .background(Color.white, in: Circle()).backHitArea()

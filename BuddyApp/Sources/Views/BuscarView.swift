@@ -73,7 +73,7 @@ struct BuscarView: View {
     // MARK: encabezado
     private var header: some View {
         HStack(spacing: 10) {
-            Button { dismiss() } label: {
+            Button { Haptic.light(); dismiss() } label: {
                 BuddyIcon(name: .atras, size: 22, duotone: false)
                     .frame(width: 44, height: 44)
                     .backHitArea()

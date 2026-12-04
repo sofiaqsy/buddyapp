@@ -136,12 +136,13 @@ struct BusinessPageView: View {
                 .allowsHitTesting(false)
         }
         // Volver, guardar y compartir quedan fijos arriba al desplazar (Keyla, 2 Dic 2026).
+        // El esqueleto va debajo de la barra real: el botón volver no se mueve al cargar (Keyla, 4 Dic 2026).
+        .overlay { if !ready && PageCache.business[spotId] == nil { PageLoader { dismiss() } } }
         .overlay(alignment: .top) { pinnedTopBar }
         .background(Color.lienzo.ignoresSafeArea())
         // El esqueleto va debajo de la franja de volver deslizando: tapaba el gesto.
         // Ya guardada: nunca se dibuja el esqueleto. Quitarlo al instante durante la
         // animación de entrada dejaba una copia invisible que tapaba el botón volver.
-        .overlay { if !ready && PageCache.business[spotId] == nil { PageLoader { dismiss() } } }
         .edgeSwipeBack { dismiss() }
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .toolbar(.hidden, for: .navigationBar)
@@ -837,9 +838,6 @@ struct PageLoader: View {
         .background(Color.lienzo.ignoresSafeArea())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Cargando")
-        .overlay(alignment: .topLeading) {
-            CircleBackButton(action: onBack).padding(.leading, 20).padding(.top, 8)
-        }
         .transition(.opacity)
     }
 

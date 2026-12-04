@@ -2243,7 +2243,7 @@ enum NameMatch {
 struct CircleBackButton: View {
     let action: () -> Void
     var body: some View {
-        Button(action: action) {
+        Button(action: { Haptic.light(); action() }) {
             Image(systemName: "chevron.left")
                 .font(.system(size: 16, weight: .bold))
                 .frame(width: 44, height: 44)
@@ -2264,14 +2264,20 @@ struct BackHitAreaStyle: ButtonStyle {
 
 extension View {
     /// Toque 12 pt más grande alrededor de un botón volver, sin cambiar su tamaño ni el diseño.
-    func backHitArea() -> some View { padding(12).contentShape(Rectangle()).padding(-12) }
+    /// Zona de toque más grande (sin mover el diseño) y vibración ligera de iOS al tocar volver
+    /// (Keyla, 4 Dic 2026). A la derecha crece menos para no tapar lo que está al lado.
+    func backHitArea() -> some View {
+        let pad = EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 10)
+        return padding(pad).contentShape(Rectangle())
+            .padding(EdgeInsets(top: -pad.top, leading: -pad.leading, bottom: -pad.bottom, trailing: -pad.trailing))
+    }
 }
 
 /// Lo mismo dentro de una barra de navegación: solo el chevron (iOS lo pinta en círculo).
 struct ToolbarBackButton: View {
     let action: () -> Void
     var body: some View {
-        Button(action: action) {
+        Button(action: { Haptic.light(); action() }) {
             Image(systemName: "chevron.left").font(.system(size: 16, weight: .bold))
                 .frame(width: 44, height: 44).backHitArea()
         }

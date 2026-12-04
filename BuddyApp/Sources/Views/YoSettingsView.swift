@@ -32,7 +32,7 @@ struct YoSettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 12) {
-                    Button { dismiss() } label: {
+                    Button { Haptic.light(); dismiss() } label: {
                         Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
                             .frame(width: 44, height: 44).background(Color.white, in: Circle()).backHitArea()
                     }
@@ -260,7 +260,7 @@ struct MySharesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 14) {
-                    Button { dismiss() } label: {
+                    Button { Haptic.light(); dismiss() } label: {
                         Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
                             .frame(width: 44, height: 44).background(Color.white, in: Circle()).backHitArea()
                     }

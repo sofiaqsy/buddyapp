@@ -306,7 +306,7 @@ private struct IdentityNameStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Button(action: onBack) {
+                Button(action: { Haptic.light(); onBack() }) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 13, weight: .semibold))
                         .frame(width: 34, height: 34)

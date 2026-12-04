@@ -79,7 +79,7 @@ struct CrearPublicarView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Button { onBack() } label: {
+            Button { Haptic.light(); onBack() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
                     .frame(width: 44, height: 44).background(Color.white, in: Circle()).backHitArea()
             }

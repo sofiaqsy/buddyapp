@@ -498,7 +498,7 @@ struct TripDetailView: View {
                 .buttonStyle(GlassCircleButtonStyle())
                 .accessibilityLabel("Ver el mapa")
             } else {
-            Button { dismiss() } label: {
+            Button { Haptic.light(); dismiss() } label: {
                 Image(systemName: "chevron.left")
                     .buddyFont(16, .bold)
                     .frame(width: 44, height: 44)
@@ -1840,7 +1840,7 @@ struct BusinessChatView: View {
 
     private var chatHeader: some View {
         HStack(spacing: 10) {
-            Button { dismiss() } label: {
+            Button { Haptic.light(); dismiss() } label: {
                 Image(systemName: "chevron.left").buddyFont(18, .semibold).foregroundStyle(Color.verde900)
                     .frame(width: 44, height: 44).background(Color.white, in: Circle()).backHitArea()
             }
