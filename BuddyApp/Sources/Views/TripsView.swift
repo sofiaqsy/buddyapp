@@ -1941,6 +1941,10 @@ struct TravelerStoriesSection: View {
     /// Cambia al refrescar el tab: vuelve a pedir la primera página.
     var reloadToken: Int
     var query: String = ""
+    /// Cambia con el segundo toque en Comunidad: la recarga muestra el esqueleto.
+    var skeletonToken: Int = 0
+    @State private var seenSkeletonToken = 0
+    @State private var holdSkeleton = false
 
     @State private var stories: [APIJourney] = []
     @State private var cursor: String? = nil
@@ -1960,7 +1964,7 @@ struct TravelerStoriesSection: View {
 
     var body: some View {
         Group {
-            if isLoading && stories.isEmpty {
+            if holdSkeleton || (isLoading && stories.isEmpty) {
                 CommunitySkeleton()
             } else if failed {
                 VStack(spacing: Spacing.sm) {
@@ -2019,6 +2023,11 @@ struct TravelerStoriesSection: View {
         .task(id: reloadToken) {
             guard loadedToken != reloadToken else { return }
             loadedToken = reloadToken
+            if skeletonToken != seenSkeletonToken { seenSkeletonToken = skeletonToken; holdSkeleton = true
+                defer { holdSkeleton = false }
+                async let minimo: Void = { try? await Task.sleep(nanoseconds: 600_000_000) }()
+                await load(); _ = await minimo; return
+            }
             await load()
         }
         .onReceive(NotificationCenter.default.publisher(for: .journeyPublished).merge(with: NotificationCenter.default.publisher(for: .uploadsFinished))) { _ in
@@ -2124,6 +2133,9 @@ struct CommunitySkeleton: View {
                     SkeletonBox(cornerRadius: 6).frame(width: 160, height: 24)
                     SkeletonBox(cornerRadius: 4).frame(width: 200, height: 13)
                     // Mismo tamaño que las tarjetas reales: foto 270x320 y pie con autor.
+                    // Fila horizontal como la real: dos tarjetas de 270 no caben y
+                    // sin el ScrollView ensanchaban toda la página (4 Dic 2026).
+                    ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(0..<2, id: \.self) { _ in
                             VStack(alignment: .leading, spacing: 0) {
@@ -2141,6 +2153,8 @@ struct CommunitySkeleton: View {
                             .clipShape(RoundedRectangle(cornerRadius: 22))
                         }
                     }
+                    }
+                    .scrollDisabled(true)
                     .padding(.top, 8)
                 }
                 .padding(.leading, Spacing.edge)
@@ -2620,6 +2634,7 @@ struct MyTripsRoute: Hashable {}
 struct CommunityView: View {
     @State private var navPath = NavigationPath()
     @State private var reloadToken = 0
+    @State private var skeletonToken = 0
     @State private var newTrip: APIJourney? = nil
     @State private var searching = false
     @State private var query = ""
@@ -2678,7 +2693,7 @@ struct CommunityView: View {
                             .transition(.opacity)
                         }
 
-                        TravelerStoriesSection(reloadToken: reloadToken, query: query)
+                        TravelerStoriesSection(reloadToken: reloadToken, query: query, skeletonToken: skeletonToken)
 
                         // La barra flotante nunca tapa la última fila.
                         Spacer().frame(height: 120)
@@ -2707,6 +2722,8 @@ struct CommunityView: View {
                     guard note.object as? Int == AppTab.trips.rawValue else { return }
                     if !navPath.isEmpty { navPath = NavigationPath() }
                     withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo("communityTop", anchor: .top) }
+                    skeletonToken += 1   // esqueleto mientras recarga, como Inicio (Keyla, 4 Dic 2026)
+                    reloadToken += 1 // como Inicio: doble toque recarga (Keyla, 4 Dic 2026)
                 }
                 .navigationDestination(for: DestinationMapRoute.self) { route in
                     PlaceGuideMapSheet(destinationId: route.destinationId, name: route.name)

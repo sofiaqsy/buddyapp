@@ -34,6 +34,8 @@ struct TripCommentsView: View {
     @State private var sending = false
     /// Tocar la foto o el nombre del autor abre su perfil (Keyla, 3 Dic 2026).
     @State private var openAuthorProfile = false
+    /// Autor cuando el journey no lo trae (las publicaciones propias en Yo).
+    var ownerId: String? = nil
     @State private var error: String? = nil
     @State private var reporting: APIClient.TripComment? = nil
     @State private var blocking: APIClient.TripComment? = nil
@@ -46,7 +48,7 @@ struct TripCommentsView: View {
     private var avatarURL: String? { journey.users?.avatarUrl ?? authorAvatar }
     /// El autor; también el tuyo: tu perfil se abre en modo vista, como lo ven
     /// los demás (Keyla, 3 Dic 2026). nil cuando la publicación no trae autor.
-    private var authorProfileId: String? { journey.users?.id ?? journey.userId }
+    private var authorProfileId: String? { journey.users?.id ?? journey.userId ?? ownerId }
     private var place: String { journey.destination?.name ?? journey.place?.name ?? "" }
 
     /// Comentarios con sus respuestas debajo.

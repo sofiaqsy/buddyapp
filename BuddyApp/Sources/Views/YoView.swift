@@ -105,6 +105,8 @@ struct YoView: View {
     @State private var lastFetchedAt: Date? = nil
     // Previene llamadas concurrentes y rapid-retries (Task restarts por cambios de layout)
     @State private var isLoadingProfile = false
+    /// Segundo toque en Yo: esqueleto mientras recarga, como Inicio (Keyla, 4 Dic 2026).
+    @State private var tabReloading = false
     @State private var lastFetchAttemptedAt: Date? = nil
     // Demanda sin cubrir en la zona actual — invita a postular como buddy ahí.
     @State private var unattendedCount = 0
@@ -129,7 +131,7 @@ struct YoView: View {
                 // ── Estado anónimo ──
                 } else if !authState.isLoggedIn {
                     anonymousState
-                } else if isLoading {
+                } else if isLoading || tabReloading {
                     ProfileSkeleton()
                 } else {
                     ScrollView(showsIndicators: false) {
@@ -382,7 +384,8 @@ struct YoView: View {
             .navigationDestination(for: TripPostRoute.self) { r in
                 TripCommentsView(journey: r.journey, photoUrl: r.photoUrl, post: true,
                                  startAtComments: r.comments,
-                                 authorName: r.authorName, authorAvatar: r.authorAvatar, spotCard: r.spotCard)
+                                 authorName: r.authorName, authorAvatar: r.authorAvatar, spotCard: r.spotCard,
+                                 ownerId: Session.travelerId)
             }
             .sheet(isPresented: $showCompartirLugar, onDismiss: {
                 // El journey nace con trip_id=null y sin publicar; acá solo se
@@ -413,8 +416,19 @@ struct YoView: View {
         // Tocar Yo/Negocio otra vez vuelve a su pantalla principal (Keyla, 29 Nov 2026), como Inicio y Comunidad.
         .onChange(of: navPath.count) { _, c in AppRouter.shared.tabDepth[.yo] = c }
         .onReceive(NotificationCenter.default.publisher(for: .tabReselected)) { note in
-            guard note.object as? Int == AppTab.yo.rawValue, !navPath.isEmpty else { return }
-            navPath = NavigationPath()
+            guard note.object as? Int == AppTab.yo.rawValue else { return }
+            if !navPath.isEmpty { navPath = NavigationPath() }
+            // Como Inicio: además recarga el perfil (Keyla, 4 Dic 2026).
+            tabReloading = true
+            Task {
+                async let minimo: Void = { try? await Task.sleep(nanoseconds: 600_000_000) }()
+                defer { tabReloading = false }
+                await loadProfile(forceRefresh: true)
+                await follows.load()
+                await loadUnattendedDemand()
+                if profileTab == "guardados" { await saved.load() }
+                _ = await minimo
+            }
         }
         .fullScreenCover(item: $editingShareJourney) { journey in
             // publishesOnSave: no hay un paso posterior de "publicar el trip";
@@ -2342,31 +2356,73 @@ struct StepDots: View {
 
 /// Esqueleto de Yo (Keyla, 3 Dic 2026): título, foto con nombre y datos,
 /// botones y la cuadrícula de publicaciones, como el perfil real.
+/// Misma forma que «Tu perfil» real (Keyla, 4 Dic 2026): encabezado con dos
+/// botones redondos, avatar a la izquierda con nombre y chips, «Lo que más
+/// recomiendas», la fila «Lugares que recomiendas», Mis fotos / Guardados y la grilla.
 struct ProfileSkeleton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                SkeletonBox(cornerRadius: 8).frame(width: 160, height: 32)
+            HStack(spacing: 12) {
+                SkeletonBox(cornerRadius: 8).frame(width: 170, height: 34)
                 Spacer()
                 SkeletonBox(cornerRadius: 22).frame(width: 44, height: 44)
+                SkeletonBox(cornerRadius: 22).frame(width: 44, height: 44)
             }
-            VStack(spacing: 10) {
+            HStack(alignment: .center, spacing: 16) {
                 SkeletonBox(cornerRadius: 48).frame(width: 96, height: 96)
-                SkeletonBox(cornerRadius: 6).frame(width: 170, height: 22).padding(.top, 6)
-                SkeletonBox(cornerRadius: 4).frame(width: 220, height: 13)
-                SkeletonBox(cornerRadius: 4).frame(width: 100, height: 13)
-                HStack(spacing: 10) {
-                    SkeletonBox(cornerRadius: 17).frame(width: 110, height: 34)
-                    SkeletonBox(cornerRadius: 17).frame(width: 80, height: 34)
+                VStack(alignment: .leading, spacing: 8) {
+                    SkeletonBox(cornerRadius: 6).frame(width: 150, height: 22)
+                    SkeletonBox(cornerRadius: 4).frame(width: 160, height: 12)
+                    SkeletonBox(cornerRadius: 4).frame(width: 90, height: 12)
+                    HStack(spacing: 8) {
+                        SkeletonBox(cornerRadius: 14).frame(width: 110, height: 28)
+                        SkeletonBox(cornerRadius: 14).frame(width: 76, height: 28)
+                    }
+                    .padding(.top, 2)
                 }
-                .padding(.top, 6)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 24)
-            SkeletonBox(cornerRadius: 4).frame(width: 150, height: 12).padding(.top, 32)
+            .padding(.top, 22)
+            SkeletonBox(cornerRadius: 4).frame(width: 160, height: 12).padding(.top, 26)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach([190, 90, 110], id: \.self) { w in
+                        SkeletonBox(cornerRadius: 16).frame(width: CGFloat(w), height: 32)
+                    }
+                }
+                .padding(.horizontal, Spacing.edge)
+            }
+            .scrollDisabled(true)
+            .padding(.horizontal, -Spacing.edge)
+            .padding(.top, 12)
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 8) {
+                    SkeletonBox(cornerRadius: 4).frame(width: 130, height: 10)
+                    SkeletonBox(cornerRadius: 6).frame(width: 220, height: 22)
+                }
+                Spacer()
+                SkeletonBox(cornerRadius: 17).frame(width: 74, height: 34)
+            }
+            .padding(.top, 30)
+            // Fila horizontal como la real: en un ScrollView para no ensanchar la página.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        VStack(alignment: .leading, spacing: 8) {
+                            SkeletonBox(cornerRadius: 20).frame(width: 168, height: 168)
+                            SkeletonBox(cornerRadius: 4).frame(width: 120, height: 14)
+                            SkeletonBox(cornerRadius: 4).frame(width: 80, height: 11)
+                        }
+                    }
+                }
+                .padding(.horizontal, Spacing.edge)
+            }
+            .scrollDisabled(true)
+            .padding(.horizontal, -Spacing.edge)
+            .padding(.top, 16)
+            SkeletonBox(cornerRadius: 20).frame(height: 40).padding(.top, 26)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                ForEach(0..<6, id: \.self) { _ in
-                    SkeletonBox(cornerRadius: 14).aspectRatio(0.8, contentMode: .fit)
+                ForEach(0..<3, id: \.self) { _ in
+                    SkeletonBox(cornerRadius: 14).aspectRatio(0.77, contentMode: .fit)
                 }
             }
             .padding(.top, 14)
@@ -2375,6 +2431,7 @@ struct ProfileSkeleton: View {
         .padding(.horizontal, Spacing.edge)
         .padding(.top, Spacing.md)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .clipped()
         .background(Color.canvas.ignoresSafeArea())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Cargando tu perfil")

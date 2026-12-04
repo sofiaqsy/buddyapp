@@ -23,6 +23,26 @@ final class AccountStore: ObservableObject {
         let s = Saved(businesses: businesses, active: activeBusinessId)
         if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: key) }
     }
+    /// Negocios que la persona quitó: la sincronización no los vuelve a agregar.
+    private let removedKey = "proto.business.removed"
+    private var removedIds: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: removedKey) ?? []) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: removedKey) }
+    }
+
+    /// Quita el negocio de esta cuenta (Keyla, 4 Dic 2026): borra el vínculo en
+    /// el servidor y lo saca del teléfono. El negocio sigue en fincas.
+    @MainActor
+    func removeBusiness(id: String) async throws {
+        guard let b = businesses.first(where: { $0.id == id }) else { return }
+        if b.pending != true && !id.hasPrefix("pending-") {
+            try await APIClient.shared.unlinkFincasBusiness(farmId: id)
+            removedIds.insert(id)
+        }
+        businesses.removeAll { $0.id == id }
+        if activeBusinessId == id { activeBusinessId = nil }
+    }
+
     func update(_ b: ProtoBusiness) {
         if let i = businesses.firstIndex(where: { $0.id == b.id }) { businesses[i] = b }
     }
@@ -41,7 +61,8 @@ final class AccountStore: ObservableObject {
             && (b.locations ?? []).contains(where: { $0.spotId == nil && ($0.lat != 0 || $0.lng != 0) }) {
             await pushLocalLocations(businessId: b.id)
         }
-        let missing = approved.filter { a in !businesses.contains { $0.id == a.farmId } }
+        let removed = removedIds
+        let missing = approved.filter { a in !businesses.contains { $0.id == a.farmId } && !removed.contains(a.farmId ?? "") }
         guard !missing.isEmpty else { return }
         _ = try? await APIClient.shared.linkFincasBusinesses(firebaseToken: token)
         for a in missing {

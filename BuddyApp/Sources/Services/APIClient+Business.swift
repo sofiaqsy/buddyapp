@@ -12,6 +12,12 @@ extension APIClient {
         try await request(path: "/integrations/fincas/link", method: "POST", body: ["firebaseToken": firebaseToken])
     }
 
+    /// Quita el vínculo de esta cuenta con el negocio.
+    func unlinkFincasBusiness(farmId: String) async throws {
+        struct R: Decodable { let unlinked: Bool }
+        let _: R = try await request(path: "/integrations/fincas/links/\(farmId)", method: "DELETE")
+    }
+
     /// Lugares cuyos productos coinciden con la búsqueda (sin tildes).
     func searchProducts(_ q: String) async throws -> [ProductSearchHit] {
         struct R: Decodable { let results: [ProductSearchHit] }

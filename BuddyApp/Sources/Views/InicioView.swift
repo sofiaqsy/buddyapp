@@ -3938,6 +3938,7 @@ struct HomeRowsView: View {
         let shortcuts = shortcutItems
         if !shortcuts.isEmpty {
             CategoryShortcutRow(items: shortcuts) { openListado($0) }
+                .id(reshuffleToken)
         }
         if !touristPlaces.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
@@ -3953,6 +3954,8 @@ struct HomeRowsView: View {
                     .padding(.horizontal, Spacing.edge)
                 }
                 .scrollIndicators(.hidden)
+                // Tocar Inicio otra vez vuelve la fila a su inicio (Keyla, 4 Dic 2026).
+                .id(reshuffleToken)
             }
         }
         // Hoja blanca: negocios, servicios y más para descubrir.
@@ -3991,6 +3994,7 @@ struct HomeRowsView: View {
                             .padding(.horizontal, Spacing.edge)
                         }
                         .scrollIndicators(.hidden)
+                        .id(reshuffleToken)
                     }
                     VStack(spacing: 10) {
                         ForEach(localServices.filter { serviceFilter == nil || $0.card.category == serviceFilter }.prefix(4)) { t in
@@ -4019,6 +4023,7 @@ struct HomeRowsView: View {
                         .padding(.horizontal, Spacing.edge)
                     }
                     .scrollIndicators(.hidden)
+                    .id(reshuffleToken)
                 }
             }
         }

@@ -68,6 +68,8 @@ struct FincasProductEditView: View {
     @State private var pendingPhoto: UIImage? = nil
     @State private var pendingPhotoKey = UUID().uuidString
     @State private var showPresCapture = false
+    @State private var showCoverCapture = false
+    @State private var uploadingCover = false
     @FocusState private var editFocus: EditField?
     enum EditField { case name, desc, size, price, stock }
 
@@ -149,7 +151,8 @@ struct FincasProductEditView: View {
     @ViewBuilder
     private var productForm: some View {
         // Una sola foto (la portada): el servidor no guarda varias por producto todavía.
-        if let cover = route.product?.coverUrl {
+        // Sin foto se puede agregar aquí mismo (Keyla, 4 Dic 2026: servicios sin foto).
+        if let cover = pres.first(where: { !$0.isNew })?.photos.first ?? route.product?.coverUrl {
             VStack(alignment: .leading, spacing: 10) {
                 sectionLabel("Foto")
                 HStack(alignment: .top, spacing: 10) {
@@ -168,6 +171,35 @@ struct FincasProductEditView: View {
                         .accessibilityAction { photoViewer = PresPhotoView(photos: [cover], start: 0) }
                     Text("Es la foto de la primera presentación. Para cambiarla, toca la presentación.")
                         .buddyFont(12).foregroundStyle(Color.inkMuted)
+                }
+            }
+        } else if pres.contains(where: { !$0.isNew }) {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionLabel("Foto")
+                HStack(alignment: .center, spacing: 12) {
+                    RoundedRectangle(cornerRadius: 20)
+                        .fill(Color(hex: "EBEBE5"))
+                        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color(hex: "B9B7AE"), style: StrokeStyle(lineWidth: 2, dash: [6, 5])))
+                        .overlay { if uploadingCover { ProgressView() } else { Image(systemName: "photo").buddyFont(24).foregroundStyle(Color.verde900) } }
+                        .frame(width: 140, height: 140)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button { editFocus = nil; showCoverCapture = true } label: {
+                            Text("Agregar foto").buddyFont(14, .bold).foregroundStyle(.white)
+                                .padding(.horizontal, 18).frame(height: 44)
+                                .background(Color.verde900, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(uploadingCover)
+                        Text("Sin foto no se ve bien en Inicio.").buddyFont(12).foregroundStyle(Color.inkMuted)
+                    }
+                }
+            }
+            .photoCapture(isPresented: $showCoverCapture) { datas in
+                guard let d = datas.first, let k = pres.firstIndex(where: { !$0.isNew }) else { return }
+                Task {
+                    uploadingCover = true; defer { uploadingCover = false }
+                    await replacePhoto(d, at: k)
+                    NotificationCenter.default.post(name: .fincasProductsChanged, object: route.farmId)
                 }
             }
         }

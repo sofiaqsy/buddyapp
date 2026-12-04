@@ -64,11 +64,13 @@ struct BusinessPageView: View {
         for u in gallery?.visits.flatMap(\.photos) ?? [] where !u.isEmpty && !ownerUrls.contains(u) && !out.contains(u) { out.append(u) }
         return out
     }
-    /// Fotos del negocio primero (la portada), luego las de la tarjeta; sin fotos del
-    /// negocio, las de viajeros para no dejar la galería vacía.
+    /// Arriba solo las fotos del negocio (Keyla, 4 Dic 2026): las de viajeros van en su
+    /// sección, y así el panel («1 de 3 fotos») coincide con lo que ve el visitante.
+    /// Sin fotos del negocio, la portada de la tarjeta o las de viajeros para no dejarla vacía.
     private var heroPhotos: [String] {
+        if !ownerUrls.isEmpty { return ownerUrls }
         var out: [String] = []
-        for u in ownerUrls + [card.coverUrl].compactMap({ $0 }) + (card.coverUrls ?? []) where !u.isEmpty && !out.contains(u) { out.append(u) }
+        for u in [card.coverUrl].compactMap({ $0 }) + (card.coverUrls ?? []) where !u.isEmpty && !out.contains(u) { out.append(u) }
         return out.isEmpty ? travelerPhotos : out
     }
     private var allPhotos: [String] {
