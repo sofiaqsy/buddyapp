@@ -416,13 +416,15 @@ extension ShareTarget {
     }
 }
 
-/// Marca «b.» de Buddy (cuadro verde, punto naranja).
+/// Marca de Buddy: la «B» del logo oficial en un cuadro verde (Keyla, 4 Dic 2026).
+/// Se usa en la tarjeta de compartir, la historia y la imagen.
 struct BuddyMark: View {
     var size: CGFloat = 30
     var inverted = false
     var body: some View {
-        (Text("b").foregroundColor(inverted ? Color.verde900 : .white) + Text(".").foregroundColor(Color(hex: "E8894E")))
-            .font(.system(size: size * 0.6, weight: .heavy))
+        Image("BuddyMark").renderingMode(.template).resizable().scaledToFit()
+            .foregroundStyle(inverted ? Color.verde900 : .white)
+            .padding(size * 0.18)
             .frame(width: size, height: size)
             .background(inverted ? Color.white : Color.verde900, in: RoundedRectangle(cornerRadius: size * 0.3))
             .accessibilityHidden(true)

@@ -8,8 +8,18 @@ struct FincasLinkAnswer: Decodable {
     let links: [Link]?
 }
 extension APIClient {
-    func linkFincasBusinesses(firebaseToken: String) async throws -> FincasLinkAnswer {
-        try await request(path: "/integrations/fincas/link", method: "POST", body: ["firebaseToken": firebaseToken])
+    /// `restoreFarmIds`: negocios quitados con «Quitar negocio» que la persona vuelve a agregar a
+    /// propósito. Sin ellos, buddy-core no vuelve a vincular un negocio quitado (Keyla, 4 Dic 2026).
+    func linkFincasBusinesses(firebaseToken: String, restoreFarmIds: [String] = []) async throws -> FincasLinkAnswer {
+        try await request(path: "/integrations/fincas/link", method: "POST",
+                          body: Self.fincasLinkBody(firebaseToken: firebaseToken, restoreFarmIds: restoreFarmIds))
+    }
+
+    /// Cuerpo de POST /integrations/fincas/link: la sincronización no manda restoreFarmIds.
+    static func fincasLinkBody(firebaseToken: String, restoreFarmIds: [String]) -> [String: Any] {
+        var body: [String: Any] = ["firebaseToken": firebaseToken]
+        if !restoreFarmIds.isEmpty { body["restoreFarmIds"] = restoreFarmIds }
+        return body
     }
 
     /// Quita el vínculo de esta cuenta con el negocio.

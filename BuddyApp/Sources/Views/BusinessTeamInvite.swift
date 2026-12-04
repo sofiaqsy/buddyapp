@@ -221,6 +221,7 @@ struct JoinBusinessView: View {
             let a = try await FincasAuth.join(code: invite.code)
             switch a.status {
             case "joined", "already_member":
+                if let name = a.businessName { await AccountStore.shared.restoreRemoved(named: name) }
                 await AccountStore.shared.syncFromServer()
                 let store = AccountStore.shared
                 if let name = a.businessName,

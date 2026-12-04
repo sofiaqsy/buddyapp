@@ -207,9 +207,12 @@ struct LinkBusinessView: View {
         linking = true
         defer { linking = false }
         do {
-            let r = try await APIClient.shared.linkFincasBusinesses(firebaseToken: s.idToken)
-            let links = r.links ?? []
+            // «Vincular» es agregarlos a propósito: los que la persona había quitado vuelven.
             let store = AccountStore.shared
+            let restore = store.removedAmong((answer?.businesses ?? []).compactMap(\.farmId))
+            let r = try await APIClient.shared.linkFincasBusinesses(firebaseToken: s.idToken, restoreFarmIds: restore)
+            store.forgetRemoved(restore)
+            let links = r.links ?? []
             for l in links where !store.businesses.contains(where: { $0.id == l.farmId }) {
                 store.businesses.append(ProtoBusiness(id: l.farmId, name: l.name, category: "Cuenta negocio", contact: ""))
             }

@@ -68,6 +68,8 @@ struct ListadoView: View {
             if showsMap { mapView } else { list }
         }
         .background(Color.hueso.ignoresSafeArea())
+        // Deslizar a la derecha desde el borde vuelve atrás, como el resto (Keyla, 4 Dic 2026).
+        .edgeSwipeBack { dismiss() }
     }
 
     // MARK: encabezado

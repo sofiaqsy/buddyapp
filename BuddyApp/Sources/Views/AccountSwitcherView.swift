@@ -43,6 +43,49 @@ final class AccountStore: ObservableObject {
         if activeBusinessId == id { activeBusinessId = nil }
     }
 
+    // MARK: Volver a agregar un negocio quitado (Keyla, 4 Dic 2026)
+    // buddy-core ya no vuelve a vincular solo un negocio quitado: hay que pedirlo con
+    // restoreFarmIds. Solo se pide cuando la persona lo agrega a propósito («Vincular»
+    // en Crear o vincular negocio, o el enlace de invitación), nunca al sincronizar.
+
+    /// Los de `farmIds` que la persona había quitado, sin repetir.
+    static func removedAmong(_ farmIds: [String], removed: Set<String>) -> [String] {
+        var seen = Set<String>()
+        return farmIds.filter { removed.contains($0) && seen.insert($0).inserted }
+    }
+
+    /// Los negocios llamados `name` (sin mayúsculas ni tildes) que la persona había quitado.
+    static func removedNamed(_ name: String, in list: [FincasAuth.Business], removed: Set<String>) -> [String] {
+        let same = list.filter { $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+        return removedAmong(same.compactMap(\.farmId), removed: removed)
+    }
+
+    func removedAmong(_ farmIds: [String]) -> [String] { Self.removedAmong(farmIds, removed: removedIds) }
+
+    /// Ya volvieron a vincularse en el servidor: dejan de estar quitados en el teléfono.
+    func forgetRemoved(_ farmIds: [String]) {
+        guard !farmIds.isEmpty else { return }
+        removedIds.subtract(farmIds)
+    }
+
+    /// Unirse con el enlace de invitación es pedir el negocio a propósito: si la persona lo
+    /// había quitado, vuelve a vincularse y deja de estar quitado. Sin señal no cambia nada.
+    @MainActor
+    func restoreRemoved(named name: String) async {
+        let removed = removedIds
+        guard !removed.isEmpty,
+              let token = try? await FincasAuth.validIdToken(),
+              let answer = try? await FincasAuth.session(idToken: token) else { return }
+        let ids = Self.removedNamed(name, in: answer.businesses ?? [], removed: removed)
+        guard !ids.isEmpty else { return }
+        do {
+            _ = try await APIClient.shared.linkFincasBusinesses(firebaseToken: token, restoreFarmIds: ids)
+            forgetRemoved(ids)
+        } catch {
+            dlog("🏪 [Accounts] no se pudo volver a vincular \(name): \(error)")
+        }
+    }
+
     func update(_ b: ProtoBusiness) {
         if let i = businesses.firstIndex(where: { $0.id == b.id }) { businesses[i] = b }
     }
