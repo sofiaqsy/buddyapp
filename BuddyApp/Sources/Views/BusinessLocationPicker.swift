@@ -103,6 +103,7 @@ struct BusinessLocationPicker: View {
     enum Step { case coverFirst, nearby, map, confirmNew, noPlace, cover }
     /// Mi negocio: primero la foto de portada, después la ubicación (Keyla, 26 Nov 2026).
     private var coverFirst: Bool { onPicked == nil }
+    private var isPendingBusiness: Bool { businessId.hasPrefix("pending-") }
     @State private var pendingCover: Data?
     @State private var finishing = false
     /// Una sola pantalla: portada + ubicación + Guardar (Keyla, 26 Nov 2026).
@@ -181,14 +182,10 @@ struct BusinessLocationPicker: View {
                     Text("Los viajeros llegarán a este punto, así que marca la entrada.")
                         .font(.system(size: 14)).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
                 }
-                Button { Haptic.medium(); useCurrentLocation() } label: {
-                    whereOption(icon: "location.fill", filled: true, title: "Estoy en mi negocio ahora", badge: "MÁS PRECISO",
-                                subtitle: hereAddress.map { "Usar mi ubicación: \($0)" } ?? "Usar mi ubicación", chevron: false)
-                }
-                .buttonStyle(.pressable)
+                // «Estoy en mi negocio ahora» quitado (Keyla, 4 Dic 2026).
                 Button { focus = nil; focusSpotId = nil; withAnimation { step = .map } } label: {
                     whereOption(icon: "map", filled: false, title: "Buscar en el mapa", badge: nil,
-                                subtitle: "Si no estás en tu negocio ahora", chevron: true)
+                                subtitle: "Mueve el mapa hasta la entrada de tu negocio", chevron: true)
                 }
                 .buttonStyle(.pressable)
                 Button {
@@ -253,8 +250,11 @@ struct BusinessLocationPicker: View {
             VStack(spacing: Spacing.md) {
                 VStack(alignment: .leading, spacing: 4) {
                     if coverFirst { Text("Paso 1 de 2").font(BT.caption1).foregroundStyle(Color.inkMuted) }
-                    Text("¿DÓNDE ESTÁ TU NEGOCIO?")
-                        .font(BT.eyebrow).tracking(2).foregroundStyle(Color.inkMuted)
+                    // En "Agrega tu negocio" el encabezado del paso ya hace esta pregunta.
+                    if onPicked == nil {
+                        Text("¿DÓNDE ESTÁ TU NEGOCIO?")
+                            .font(BT.eyebrow).tracking(2).foregroundStyle(Color.inkMuted)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, Spacing.lg)
@@ -426,6 +426,19 @@ struct BusinessLocationPicker: View {
 
     private func saveNoPlace() async {
         guard let name = businessName, !name.isEmpty else { return }
+        if isPendingBusiness {
+            guard var b = store.businesses.first(where: { $0.id == businessId }) else { return }
+            var list = b.locations ?? []
+            var loc = BusinessLocation(name: name, lat: 0, lng: 0, spotId: nil)
+            loc.noPlace = true
+            loc.isMain = list.isEmpty
+            list.append(loc)
+            b.locations = list
+            store.update(b)
+            Haptic.success()
+            dismiss()
+            return
+        }
         savingNoPlace = true
         defer { savingNoPlace = false }
         do {
@@ -511,7 +524,7 @@ struct BusinessLocationPicker: View {
                     let ciudades = noPlaceAreas.compactMap(\.name).joined(separator: ", ")
                     // Sin local no va al mapa (Keyla, 2 Dic 2026).
                     Label(noPlace ? "Al guardar, \(nombre) aparecerá en listas y búsquedas de \(ciudades)"
-                                  : "Al guardar, \(nombre) estará en el mapa", systemImage: "checkmark")
+                                  : (isPendingBusiness ? "Al aprobar tu negocio, \(nombre) estará en el mapa" : "Al guardar, \(nombre) estará en el mapa"), systemImage: "checkmark")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color(red: 0x2F/255, green: 0x7A/255, blue: 0x4F/255))
                         .frame(maxWidth: .infinity)
@@ -546,6 +559,10 @@ struct BusinessLocationPicker: View {
         case .place(let name, let lat, let lng, let spotId):
             // Punto nuevo: se crea su ficha (queda en revisión) para poder guardar la portada,
             // y el negocio la reclama antes de subir la foto (Keyla, 26 Nov 2026).
+            // Negocio «En revisión»: aún no existe en el servidor de negocios (su id es
+            // «pending-…»), así que no se puede reclamar el lugar. Se guarda en el
+            // teléfono, como hacía el alta (Keyla, 4 Dic 2026: quedaba un lugar huérfano).
+            if isPendingBusiness { add(name: name, lat: lat, lng: lng, spotId: spotId); break }
             var id = spotId
             do {
                 if id == nil {
@@ -713,7 +730,7 @@ struct BusinessLocationPicker: View {
         }()
         let (spots, pois, byName) = await (spotsTask, poisTask, byNameTask)
         let dist: (CLLocation?) -> Double = { here.distance(from: $0 ?? here) }
-        nearby = (spots ?? []).filter { spot in
+        nearby = (spots ?? []).filter { !$0.isPublicPlace }.filter { spot in
             if NameMatch.similar(spot.name, name) { return true }
             guard let lat = spot.lat, let lng = spot.lng else { return false }
             return dist(CLLocation(latitude: lat, longitude: lng)) <= 60
@@ -732,7 +749,7 @@ struct BusinessLocationPicker: View {
     }
 
     private func checkBeforeNew(name: String, lat: Double, lng: Double) async {
-        let close = (try? await APIClient.shared.fetchNearbySpots(lat: lat, lng: lng, radius: 60)) ?? []
+        let close = ((try? await APIClient.shared.fetchNearbySpots(lat: lat, lng: lng, radius: 60)) ?? []).filter { !$0.isPublicPlace }
         if close.isEmpty {
             add(name: name, lat: lat, lng: lng, spotId: nil)
         } else {
@@ -837,17 +854,19 @@ private struct PickerChrome: ViewModifier {
                 }
             }
         } else {
+            // Sin barra blanca de iOS: el botón redondo de Buddy, como el resto de
+            // pantallas (Keyla, 4 Dic 2026: «parece otra ventana encima»).
             content
-                .navigationTitle("Agregar ubicación")
-                .navigationBarTitleDisplayMode(.inline)
-                // Barra sólida como en Compartir un lugar: el mapa empieza debajo.
-                .toolbarBackground(Color.surface, for: .navigationBar)
-                .toolbarBackground(.visible, for: .navigationBar)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        ToolbarBackButton { back() }
+                .toolbar(.hidden, for: .navigationBar)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    HStack {
+                        CircleBackButton { back() }
+                        Spacer()
                     }
+                    .padding(.horizontal, Spacing.edge).padding(.vertical, 6)
+                    .background(Color.lienzo)
                 }
+                .hidesBuddyTabBar()
         }
     }
 }

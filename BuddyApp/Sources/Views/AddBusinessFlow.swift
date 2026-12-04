@@ -1,7 +1,11 @@
 import SwiftUI
+import AuthenticationServices
 import CoreLocation
 
-/// "Agrega tu negocio" en 3 pasos (Keyla, 21 Nov 2026: el alta se sentía pesada).
+/// "Agrega tu negocio" en 2 pasos (Keyla, 4 Dic 2026: la ubicación ya no se pide
+/// al crear; va primero en el checklist "Siguiente:" de Mi negocio > Ubicaciones).
+/// Antes eran 3 pasos (21 Nov 2026) con "¿Dónde está?" al inicio; placeStep se
+/// conserva sin uso por si se vuelve a pedir.
 /// Reusa lo que la gente ya conoce:
 ///  1. ¿Dónde está? El mismo selector de "Agregar ubicación" (lugares cerca con
 ///     "Es mío", lugares del mapa sin dueño, el mapa). O "No tengo local fijo".
@@ -14,17 +18,16 @@ struct AddBusinessFlow: View {
     var onDone: () -> Void
 
     enum Step: Int { case place = 1, offer, contact }
-    @State private var step: Step = .place
+    @State private var step: Step = .offer
     @State private var location: BusinessLocation? = nil
-    @State private var noFixedPlace = false
+    @State private var noFixedPlace = true
     @State private var name = ""
     @State private var category: String? = nil
-    @State private var city = ""
+    @State private var city = LocationService.current?.currentCity ?? "Villa Rica"
     @State private var contact = ""
     @State private var authorized = false
     @State private var busy = false
     @State private var errorText: String? = nil
-    @State private var needsLogin = false
     @FocusState private var focus: Field?
     enum Field { case name, contact, city }
 
@@ -45,13 +48,13 @@ struct AddBusinessFlow: View {
         .navigationTitle("Agrega tu negocio")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if step != .place {
+            if step != .offer {
                 ToolbarItem(placement: .topBarLeading) {
                     ToolbarBackButton { goBack() }
                 }
             }
         }
-        .navigationBarBackButtonHidden(step != .place)
+        .navigationBarBackButtonHidden(step != .offer)
         .animation(.easeInOut(duration: 0.2), value: step)
     }
 
@@ -60,12 +63,12 @@ struct AddBusinessFlow: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                ForEach(1...3, id: \.self) { i in
-                    Capsule().fill(i <= step.rawValue ? Color.brand : Color.hairline).frame(height: 4)
+                ForEach(1...2, id: \.self) { i in
+                    Capsule().fill(i <= step.rawValue - 1 ? Color.brand : Color.hairline).frame(height: 4)
                 }
             }
             .accessibilityHidden(true)
-            Text("Paso \(step.rawValue) de 3").font(BT.caption1).foregroundStyle(Color.inkMuted)
+            Text("Paso \(step.rawValue - 1) de 2").font(BT.caption1).foregroundStyle(Color.inkMuted)
             Text(title).font(.system(.title2).weight(.bold)).foregroundStyle(Color.brand)
                 .accessibilityAddTraits(.isHeader)
         }
@@ -125,6 +128,7 @@ struct AddBusinessFlow: View {
                     TextField("Ej. Finca Las Orquídeas", text: $name)
                         .font(BT.callout)
                         .focused($focus, equals: .name)
+                        .autocorrectionDisabled()
                         .submitLabel(.done)
                         .padding(.horizontal, 16).frame(height: 50)
                         .background(Color.surface, in: Capsule())
@@ -195,12 +199,6 @@ struct AddBusinessFlow: View {
                 if let errorText {
                     Text(errorText).font(BT.footnote).foregroundStyle(Color.errorRed)
                 }
-                if needsLogin {
-                    NavigationLink(value: LinkBusinessRoute()) {
-                        Text("Entrar con Apple o Google").font(BT.footnoteBold).foregroundStyle(Color.brand)
-                            .frame(maxWidth: .infinity).frame(height: 48).background(Color.sageTint, in: Capsule())
-                    }
-                }
                 primaryButton(busy ? "Creando…" : "Crear negocio", enabled: canCreate) { Task { await create() } }
                 Text("Tu negocio quedará \"En revisión\". Mientras lo revisamos puedes completar tu perfil; cuando lo aprobemos podrás añadir productos.")
                     .font(BT.caption1).foregroundStyle(Color.inkMuted)
@@ -222,7 +220,7 @@ struct AddBusinessFlow: View {
             CategoryIconBadge(category: category ?? "", diameter: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(BT.headline).foregroundStyle(Color.ink).lineLimit(1)
-                Text([category, location?.address ?? (noFixedPlace ? "Sin local fijo" : nil), city.isEmpty ? nil : city]
+                Text([category, location?.address, city.isEmpty ? nil : city]
                         .compactMap { $0 }.joined(separator: " · "))
                     .font(BT.caption1).foregroundStyle(Color.inkMuted).lineLimit(2)
             }
@@ -265,7 +263,7 @@ struct AddBusinessFlow: View {
         focus = nil
         switch step {
         case .place: break
-        case .offer: step = .place
+        case .offer: break
         case .contact: step = .offer
         }
     }
@@ -286,11 +284,26 @@ struct AddBusinessFlow: View {
     // MARK: Crear (igual que antes: solicitud a la Cuenta negocio, queda en revisión)
 
     private func create() async {
-        errorText = nil; needsLogin = false
-        guard FincasAuth.hasSavedSession else {
-            errorText = "Primero entra con tu cuenta de Apple o Google; así el negocio queda a tu nombre."
-            needsLogin = true
-            return
+        errorText = nil
+        // La Cuenta negocio tiene su propio inicio de sesión. "Crear negocio" lo
+        // resuelve solo (Keyla, 4 Dic 2026: no pedir confirmar aparte): primero
+        // reusa la sesión de Google de Buddy sin ventanas; si no hay, abre Apple.
+        if !FincasAuth.hasSavedSession {
+            busy = true
+            if let s = await FincasAuth.silentGoogleSignIn() {
+                FincasAuth.save(s)
+            } else {
+                do {
+                    FincasAuth.save(try await FincasAuth.signIn(with: .apple))
+                } catch let e as ASAuthorizationError where e.code == .canceled {
+                    busy = false; return
+                } catch {
+                    busy = false
+                    errorText = "No pudimos confirmar tu cuenta. Intenta de nuevo."
+                    return
+                }
+            }
+            busy = false
         }
         busy = true
         defer { busy = false }
@@ -308,7 +321,7 @@ struct AddBusinessFlow: View {
             Haptic.success()
             onDone()
         } catch let e as FincasAuth.FincasError {
-            if case .signIn = e { needsLogin = true }
+            if case .signIn = e { FincasAuth.clear() }   // el próximo toque vuelve a confirmar solo
             errorText = e.localizedDescription
         } catch {
             errorText = "No pudimos enviar la solicitud. Revisa tu conexión e intenta de nuevo."

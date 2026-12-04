@@ -2573,6 +2573,7 @@ struct StoryViewerSheet: View {
     var onShowing: (String) -> Void = { _ in }
     /// Con zoom no se cambia de trip ni se cierra al arrastrar: se mira la foto.
     @State private var zoomed = false
+    @State private var sharing: ShareTarget?
     @State private var commentsFor: APIJourney? = nil
     /// Abrir ya con los comentarios arriba (ícono de chat de la tarjeta).
     var startWithComments = false
@@ -2715,10 +2716,11 @@ struct StoryViewerSheet: View {
                             }
                             .accessibilityLabel("Comentarios")
                             Spacer()
-                            ShareLink(item: "Publicación de \(authorName) en \(destName) — en Buddy") {
+                            Button { sharing = ShareTarget.post(journey, author: authorName, place: destName, photo: nil) } label: {
                                 Image(systemName: "square.and.arrow.up").font(.system(size: 20, weight: .medium))
                                     .foregroundStyle(.white).frame(width: 44, height: 44)
                             }
+                            .buttonStyle(.plain)
                             .accessibilityLabel("Compartir")
                         }
                         .padding(.top, 6)
@@ -2750,6 +2752,7 @@ struct StoryViewerSheet: View {
         .allowsHitTesting(phase == .presented)
         .onDisappear { flightSource?.store.hidden = nil }
         .interactiveDismissDisabled(commentsFor != nil)
+        .sheet(item: $sharing) { CompartirSheet(target: $0) }
         .statusBarHidden(hidesStatusBar && phase != .closing)
         // Fondo transparente: al arrastrar se ve la pantalla de abajo.
         .presentationBackground(.clear)

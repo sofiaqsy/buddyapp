@@ -1934,23 +1934,7 @@ struct TravelerStoriesSection: View {
     var body: some View {
         Group {
             if isLoading && stories.isEmpty {
-                VStack(alignment: .leading, spacing: Spacing.lg) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        SkeletonBox(cornerRadius: 0).frame(height: 300)
-                        HStack(spacing: 8) {
-                            SkeletonBox(cornerRadius: 12).frame(width: 24, height: 24)
-                            SkeletonBox(cornerRadius: 4).frame(width: 100, height: 13)
-                            Spacer(minLength: 4)
-                            SkeletonBox(cornerRadius: 4).frame(width: 50, height: 12)
-                        }
-                        .padding(14)
-                    }
-                    .background(Color.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg))
-                    .cardShadow()
-                    .padding(.horizontal, Spacing.edge)
-                }
-                .skeletonPulse()
+                CommunitySkeleton()
             } else if failed {
                 VStack(spacing: Spacing.sm) {
                     Text("No pudimos cargar las publicaciones")
@@ -2075,6 +2059,53 @@ struct TravelerStoriesSection: View {
 struct StoriesListRoute: Hashable {
     let title: String
     let journeys: [APIJourney]
+}
+
+/// Esqueleto de Comunidad con la forma de las filas (Keyla, 3 Dic 2026):
+/// chips de filtro y dos filas con título y tarjetas verticales.
+struct CommunitySkeleton: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            HStack(spacing: 8) {
+                ForEach([60, 150, 100], id: \.self) { w in
+                    SkeletonBox(cornerRadius: 17).frame(width: CGFloat(w), height: 34)
+                }
+            }
+            .padding(.horizontal, Spacing.edge)
+            ForEach(0..<2, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 10) {
+                    SkeletonBox(cornerRadius: 4).frame(width: 90, height: 11)
+                    SkeletonBox(cornerRadius: 6).frame(width: 160, height: 24)
+                    SkeletonBox(cornerRadius: 4).frame(width: 200, height: 13)
+                    // Mismo tamaño que las tarjetas reales: foto 270x320 y pie con autor.
+                    HStack(spacing: 12) {
+                        ForEach(0..<2, id: \.self) { _ in
+                            VStack(alignment: .leading, spacing: 0) {
+                                SkeletonBox(cornerRadius: 0).frame(width: 270, height: 320)
+                                HStack(spacing: 8) {
+                                    SkeletonBox(cornerRadius: 13).frame(width: 26, height: 26)
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        SkeletonBox(cornerRadius: 4).frame(width: 90, height: 12)
+                                        SkeletonBox(cornerRadius: 4).frame(width: 60, height: 10)
+                                    }
+                                }
+                                .padding(12)
+                            }
+                            .background(Color.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 22))
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+                .padding(.leading, Spacing.edge)
+            }
+        }
+        .padding(.top, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Cargando publicaciones")
+    }
 }
 
 struct StoriesRowsView: View {

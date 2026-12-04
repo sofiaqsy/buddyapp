@@ -1094,45 +1094,24 @@ struct ElegirLugarEnMapaView: View {
     @ViewBuilder
     private var panel: some View {
         if let spot = selected, fixedName != nil {
-            // Ubicación de un negocio: el mismo panel del mapa de siempre, en Fotos.
-            VStack(spacing: 0) {
-                // El mismo tirador del panel del mapa: tocarlo abre o cierra.
-                Capsule().fill(Color.border).frame(width: 40, height: 5)
-                    .frame(maxWidth: .infinity).frame(height: 30)
-                    .contentShape(Rectangle())
-                    .onTapGesture { setExpanded(!detailExpanded) }
-                    .padding(.bottom, -14)
-                PlaceGuideDetailSheet(
-                    place: spot.asPlace, destinationId: nil, buddyPresenceText: nil,
-                    isFavorite: false, onToggleFavorite: {},
-                    onNavigate: { onPickSpot(spot) },
-                    onClose: { setExpanded(false); selectedId = nil },
-                    expanded: detailExpanded,
-                    actionTitle: pickTitle, actionIcon: "checkmark.circle", startOnPhotos: true
-                )
-                if detailExpanded { Spacer(minLength: 0) }
+            // Ubicación de un negocio: la misma tarjeta del mapa de Lista/Mapa
+            // (BusinessRow) y «Es mi negocio» debajo, sin el panel con pestañas
+            // (Keyla, 4 Dic 2026: «reuse the map»).
+            VStack(spacing: 12) {
+                BusinessRow(card: APIPlaceCard(id: spot.id, name: spot.name, destinationId: nil, destinationName: nil,
+                                               lat: spot.lat, lng: spot.lng, distanceMeters: nil,
+                                               coverUrl: spot.coverUrl, coverUrls: nil, coverPhotos: nil,
+                                               coverAuthorName: nil, coverAuthorAvatarUrl: nil,
+                                               category: spot.placeCategory?.name, photoCount: 0, isNew: false,
+                                               buddyCount: 0, buddies: []), showsChevron: false)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+                if let errorMessage {
+                    Text(errorMessage).font(BT.caption1).foregroundStyle(Color.red)
+                }
+                primaryButton(title: pickTitle, enabled: !isSubmitting, loading: isSubmitting) { onPickSpot(spot) }
             }
-            .fixedSize(horizontal: false, vertical: !detailExpanded)
-            // Mismo alto mínimo que el detalle del mapa: no cambia al pasar de pestaña.
-            .frame(minHeight: PlaceGuideDetailSheet.minHeight + 30, alignment: .top)
-            .frame(height: detailExpanded ? expandedHeight : nil, alignment: .top)
-            // El blanco llega hasta el borde de abajo, como el panel del mapa de un lugar.
-            .background(UnevenRoundedRectangle(topLeadingRadius: Radius.lg, topTrailingRadius: Radius.lg)
-                .fill(Color.surface).ignoresSafeArea(edges: .bottom))
-            // Arriba: tapa el mapa. Abajo: vuelve. Derecha: atrás. Igual que el mapa de un lugar.
-            .gesture(
-                DragGesture(minimumDistance: 10)
-                    .onEnded { v in
-                        let w = v.translation.width, h = v.predictedEndTranslation.height
-                        if abs(v.translation.height) > abs(w) {
-                            // Igual de sensible que el mapa de un lugar (Keyla, 23 Nov 2026).
-                            if h < -30 { setExpanded(true) }
-                            else if h > 30 { setExpanded(false) }
-                        } else if w > 90, w > abs(h) * 2 || v.predictedEndTranslation.width > 220 && w > abs(h) * 2 {
-                            Haptic.light(); onSwipeBack?()
-                        }
-                    }
-            )
+            .padding(Spacing.edge)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let spot = selected {
             VStack(alignment: .leading, spacing: Spacing.sm) {
                 Text(spot.isPendingApproval ? "LUGAR POR REVISAR" : "LUGAR EN EL MAPA")

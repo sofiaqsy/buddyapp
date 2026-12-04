@@ -33,6 +33,7 @@ struct BusinessPageView: View {
     @State private var allProducts: BusinessProductsRoute?
     @State private var editing: BusinessPlaceRoute?
     @State private var showMap = false
+    @State private var sharing: ShareTarget?
     @State private var showTransport = false
     @ObservedObject private var spotsStore = SpotsStore.shared
     /// Negocios de transporte de la zona: la fila «¿Necesitas transporte?» abre su lista.
@@ -44,6 +45,8 @@ struct BusinessPageView: View {
     @State private var photoGone = false
     /// Datos de la visita cuando el negocio también es lugar turístico.
     @State private var touristVisit: APIClient.VisitInfo?
+    /// La ficha se muestra completa de una vez: mientras carga, solo el loader (Keyla, 3 Dic 2026).
+    @State private var ready = false
 
     struct PhotoSet: Identifiable { let id = UUID(); let photos: [String]; let start: Int; var zoom: String = "g" }
     struct GalleryRoute: Identifiable { let id = UUID(); let photos: [String] }
@@ -111,7 +114,9 @@ struct BusinessPageView: View {
                     if !ownerUrls.isEmpty { photosSection }
                     if let h = info?.hours, h.count == 7 { hoursSection(h) }
                     if hasVisitInfo { visitSection }
-                    if hasLocation && !HomeRowsView.touristCategories.contains(HomeRowsView.categoryName(card)) { locationSection }
+                    // «Ubicación» quitada (Keyla, 3 Dic 2026); en su lugar «Cómo llegar» para cualquier negocio:
+                    // los pasos del dueño o, sin pasos, solo el último paso con el mapa pequeño.
+                    if hasLocation { touristLocationSection((touristVisit ?? .empty).withoutSignal) }   // señal: solo en Lugar turístico
                     communitySection
                     }
                 }
@@ -131,12 +136,16 @@ struct BusinessPageView: View {
         // Volver, guardar y compartir quedan fijos arriba al desplazar (Keyla, 2 Dic 2026).
         .overlay(alignment: .top) { pinnedTopBar }
         .background(Color.lienzo.ignoresSafeArea())
+        // El esqueleto va debajo de la franja de volver deslizando: tapaba el gesto.
+        // Ya guardada: nunca se dibuja el esqueleto. Quitarlo al instante durante la
+        // animación de entrada dejaba una copia invisible que tapaba el botón volver.
+        .overlay { if !ready && PageCache.business[spotId] == nil { PageLoader { dismiss() } } }
         .edgeSwipeBack { dismiss() }
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .task(id: spotId) { await load() }
+        .task(id: spotId) { await open() }
         .fullScreenCover(isPresented: $showMap) {
             PlaceFocusMapScreen(card: card, onOpenPage: { showMap = false })
         }
@@ -155,6 +164,7 @@ struct BusinessPageView: View {
                              sourceFrame: { n in v.photos.indices.contains(n) ? photoFrames.source("\(v.zoom)|\(v.photos[n])") : nil },
                              landingChrome: AnyView(pinnedTopBar))
         }
+        .sheet(item: $sharing) { CompartirSheet(target: $0) }
         .sheet(item: $fullGallery) { g in PlaceFullGallerySheet(placeName: readableBusinessName(card.name), photos: g.photos) }
         .navigationDestination(item: $chatTarget) { t in BusinessChatView(target: t, pushed: true) }
         .navigationDestination(item: $productRoute) { r in ProductDetailView(route: r) }
@@ -191,7 +201,8 @@ struct BusinessPageView: View {
                         .disabled(info == nil)
                         .accessibilityLabel(saved ? "Quitar de guardados" : "Guardar")
                     }
-                    ShareLink(item: shareText) { circle { BuddyIcon(name: .compartir, size: 20, duotone: false) } }
+                    Button { sharing = shareTarget } label: { circle { BuddyIcon(name: .compartir, size: 20, duotone: false) } }
+                        .buttonStyle(.plain)
                         .accessibilityLabel("Compartir")
                 }
             }
@@ -248,9 +259,16 @@ struct BusinessPageView: View {
             .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
     }
 
-    private var shareText: String {
-        "\(readableBusinessName(card.name)) en Villa Rica"
-            + (hasLocation ? ": https://maps.google.com/?q=\(card.lat!),\(card.lng!)" : "")
+    /// «Compartir negocio» (canvas «Compartir negocio · 1–4»); con «Lugar turístico» activado, como lugar.
+    private var shareTarget: ShareTarget {
+        let tourist = info?.touristKind != nil
+        let names = products.map(\.name).filter { !$0.isEmpty }
+        return ShareTarget(kind: tourist ? .lugar : .negocio, spotId: spotId, name: readableBusinessName(card.name),
+                           eyebrow: eyebrow,
+                           subtitle: ([card.category] + [names.isEmpty ? nil : names.prefix(2).joined(separator: ", ")])
+                               .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") + " · Pide por chat en Buddy",
+                           coverUrl: heroPhotos.first, tags: Array(names.prefix(3)),
+                           photoCredit: readableBusinessName(card.name))
     }
 
     /// La ruta del panel de edición: la que trajo Negocio, o una armada con el contexto del dueño.
@@ -676,7 +694,8 @@ struct BusinessPageView: View {
     // MARK: Barra de abajo (como ProductDetailView)
 
     @ViewBuilder private var bottomBar: some View {
-        if ((linked && !isOwner) || (isOwner && ownerEditRoute != nil)) {
+        // Barra «Escribir» quitada para viajeros (Keyla, 3 Dic 2026); el dueño mantiene «Editar».
+        if isOwner && ownerEditRoute != nil {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(readableBusinessName(card.name)).buddyFont(16, .heavy).foregroundStyle(Color.verde900).lineLimit(1)
@@ -722,9 +741,24 @@ struct BusinessPageView: View {
     }
 
     private func loadProducts() async {
-        guard let page = try? await APIClient.shared.fetchSpotProducts(spotId: spotId) else { linked = false; return }
+        // Sin señal se queda lo que ya se mostraba.
+        guard let page = try? await APIClient.shared.fetchSpotProducts(spotId: spotId) else { if !ready { linked = false }; return }
         products = page.items
         linked = page.linked != false
+    }
+
+    /// Segunda vez: la última versión guardada al instante y se actualiza en silencio.
+    private func open() async {
+        if let c = PageCache.business[spotId] {
+            products = c.products; linked = c.linked; gallery = c.gallery; touristVisit = c.visit
+            ready = true
+            await load()
+        } else {
+            await load()
+            await PageLoader.preload(heroPhotos.first)
+            withAnimation(.easeOut(duration: 0.2)) { ready = true }
+        }
+        PageCache.business[spotId] = .init(products: products, linked: linked, gallery: gallery, visit: touristVisit)
     }
 
     private func load() async {
@@ -732,9 +766,10 @@ struct BusinessPageView: View {
         async let o: Void = ownerStore.load(spotId)
         async let g = try? APIClient.shared.fetchSpotGallery(spotId: spotId)
         async let p: Void = loadProducts()
-        gallery = await g ?? nil
+        if let x = await g { gallery = x }
         _ = await (i, o, p)
-        if info?.touristKind != nil { touristVisit = try? await APIClient.shared.fetchVisitInfo(spotId: spotId) }
+        // Todo negocio puede tener «Cómo llegar» (Keyla, 3 Dic 2026): se lee siempre.
+        if let v = try? await APIClient.shared.fetchVisitInfo(spotId: spotId) { touristVisit = v }
     }
 
     /// La entrada sale siempre de la fila «Entrada» del negocio (una sola fuente).
@@ -742,6 +777,72 @@ struct BusinessPageView: View {
         guard let e = info?.entry else { return nil }
         guard e.charges, let from = e.fromPrice else { return "Gratis" }
         return (e.rates.count > 1 ? "Desde " : "") + EntryInfo.money(from)
+    }
+}
+
+// MARK: - Carga de fichas: loader y última versión en memoria (Keyla, 3 Dic 2026)
+
+/// Lo ya cargado de cada ficha, mientras la app está abierta: abrirla otra vez es inmediato.
+@MainActor enum PageCache {
+    struct Business { var products: [FincasProduct]; var linked: Bool; var gallery: APIPlaceGallery?; var visit: APIClient.VisitInfo? }
+    struct Tourist {
+        var visit: APIClient.VisitInfo?; var about: String?; var gallery: APIPlaceGallery?
+        var nearby: [APIPlaceCard]; var nearbyCharging: [String: String]
+        var transport: APIPlaceCard?; var guide: APIPlaceCard?
+    }
+    static var business: [String: Business] = [:]
+    static var tourist: [String: Tourist] = [:]
+}
+
+/// Pantalla de carga de una ficha: fondo, botón volver y el indicador al centro.
+struct PageLoader: View {
+    let onBack: () -> Void
+    var body: some View {
+        // Esqueleto con la forma de la ficha (Keyla, 3 Dic 2026): foto, título, datos y texto.
+        VStack(alignment: .leading, spacing: 0) {
+            SkeletonBox().frame(height: 300)
+            VStack(alignment: .leading, spacing: 14) {
+                SkeletonBox(cornerRadius: 4).frame(width: 150, height: 12)
+                SkeletonBox(cornerRadius: 8).frame(width: 250, height: 32)
+                SkeletonBox(cornerRadius: 4).frame(width: 210, height: 14)
+                SkeletonBox(cornerRadius: 4).frame(width: 130, height: 14)
+                VStack(spacing: 10) {
+                    HStack(spacing: 10) { tile; tile }
+                    HStack(spacing: 10) { tile; tile }
+                }
+                .padding(.top, 12)
+                SkeletonBox(cornerRadius: 6).frame(width: 170, height: 22).padding(.top, 18)
+                SkeletonBox(cornerRadius: 4).frame(height: 14)
+                SkeletonBox(cornerRadius: 4).frame(width: 260, height: 14)
+            }
+            .padding(.horizontal, 20).padding(.top, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.lienzo, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
+            .offset(y: -28)
+            Spacer(minLength: 0)
+        }
+        .ignoresSafeArea(edges: .top)
+        .background(Color.lienzo.ignoresSafeArea())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Cargando")
+        .overlay(alignment: .topLeading) {
+            CircleBackButton(action: onBack).padding(.leading, 20).padding(.top, 8)
+        }
+        .transition(.opacity)
+    }
+
+    private var tile: some View {
+        SkeletonBox(cornerRadius: 18).frame(maxWidth: .infinity).frame(height: 68)
+    }
+
+    /// Baja la foto principal antes de mostrar la ficha (máx. 4 s: con poca señal no se espera más).
+    static func preload(_ url: String?) async {
+        guard let s = url, let u = URL(string: s) else { return }
+        await withTaskGroup(of: Void.self) { g in
+            g.addTask { _ = await ImageCache.shared.load(u) }
+            g.addTask { try? await Task.sleep(nanoseconds: 4_000_000_000) }
+            await g.next(); g.cancelAll()
+        }
     }
 }
 
@@ -1280,6 +1381,10 @@ struct TouristHowToGet: View {
             VStack(alignment: .leading, spacing: 14) {
                 if showsTitle { touristSectionTitle("Cómo llegar") }
                 VStack(alignment: .leading, spacing: 0) {
+                    if let start = visit.startPoint, !visit.steps.isEmpty {
+                        Text("Desde \(start)").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.inkMuted)
+                            .padding(.bottom, 10)
+                    }
                     ForEach(Array(visit.steps.enumerated()), id: \.offset) { i, s in
                         HStack(alignment: .top, spacing: 12) {
                             VStack(spacing: 4) {
@@ -1290,7 +1395,7 @@ struct TouristHowToGet: View {
                             .frame(width: 28)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.verde900)
-                                if let d = s.detail {
+                                if let d = s.summary {
                                     Text(d).font(.system(size: 13)).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
                                 }
                             }

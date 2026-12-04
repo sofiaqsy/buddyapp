@@ -130,10 +130,7 @@ struct YoView: View {
                 } else if !authState.isLoggedIn {
                     anonymousState
                 } else if isLoading {
-                    ZStack {
-                        Color.canvas.ignoresSafeArea()
-                        ProgressView().tint(Color.inkMuted)
-                    }
+                    ProfileSkeleton()
                 } else {
                     ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 0) {
@@ -311,15 +308,18 @@ struct YoView: View {
                     InviteTeamSheet(farmId: b.id, businessName: b.name)
                         .presentationDetents([.medium, .large])
                 }
+                .hidesBuddyTabBar()
             }
             .navigationDestination(for: EditProfileRoute.self) { _ in
                 EditProfileView(name: user?.fullName ?? "", bio: user?.bio ?? "") { name, bio in
                     user = user.map { u in var c = u; c.fullName = name; c.bio = bio; return c }
                 }
+                .hidesBuddyTabBar()
             }
             .navigationDestination(for: AccountsRoute.self) { _ in
                 AccountSwitcherView(personName: user?.fullName ?? "Tú",
                                     personAvatar: user?.avatarUrl) { navPath = NavigationPath() }
+                    .hidesBuddyTabBar()
             }
             .navigationDestination(for: BusinessSectionRoute.self) { r in
                 BusinessProfileEditor(businessId: r.businessId,
@@ -338,6 +338,7 @@ struct YoView: View {
             }
             .navigationDestination(for: BusinessLocationPickRoute.self) { route in
                 BusinessLocationPicker(businessId: route.businessId)
+                    .hidesBuddyTabBar()
             }
             .navigationDestination(for: FincasProductRoute.self) { route in
                 // «Agregar producto o servicio» abre primero «¿Qué vas a ofrecer?»
@@ -349,15 +350,18 @@ struct YoView: View {
             }
             .navigationDestination(for: LinkBusinessRoute.self) { _ in
                 LinkBusinessView { navPath = NavigationPath() }
+                    .hidesBuddyTabBar()
             }
             .navigationDestination(for: RegisterBusinessRoute.self) { _ in
                 // 3 pasos: dónde, qué ofreces, contacto (Keyla, 21 Nov 2026).
                 AddBusinessFlow { navPath = NavigationPath() }
+                    .hidesBuddyTabBar()
             }
             .navigationDestination(for: MyTripsRoute.self) { _ in
                 TripsView(embedded: true, externalPath: $navPath)
                     .environmentObject(authState)
                     .environmentObject(routeStore)
+                    .hidesBuddyTabBar()
             }
             .navigationDestination(for: APIPlaceCard.self) { place in
                 PlaceDestination(card: place)
@@ -1099,9 +1103,6 @@ struct YoView: View {
                         anonymousBenefit(icon: "camera",
                                          title: "Tus momentos",
                                          subtitle: "Las fotos y recuerdos que guardaste te siguen a donde vayas.")
-                        anonymousBenefit(icon: "person.2",
-                                         title: "Tu perfil de Buddy",
-                                         subtitle: "Si decides ayudar a otros viajeros, puedes configurarlo desde aquí.")
                     }
                     .padding(.bottom, Spacing.md)
 
@@ -2337,5 +2338,46 @@ struct StepDots: View {
             }
         }
         .accessibilityElement().accessibilityLabel("Paso \(current) de \(total)")
+    }
+}
+
+/// Esqueleto de Yo (Keyla, 3 Dic 2026): título, foto con nombre y datos,
+/// botones y la cuadrícula de publicaciones, como el perfil real.
+struct ProfileSkeleton: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                SkeletonBox(cornerRadius: 8).frame(width: 160, height: 32)
+                Spacer()
+                SkeletonBox(cornerRadius: 22).frame(width: 44, height: 44)
+            }
+            VStack(spacing: 10) {
+                SkeletonBox(cornerRadius: 48).frame(width: 96, height: 96)
+                SkeletonBox(cornerRadius: 6).frame(width: 170, height: 22).padding(.top, 6)
+                SkeletonBox(cornerRadius: 4).frame(width: 220, height: 13)
+                SkeletonBox(cornerRadius: 4).frame(width: 100, height: 13)
+                HStack(spacing: 10) {
+                    SkeletonBox(cornerRadius: 17).frame(width: 110, height: 34)
+                    SkeletonBox(cornerRadius: 17).frame(width: 80, height: 34)
+                }
+                .padding(.top, 6)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 24)
+            SkeletonBox(cornerRadius: 4).frame(width: 150, height: 12).padding(.top, 32)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(0..<6, id: \.self) { _ in
+                    SkeletonBox(cornerRadius: 14).aspectRatio(0.8, contentMode: .fit)
+                }
+            }
+            .padding(.top, 14)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Spacing.edge)
+        .padding(.top, Spacing.md)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color.canvas.ignoresSafeArea())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Cargando tu perfil")
     }
 }

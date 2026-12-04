@@ -32,12 +32,14 @@ struct TouristPlaceView: View {
     /// Negocios de «Cerca de aquí» que cobran su propia entrada.
     @State private var nearbyCharging: [String: String] = [:]   // id → «Entrada S/ 10.00»
     @State private var heroIndex = 0
+    @State private var sharing: ShareTarget?
     @State private var viewerIndex: Int? = nil
     @State private var heroFrames = PhotoFrames()
     @State private var community: PlaceCommunityRoute? = nil
     /// Negocios reales para «¿Necesitas transporte?» y «Ve con un guía local»; sin uno, no se muestran.
     @State private var transport: APIPlaceCard? = nil
     @State private var guide: APIPlaceCard? = nil
+    @State private var ready = false
 
     private var spotId: String { card.id.lowercased() }
     private var heroPhotos: [String] {
@@ -63,7 +65,11 @@ struct TouristPlaceView: View {
                     if let v = visit, !v.bring.isEmpty || v.safetyNote != nil { bringSection(v) }
                     // Sin «Ve con un guía local» (Keyla, 3 Dic 2026).
                     if !nearby.isEmpty { nearbySection.id("cerca") }
-                    communitySection
+                    // Sin fotos de viajeros y sin poder subir: no se muestra un
+                    // título vacío. Con sesión verificada queda para aportar.
+                    if Session.isVerified || (gallery?.visits ?? []).contains(where: { $0.coverPhoto != nil }) {
+                        communitySection
+                    }
                     if let r = visit?.reviewedAt { footer(r) }
                 }
                 .padding(.horizontal, Spacing.edge)
@@ -81,11 +87,16 @@ struct TouristPlaceView: View {
         // Volver, guardar y compartir quedan fijos arriba al desplazar, como en la ficha
         // del negocio (Keyla, 2 Dic 2026).
         .overlay(alignment: .top) { topBar }
+        // El esqueleto va debajo de la franja de volver deslizando: tapaba el gesto.
+        // Ya guardada: nunca se dibuja el esqueleto. Quitarlo al instante durante la
+        // animación de entrada dejaba una copia invisible que tapaba el botón volver.
+        .overlay { if !ready && PageCache.tourist[spotId] == nil { PageLoader { dismiss() } } }
         .edgeSwipeBack { dismiss() }
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
-        .task(id: card.id) { await load() }
+        .task(id: card.id) { await open() }
         .navigationDestination(item: $community) { r in PlaceCommunityView(route: r) }
+        .sheet(item: $sharing) { CompartirSheet(target: $0) }
         .fullScreenCover(item: Binding(get: { viewerIndex.map { PhotoIndex(i: $0) } },
                                        set: { v in presentPhotoViewer { viewerIndex = v?.i } })) { p in
             // El mismo visor de todas las fotos (Keyla, 3 Dic 2026): deslizar de lado,
@@ -110,11 +121,12 @@ struct TouristPlaceView: View {
                     Haptic.select(); Task { _ = await infoStore.toggleSaved(spotId) }
                 }
             }
-            ShareLink(item: shareText) {
+            Button { sharing = shareTarget } label: {
                 Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Color.verde900).frame(width: 44, height: 44)
                     .background(Color.white, in: Circle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Compartir")
         }
         .padding(.horizontal, Spacing.edge)
@@ -156,8 +168,15 @@ struct TouristPlaceView: View {
         }
     }
 
-    private var shareText: String {
-        "\(card.name) en Villa Rica" + (card.lat.flatMap { la in card.lng.map { "https://maps.google.com/?q=\(la),\($0)" } }.map { ": \($0)" } ?? "")
+    /// «Compartir lugar» (canvas «Compartir · 1–4»).
+    private var shareTarget: ShareTarget {
+        let cat = card.category ?? ""
+        return ShareTarget(kind: .lugar, spotId: spotId, name: card.name,
+                           eyebrow: (["LUGAR TURÍSTICO"] + (cat.isEmpty ? [] : [cat.uppercased()])).joined(separator: " · "),
+                           subtitle: ([cat.isEmpty ? nil : cat, card.distanceMeters.map { "a \(String(format: "%.1f", Double($0) / 1000)) km" }]
+                               .compactMap { $0 }).joined(separator: " · "),
+                           coverUrl: heroPhotos.first, tags: cat.isEmpty ? [] : [cat],
+                           photoCredit: card.coverAuthorName)
     }
 
     private func circleButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
@@ -298,6 +317,10 @@ struct TouristPlaceView: View {
             VStack(alignment: .leading, spacing: 14) {
                 sectionTitle("Cómo llegar", eyebrow: "PASO A PASO")
                 VStack(alignment: .leading, spacing: 0) {
+                    if let start = visit?.startPoint, !steps.isEmpty {
+                        Text("Desde \(start)").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.inkMuted)
+                            .padding(.bottom, 10)
+                    }
                     ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
                         HStack(alignment: .top, spacing: 12) {
                             VStack(spacing: 4) {
@@ -308,7 +331,7 @@ struct TouristPlaceView: View {
                             .frame(width: 28)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.verde900)
-                                if let d = s.detail {
+                                if let d = s.summary {
                                     Text(d).font(.system(size: 13)).foregroundStyle(Color.inkMuted)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
@@ -484,6 +507,22 @@ struct TouristPlaceView: View {
     }
 
     // MARK: Acciones y carga
+    /// Primera vez: loader hasta tener todo. Después: la última versión al instante y se actualiza en silencio.
+    private func open() async {
+        if let c = PageCache.tourist[spotId] {
+            visit = c.visit; about = c.about; gallery = c.gallery; nearby = c.nearby
+            nearbyCharging = c.nearbyCharging; transport = c.transport; guide = c.guide
+            ready = true
+            await load()
+        } else {
+            await load()
+            await PageLoader.preload(heroPhotos.first)
+            withAnimation(.easeOut(duration: 0.2)) { ready = true }
+        }
+        PageCache.tourist[spotId] = .init(visit: visit, about: about, gallery: gallery, nearby: nearby,
+                                          nearbyCharging: nearbyCharging, transport: transport, guide: guide)
+    }
+
     private func load() async {
         async let v = try? APIClient.shared.fetchVisitInfo(spotId: spotId)
         async let g = try? APIClient.shared.fetchSpotGallery(spotId: spotId)
@@ -492,9 +531,10 @@ struct TouristPlaceView: View {
         let destPlaces: [APIPlace] = card.destinationId != nil
             ? ((try? await APIClient.shared.fetchPlaces(destinationId: card.destinationId!)) ?? []) : []
         if let me = destPlaces.first(where: { $0.id.lowercased() == spotId }) { about = me.description }
-        visit = await v ?? nil
-        gallery = await g ?? nil
-        let around = await near ?? []
+        // Si una consulta falla (poca señal), se queda lo que ya se mostraba.
+        if let x = await v { visit = x }
+        if let x = await g { gallery = x }
+        guard let around = await near else { await infoStore.load(spotId); return }
         let transportCats = ["Transporte con conductor", "Transporte", "Alquiler de vehículos"]
         transport = around.first { transportCats.contains(HomeRowsView.categoryName($0)) }
         guide = around.first { HomeRowsView.categoryName($0) == "Guías y actividades" }

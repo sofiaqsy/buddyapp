@@ -218,6 +218,8 @@ struct TouristCard: View {
 /// Fila de negocio: foto cuadrada, nombre, categoría y distancia, con flecha.
 struct BusinessRow: View {
     let card: APIPlaceCard
+    /// Sin flecha cuando la fila no se puede tocar (p. ej. el mapa de ubicación).
+    var showsChevron: Bool = true
     @ObservedObject private var ownerStore = OwnerPhotoStore.shared
 
     var body: some View {
@@ -236,9 +238,11 @@ struct BusinessRow: View {
                 if let d = plainDistance(card) { DistanceTag(text: d) }
             }
             Spacer(minLength: 4)
-            Image(systemName: "chevron.right")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color.inkMuted)
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color.inkMuted)
+            }
         }
         .task(id: card.id) { await ownerStore.loadIfNeeded(card.id.lowercased()) }
         .padding(10)

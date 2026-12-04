@@ -139,6 +139,16 @@ final class APIClient {
         // Read-only paths (GET /destinations, GET /feed, etc.) work with the anon key.
         // This creates a guest Traveler lazily on the first meaningful action.
         let writeMethods = ["POST", "PATCH", "PUT", "DELETE"]
+        // Lecturas también: casi todo /v1 exige token (requireAuth). Sin esto,
+        // en el primer arranque Inicio pedía journeys, productos y fotos sin
+        // sesión, recibía 401 y mostraba "No pudimos cargar".
+        if !writeMethods.contains(method), !Session.hasSession, !TravelerService.shared.hasSession {
+            if (try? await TravelerService.shared.ensureSession()) != nil {
+                await MainActor.run {
+                    NotificationCenter.default.post(name: .travelerSessionCreated, object: nil)
+                }
+            }
+        }
         let needsIdentity = writeMethods.contains(method) && !Session.hasSession
         if needsIdentity, !TravelerService.shared.hasSession {
             dlog("🌐 [APIClient] → lazy session creation triggered by \(method) \(path)")

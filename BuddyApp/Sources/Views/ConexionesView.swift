@@ -538,7 +538,7 @@ struct ConexionesView: View {
                     // Spinner SOLO antes de la primera carga — después, vacío
                     // significa empty state y las recargas son silenciosas
                     } else if !chatStore.hasLoadedOnce && chatStore.connections.isEmpty {
-                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                        ChatListSkeleton()
                     // Un buddy aprobado nunca ve el empty state: su sección de
                     // oportunidades es fija y tiene que estar ahí aunque hoy no
                     // haya a quién ayudar.
@@ -1397,6 +1397,40 @@ struct AvailableHelpCard: View {
 
 // MARK: – Connection Row (WhatsApp style)
 
+/// Esqueleto de Conexiones (Keyla, 3 Dic 2026): filas de chat con avatar,
+/// nombre, hora y último mensaje, como la lista real.
+struct ChatListSkeleton: View {
+    var showsSearch = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if showsSearch {
+                SkeletonBox(cornerRadius: 24).frame(height: 48).padding(.bottom, 14)
+            }
+            ForEach(0..<6, id: \.self) { i in
+                HStack(alignment: .top, spacing: 12) {
+                    SkeletonBox(cornerRadius: 26).frame(width: 52, height: 52)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            SkeletonBox(cornerRadius: 4).frame(width: CGFloat([140, 110, 160][i % 3]), height: 14)
+                            Spacer()
+                            SkeletonBox(cornerRadius: 4).frame(width: 36, height: 10)
+                        }
+                        SkeletonBox(cornerRadius: 4).frame(width: CGFloat([220, 180, 240][i % 3]), height: 12)
+                    }
+                    .padding(.top, 6)
+                }
+                .padding(.vertical, 12)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Spacing.edge)
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Cargando conversaciones")
+    }
+}
+
 struct ConnectionRow: View {
     let item: ChatStore.ConnectionItem
     let isActive: Bool
@@ -1528,7 +1562,7 @@ struct BusinessInboxView: View {
                 empty(icon: "hourglass", title: "Tu negocio está en revisión",
                       text: "Cuando lo aprobemos, aquí verás las preguntas de los visitantes.")
             } else if loading {
-                ProgressView().tint(Color.brand).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ChatListSkeleton(showsSearch: false)
             } else if items.isEmpty, business == nil {
                 visitorEmpty
             } else if items.isEmpty, let business {

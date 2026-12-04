@@ -411,6 +411,11 @@ struct APINearbySpot: Decodable, Identifiable {
     let status: String?
 
     var isPendingApproval: Bool { status == "pending" }
+    /// Solo /places/nearby lo manda. Sirve para no ofrecer plazas ni miradores
+    /// al dar de alta un negocio (Keyla, 4 Dic 2026).
+    struct CategoryRef: Decodable { let name: String? }
+    var category: CategoryRef? = nil
+    var isPublicPlace: Bool { HomeRowsView.touristCategories.contains(category?.name ?? "") }
 
     /// "a 40 m" / "a 1,2 km" — la pista que necesita el buddy para saber cuál
     /// de los locales cercanos es en el que está parado. Sin distancia cae al

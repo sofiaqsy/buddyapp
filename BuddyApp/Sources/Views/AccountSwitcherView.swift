@@ -36,6 +36,11 @@ final class AccountStore: ObservableObject {
         guard let token = try? await FincasAuth.validIdToken(),
               let answer = try? await FincasAuth.session(idToken: token) else { return }
         let approved = (answer.businesses ?? []).filter { $0.farmId != nil }
+        // Reintento: negocios ya aprobados con ubicaciones que aún solo están en el teléfono.
+        for b in businesses where b.pending != true && !b.id.hasPrefix("pending-")
+            && (b.locations ?? []).contains(where: { $0.spotId == nil && ($0.lat != 0 || $0.lng != 0) }) {
+            await pushLocalLocations(businessId: b.id)
+        }
         let missing = approved.filter { a in !businesses.contains { $0.id == a.farmId } }
         guard !missing.isEmpty else { return }
         _ = try? await APIClient.shared.linkFincasBusinesses(firebaseToken: token)
@@ -44,14 +49,42 @@ final class AccountStore: ObservableObject {
             if let i = businesses.firstIndex(where: {
                 $0.pending == true && $0.name.compare(a.name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
             }) {
+                let oldId = businesses[i].id, reviewCategory = businesses[i].category
                 var b = businesses[i]; b.id = farmId; b.pending = nil; b.category = "Cuenta negocio"
-                if activeBusinessId == businesses[i].id { activeBusinessId = farmId }
+                if activeBusinessId == oldId { activeBusinessId = farmId }
                 businesses[i] = b
+                await BusinessHomeView.handOffApproved(oldId: oldId, farmId: farmId, category: reviewCategory)
             } else {
                 businesses.append(ProtoBusiness(id: farmId, name: a.name, category: "Cuenta negocio", contact: ""))
             }
             dlog("🏪 [Accounts] negocio aprobado agregado: \(a.name)")
         }
+    }
+
+    /// Ubicaciones guardadas en el teléfono mientras el negocio estaba «En revisión»
+    /// (sin lugar en el servidor): al aprobarse se crean y se reclaman, como en el
+    /// selector de ubicación (Keyla, 4 Dic 2026). Las que fallan quedan para el próximo intento.
+    @MainActor
+    func pushLocalLocations(businessId: String) async {
+        guard let i = businesses.firstIndex(where: { $0.id == businessId }) else { return }
+        var locs = businesses[i].locations ?? []
+        var changed = false
+        for (k, loc) in locs.enumerated() where loc.spotId == nil && (loc.lat != 0 || loc.lng != 0) {
+            do {
+                let id = try await APIClient.shared.proposeSpot(name: loc.name, lat: loc.lat, lng: loc.lng).id
+                try await APIClient.shared.claimFincasSpot(spotId: id, farmId: businessId)
+                // La referencia («Puerta verde») también sube: sin ella «Cómo llegar» queda sin detalle (Keyla, 4 Dic 2026).
+                if let r = loc.reference?.trimmingCharacters(in: .whitespacesAndNewlines), !r.isEmpty {
+                    try? await APIClient.shared.saveSpotPlace(spotId: id, farmId: businessId, reference: r)
+                }
+                locs[k].spotId = id
+                changed = true
+            } catch {
+                dlog("🏪 [Accounts] no se pudo subir la ubicación \(loc.name): \(error)")
+            }
+        }
+        guard changed, let j = businesses.firstIndex(where: { $0.id == businessId }) else { return }
+        businesses[j].locations = locs
     }
 }
 

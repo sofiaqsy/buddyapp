@@ -128,7 +128,24 @@ extension APIClient {
 
     /// Ficha completa de un lugar turístico (migración 044). nil si Buddy aún no la llenó.
     struct VisitInfo: Decodable, Equatable {
-        struct Step: Decodable, Equatable { let title: String; let detail: String? }
+        struct Step: Decodable, Equatable {
+            let title: String
+            var detail: String? = nil
+            /// Ubicación → Cómo llegar (Keyla, 3 Dic 2026): a_pie | mototaxi | auto | bus, minutos y costo aproximado.
+            var mode: String? = nil
+            var minutes: Int? = nil
+            var cost: Double? = nil
+            static let modes = [("a_pie", "A pie"), ("mototaxi", "Mototaxi"), ("auto", "Auto"), ("bus", "Bus")]
+            static func modeLabel(_ m: String) -> String { modes.first { $0.0 == m }?.1 ?? m.capitalized }
+            /// Línea gris bajo el paso: «Mototaxi · 10 min · S/ 5 aprox.»; los pasos viejos muestran su detalle.
+            var summary: String? {
+                var parts: [String] = []
+                if let mode { parts.append(Self.modeLabel(mode)) }
+                if let minutes { parts.append("\(minutes) min") }
+                if let cost { parts.append("S/ \(cost == cost.rounded() ? String(Int(cost)) : String(format: "%.2f", cost)) aprox.") }
+                return parts.isEmpty ? detail : parts.joined(separator: " · ")
+            }
+        }
         let entryFee: String?
         let walkMinutes: Int?
         let difficulty: String?
@@ -141,6 +158,10 @@ extension APIClient {
         /// Horario de 7 días (migración 045); alwaysOpen = abierto todo el día.
         var hours: [DayHours]? = nil
         var alwaysOpen: Bool? = nil
+        /// Punto de partida de «Cómo llegar» (migración 057).
+        var startPoint: String? = nil
+        static let empty = VisitInfo(entryFee: nil, walkMinutes: nil, difficulty: nil, bestTime: nil, steps: [], bring: [],
+                                     safetyNote: nil, hasSignal: nil, reviewedAt: nil)
         /// Entrada gratis: el texto dice «Gratis» o «Libre».
         var isFree: Bool {
             guard let f = entryFee?.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) else { return false }
@@ -269,9 +290,21 @@ extension APIClient {
         var difficulty: String? = nil
         var bestTime: String? = nil
         var hasSignal: Bool? = nil
-        var steps: [VisitInfo.Step] = []
         var bring: [String] = []
         var safetyNote: String? = nil
+    }
+
+    /// Negocio · Ubicación → Cómo llegar (Keyla, 3 Dic 2026). Sin pasos se guarda vacío.
+    func saveHowToGet(spotId: String, farmId: String, startPoint: String?, steps: [VisitInfo.Step]) async throws {
+        struct Ok: Decodable {}
+        let body: [String: Any] = [
+            "farmId": farmId,
+            "start_point": (steps.isEmpty ? nil : startPoint) ?? NSNull(),
+            "steps": steps.map { ["title": $0.title, "mode": ($0.mode as Any?) ?? NSNull(),
+                                  "minutes": ($0.minutes as Any?) ?? NSNull(), "cost": ($0.cost as Any?) ?? NSNull()] as [String: Any] },
+        ]
+        let _: Ok = try await request(path: "/integrations/fincas/spots/\(spotId)/how-to-get", method: "PUT", body: body)
+        await VisitInfoStore.shared.forget(spotId)
     }
 
     func saveSpotTourist(spotId: String, farmId: String, draft d: TouristDraft) async throws {
@@ -283,7 +316,6 @@ extension APIClient {
             body["difficulty"] = d.difficulty ?? NSNull()
             body["best_time"] = d.bestTime ?? NSNull()
             body["has_signal"] = d.hasSignal ?? NSNull()
-            body["steps"] = d.steps.map { ["title": $0.title, "detail": ($0.detail as Any?) ?? NSNull()] as [String: Any] }
             body["bring"] = d.bring
             body["safety_note"] = d.safetyNote ?? NSNull()
         }

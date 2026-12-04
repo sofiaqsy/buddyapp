@@ -1777,12 +1777,14 @@ struct BusinessChatView: View {
                             ForEach(Array(messages.enumerated()), id: \.element.id) { i, m in
                                 messageRow(i, m).id(m.id)
                             }
+                            // Ancla al final: una fila puede tener varias vistas (tarjeta de reserva + nota).
+                            Color.clear.frame(height: 1).id("chat-bottom")
                         }
                         .padding(.horizontal, 14).padding(.vertical, Spacing.md)
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .onChange(of: messages.count) { _, _ in
-                        if let last = messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+                        if !messages.isEmpty { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
                     }
                 }
                 if side == "traveler" { paymentNote }
@@ -1895,9 +1897,12 @@ struct BusinessChatView: View {
 
     /// La última tarjeta de la conversación queda fija arriba: de qué se habla.
     private var pinnedCard: BizCard? {
-        if let c = messages.last(where: { $0.card != nil })?.card { return c }
-        return nil
+        guard let m = messages.last(where: { $0.card != nil }) else { return nil }
+        // Si lo último es una solicitud de reserva, su tarjeta ya lo dice todo: nada fijo arriba.
+        if hasReserva { return nil }
+        return m.card
     }
+    private var hasReserva: Bool { messages.contains { ReservaRequest(body: $0.body) != nil } }
 
     private func pinnedView(_ c: BizCard) -> some View {
         HStack(spacing: 12) {
@@ -1980,10 +1985,10 @@ struct BusinessChatView: View {
     private var quickQuestions: [String] {
         let cat = (target.category ?? "").folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
         var out: [String] = []
-        if cat.contains("transporte") { out.append("¿Hay salida hoy?") }
+        if cat.contains("transporte") { out.append(hasReserva ? "¿Me esperan si me demoro?" : "¿Hay salida hoy?") }
         else if HomeRowsView.isServiceCategory(target.category ?? "") { out.append("¿Tienen disponibilidad?") }
         else { out.append("¿Está abierto ahora?") }
-        out.append("¿Dónde los encuentro?")
+        if !hasReserva { out.append("¿Dónde los encuentro?") }
         let pays = target.spotId.flatMap { spotInfo.info[$0]?.paymentMethods } ?? []
         if pays.contains(where: { $0.lowercased().contains("yape") }) { out.append("¿Aceptan Yape?") }
         else { out.append("¿Cómo puedo pagar?") }
@@ -2038,6 +2043,30 @@ struct BusinessChatView: View {
                 .background(Color.pista, in: Capsule())
                 .frame(maxWidth: .infinity).padding(.top, i == 0 ? 0 : 8).padding(.bottom, 8)
         }
+        if let r = ReservaRequest(body: m.body) {
+            // Si la tarjeta del servicio ya estaba en el chat, el mensaje va sin ella: se usa la última foto conocida.
+            reservaCard(r, image: m.card?.imageUrl ?? target.card?.imageUrl
+                        ?? messages.last(where: { $0.card?.imageUrl != nil })?.card?.imageUrl ?? businessPhoto)
+                .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+            HStack(spacing: 4) {
+                Text(time(m) + (mine ? " · Enviado" : ""))
+                if mine, ConexionesStyle.isRead(lastAt: m.createdAt, readAt: otherReadAt) { ConexionesStyle.readCheck(size: 15) }
+            }
+            .buddyFont(11).foregroundStyle(Color.inkMuted)
+            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+            .padding(.horizontal, 4).padding(.top, 2).padding(.bottom, 6)
+            if mine, side == "traveler", m.id == messages.last(where: { ReservaRequest(body: $0.body) != nil })?.id {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "info.circle").font(.system(size: 16)).foregroundStyle(Color.verde900)
+                    Text("\(readableBusinessName(target.title)) te responde en este chat: confirma la reserva o propone otro horario.")
+                        .buddyFont(13).foregroundStyle(Color.verde900).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(hex: "E3ECE4"), in: RoundedRectangle(cornerRadius: 16))
+                .padding(.bottom, 10)
+            }
+        } else {
         if let card = m.card, card != pinnedCard {
             cardView(card).frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         }
@@ -2077,6 +2106,61 @@ struct BusinessChatView: View {
             .padding(mine ? .trailing : .leading, mine ? 4 : 34)
             .padding(.top, 2).padding(.bottom, 10)
         }
+        }
+    }
+
+    /// Tarjeta «RESERVA · Esperando respuesta» (tablero «Transporte · 2. Solicitud enviada»).
+    private func reservaCard(_ r: ReservaRequest, image: String?) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("RESERVA").buddyFont(10, .bold).tracking(1).foregroundStyle(Color.terracota600)
+                Spacer()
+                HStack(spacing: 5) {
+                    Image(systemName: "clock").font(.system(size: 11, weight: .bold))
+                    Text("Esperando respuesta").buddyFont(11, .bold)
+                }
+                .foregroundStyle(Color(hex: "8A3F14"))
+                .padding(.horizontal, 9).frame(height: 24)
+                .background(Color(hex: "FBE7DA"), in: Capsule())
+            }
+            HStack(spacing: 10) {
+                Color.paleSage.frame(width: 48, height: 48)
+                    .overlay(CachedImage(urlString: image) { img in img.resizable().scaledToFill() } placeholder: { Color.paleSage })
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(r.title).buddyFont(14, .heavy).foregroundStyle(Color.verde900).lineLimit(2)
+                    if let route = r.route { Text(route).buddyFont(12).foregroundStyle(Color.inkMuted).lineLimit(2) }
+                }
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                ForEach(r.fields, id: \.label) { f in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(f.label).buddyFont(11).foregroundStyle(Color.inkMuted)
+                        Text(f.value).buddyFont(14, .heavy).foregroundStyle(Color.verde900).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(ConexionesStyle.fondo, in: RoundedRectangle(cornerRadius: 12))
+                }
+            }
+            if let note = r.note {
+                Text("Nota: \(note)").buddyFont(12).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
+            }
+            if let total = r.total {
+                Divider()
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Total a pagar a \(readableBusinessName(target.title))").buddyFont(13).foregroundStyle(Color.inkMuted)
+                    Spacer()
+                    Text(total).buddyFont(17, .heavy).foregroundStyle(Color.verde900)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: 310)
+        .background(Color.white, in: UnevenRoundedRectangle(topLeadingRadius: 22, bottomLeadingRadius: 22,
+                                                            bottomTrailingRadius: 6, topTrailingRadius: 22))
+        .shadow(color: .black.opacity(0.06), radius: 5, y: 2)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: Burbujas

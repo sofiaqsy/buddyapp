@@ -104,9 +104,13 @@ final class MainJourneysUITests: XCTestCase {
     }
 
     /// 3. Yo: sin "Perfil de Buddy" ni contadores, y sin nombres de socios.
-    func test_3_yo_noBuddyProfileNoPartnerNames() {
+    func test_3_yo_noBuddyProfileNoPartnerNames() throws {
         let yo = app.buttons["Yo"].firstMatch
-        XCTAssertTrue(yo.waitForExistence(timeout: 20))
+        // En modo negocio la pestaña se llama «Negocio» y no hay «Yo» (4 Dic 2026).
+        if !yo.waitForExistence(timeout: 20) {
+            if app.buttons["Negocio"].firstMatch.exists { throw XCTSkip("La cuenta está en modo negocio: no hay pestaña Yo") }
+            XCTFail("No aparece la pestaña Yo")
+        }
         yo.tap()
         sleep(2)
         XCTAssertFalse(app.staticTexts["Perfil de Buddy"].exists)

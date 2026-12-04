@@ -26,6 +26,7 @@ struct TripCommentsView: View {
     var spotCard: APIPlaceCard? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @State private var sharing: ShareTarget?
     @State private var items: [APIClient.TripComment] = []
     @State private var loading = true
     @State private var text = ""
@@ -57,7 +58,8 @@ struct TripCommentsView: View {
     private func close() { if let onClose { onClose() } else { dismiss() } }
 
     var body: some View {
-        if post { postBody } else if embedded { embeddedBody } else { fullBody }
+        Group { if post { postBody } else if embedded { embeddedBody } else { fullBody } }
+            .sheet(item: $sharing) { CompartirSheet(target: $0) }
     }
 
     /// Panel que sube desde abajo dentro del visor. Bajar el asa o la cabecera
@@ -252,10 +254,11 @@ struct TripCommentsView: View {
             .buttonStyle(.plain)
             .disabled(!Session.isVerified)
             .accessibilityLabel(s.saved ? "Quitar de guardados" : "Guardar")
-            ShareLink(item: "Publicación de \(author) en \(place) — en Buddy") {
+            Button { sharing = ShareTarget.post(journey, author: author, place: place, photo: photoUrl) } label: {
                 Image(systemName: "square.and.arrow.up").font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(Color.verde900).frame(width: 44, height: 44)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Compartir")
         }
         .padding(.horizontal, 10).padding(.top, 6)

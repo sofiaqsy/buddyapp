@@ -227,6 +227,21 @@ final class PendingOwnerPhotos: ObservableObject {
         byBusiness[businessId] = list(businessId).filter { $0 != url }
     }
 
+    /// Al aprobarse, el negocio cambia de id («pending-…» → id del servidor):
+    /// las fotos guardadas pasan al nuevo id para que se suban (Keyla, 4 Dec 2026).
+    func move(from old: String, to new: String) {
+        guard old != new, let src = dir(old), let dst = dir(new),
+              FileManager.default.fileExists(atPath: src.path) else { return }
+        try? FileManager.default.createDirectory(at: dst, withIntermediateDirectories: true)
+        for url in list(old) {
+            try? FileManager.default.moveItem(at: url, to: dst.appendingPathComponent(url.lastPathComponent))
+        }
+        try? FileManager.default.removeItem(at: src)
+        byBusiness[old] = nil
+        byBusiness[new] = nil
+        byBusiness[new] = list(new)
+    }
+
     /// Sube las fotos guardadas a la primera ubicación y las borra del teléfono.
     func flush(_ ctx: BusinessEditContext) async {
         let files = list(ctx.businessId)
@@ -1536,6 +1551,7 @@ struct ProductDetailView: View {
     @State private var others: [FincasProduct] = []
     @State private var chatTarget: BusinessChatTarget?
     @State private var reserve: ServiceReserveRoute?
+    @State private var sharing: ShareTarget?
     /// El negocio de este producto es de la persona que mira: no puede pedirse a sí misma
     /// (el servidor responde «Este es tu negocio»).
     private var ownBusinessId: String? {
@@ -1633,19 +1649,38 @@ struct ProductDetailView: View {
         }
         .navigationDestination(item: $chatTarget) { t in BusinessChatView(target: t, pushed: true) }
         .navigationDestination(item: $reserve) { r in ServiceReserveView(route: r) }
+        .sheet(item: $sharing) { CompartirSheet(target: $0) }
     }
 
 
     /// Volver, guardar y compartir. El visor de fotos dibuja una copia que aparece al aterrizar la foto.
+    /// «Compartir producto» (canvas, Keyla 4 Dic 2026): el producto, no la presentación elegida;
+    /// «Desde» = la presentación disponible más barata; siempre dice quién lo vende.
+    private var shareTarget: ShareTarget {
+        let seller = readableBusinessName(card.name)
+        let available = shown.filter { ($0.stock ?? 1) > 0 }.compactMap(\.price)
+        let all = shown.compactMap(\.price)
+        let from = (available.isEmpty ? all : available).min()
+        let price = from.map { (Set(all).count > 1 ? "Desde " : "") + "S/ " + ($0 == $0.rounded() ? String(Int($0)) : String(format: "%.2f", $0)) }
+        let n = shown.count
+        return ShareTarget(kind: .producto, spotId: card.id, name: product.name,
+                           eyebrow: [card.category ?? (isService ? "Servicio" : "Producto local"), seller].joined(separator: " · ").uppercased(),
+                           subtitle: n > 1 ? "\(n) presentaciones" : (shown.first?.label ?? ""),
+                           coverUrl: product.coverUrl, tags: [], photoCredit: seller,
+                           price: price.map { available.isEmpty ? $0 + " · Agotado" : $0 }, seller: seller,
+                           productId: product.id, isService: isService)
+    }
+
     private var pinnedTopBar: some View {
                 HStack {
                     CircleBackButton { dismiss() }
                     Spacer()
                     HStack(spacing: 10) {
                         if Session.isVerified { saveButton }
-                        ShareLink(item: "\(product.name) de \(readableBusinessName(card.name)) en Villa Rica") {
+                        Button { sharing = shareTarget } label: {
                             DetailCircle { BuddyIcon(name: .compartir, size: 20, duotone: false) }
                         }
+                        .buttonStyle(.plain)
                         .accessibilityLabel("Compartir")
                     }
                 }
@@ -1987,14 +2022,29 @@ struct ServiceReserveView: View {
     @State private var pickup = ""
     @State private var roundTrip = false
     @State private var returnTime = Calendar.current.date(bySettingHour: 16, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var note = ""
+    @State private var pickingPickup = false
+    @State private var detail: ProductDetailRoute?
 
     private var perPerson: Bool { route.pres.unit == "por persona" }
     private var unitPrice: Double { route.pres.price ?? 0 }
-    private var total: Double { unitPrice * Double(people) * (route.trip != nil && roundTrip ? 2 : 1) }
-    /// «Personas» si el precio es por persona; si no, «Cantidad» (siempre se puede pedir más de uno).
-    private var qtyLabel: String { perPerson ? "Personas" : "Cantidad" }
+    /// Transporte «por viaje» o «por grupo»: el precio no se multiplica por las personas.
+    private var perTrip: Bool { ["por viaje", "por grupo"].contains(route.pres.unit ?? "") }
+    private var trips: Int { route.trip != nil && roundTrip ? 2 : 1 }
+    private var total: Double { unitPrice * Double(perTrip ? 1 : people) * Double(trips) }
+    /// Transporte: siempre «Personas» (tablero refinado). Si no, «Personas» solo si el precio es por persona.
+    private var countsPeople: Bool { perPerson || route.trip != nil }
+    private var qtyLabel: String { countsPeople ? "Personas" : "Cantidad" }
     private var qtyText: String {
-        perPerson ? (people == 1 ? "1 persona" : "\(people) personas") : (people == 1 ? "1 unidad" : "\(people) unidades")
+        countsPeople ? (people == 1 ? "1 persona" : "\(people) personas") : (people == 1 ? "1 unidad" : "\(people) unidades")
+    }
+    /// «Ida y vuelta · 2 × S/ 15 × 2 viajes»: cómo se llega al total.
+    private var breakdown: String? {
+        guard route.trip != nil else { return nil }
+        var parts = [PlaceGuideDetailSheet.soles(unitPrice)]
+        if !perTrip { parts.insert("\(people)", at: 0) }
+        if trips == 2 { parts.append("2 viajes") }
+        return (roundTrip ? "Ida y vuelta" : "Solo ida") + " · " + parts.joined(separator: " × ")
     }
     /// Desde mañana, como el tablero: el mismo día suele ser tarde para confirmar.
     /// Se calcula una vez al abrir la pantalla, no en cada render.
@@ -2017,12 +2067,7 @@ struct ServiceReserveView: View {
     private var timeText: String { fmt(time, "H:mm") }
     private var returnText: String { fmt(returnTime, "H:mm") }
     private var dayText: String { "\(dayName(days[day])) \(fmt(days[day], "d"))" }
-    private var summary: String {
-        var parts = [dayText, timeText]
-        if route.trip != nil, roundTrip { parts.append("vuelta \(returnText)") }
-        parts.append(qtyText)
-        return parts.joined(separator: " · ")
-    }
+    private var summary: String { [dayText, timeText, qtyText].joined(separator: " · ") }
 
     var body: some View {
         ScrollView {
@@ -2035,7 +2080,10 @@ struct ServiceReserveView: View {
                             .accessibilityAddTraits(.isHeader)
                     }
                 }
-                if let trip = route.trip { tripRoute(trip) }
+                if let trip = route.trip {
+                    serviceCard
+                    tripRoute(trip)
+                }
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Fecha").buddyFont(14, .heavy).foregroundStyle(Color.verde900)
                         .accessibilityAddTraits(.isHeader)
@@ -2062,6 +2110,7 @@ struct ServiceReserveView: View {
                     }
                     .scrollIndicators(.hidden)
                     .padding(.horizontal, -20)
+                    Text("Se reserva con 1 día de anticipación.").buddyFont(12).foregroundStyle(Color.inkMuted)
                 }
                 // Hora libre: aún no hay horarios por servicio.
                 HStack {
@@ -2079,7 +2128,9 @@ struct ServiceReserveView: View {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(qtyLabel).buddyFont(14, .heavy).foregroundStyle(Color.verde900)
-                            Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(perPerson ? "por persona" : "c/u")").buddyFont(12).foregroundStyle(Color.inkMuted)
+                            if route.trip == nil {
+                                Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(perPerson ? "por persona" : "c/u")").buddyFont(12).foregroundStyle(Color.inkMuted)
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         HStack(spacing: 0) {
@@ -2110,6 +2161,7 @@ struct ServiceReserveView: View {
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
                 }
+                if route.trip != nil { driverNote }
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
         }
@@ -2119,10 +2171,13 @@ struct ServiceReserveView: View {
         .background(Color.lienzo.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
-                HStack {
-                    Text(summary).buddyFont(14, .bold).foregroundStyle(Color.verde900)
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(summary).buddyFont(15, .heavy).foregroundStyle(Color.verde900)
+                        if let breakdown { Text(breakdown).buddyFont(12).foregroundStyle(Color.inkMuted) }
+                    }
                     Spacer()
-                    Text(BuddyFormat.price(total)).buddyFont(16, .heavy).foregroundStyle(Color.verde900)
+                    Text(BuddyFormat.price(total)).buddyFont(route.trip != nil ? 22 : 16, .heavy).foregroundStyle(Color.verde900)
                 }
                 Text("Aún no pagas nada. \(readableBusinessName(route.card.name)) confirma por chat y le pagas directamente.")
                     .buddyFont(12).foregroundStyle(Color.inkMuted).frame(maxWidth: .infinity, alignment: .leading)
@@ -2140,68 +2195,175 @@ struct ServiceReserveView: View {
         .hidesBuddyTabBar()
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .navigationDestination(item: $chatTarget) { t in BusinessChatView(target: t, pushed: true) }
+        .navigationDestination(item: $detail) { r in ProductDetailView(route: r) }
+        .fullScreenCover(isPresented: $pickingPickup) { pickupMap }
         .onAppear { if pickup.isEmpty { pickup = route.trip?.pickup ?? "" } }
     }
 
     // MARK: Transporte (tablero «Transporte · 1. Pedir reserva»)
 
+    /// El servicio elegido: foto, nombre y precio. Se toca para ver el detalle.
+    private var serviceCard: some View {
+        let cover = route.pres.photos?.first?.url ?? route.pres.photoUrl ?? route.product.coverUrl
+        return Button { detail = ProductDetailRoute(card: route.card, product: route.product, presId: route.pres.id) } label: {
+            HStack(spacing: 12) {
+                Color.paleSage.frame(width: 48, height: 48)
+                    .overlay(CachedImage(urlString: cover) { img in img.resizable().scaledToFill() } placeholder: {
+                        BuddyIcon(name: .eventos, size: 20)
+                    })
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(route.product.name).buddyFont(15, .bold).foregroundStyle(Color.verde900).lineLimit(1)
+                    Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(TransportListView.unitText(route.pres.unit))")
+                        .buddyFont(12).foregroundStyle(Color.inkMuted).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.inkMuted)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.pressable)
+        .accessibilityHint("Ver el detalle del servicio")
+    }
+
     private func tripRoute(_ trip: TransportTrip) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Ruta").buddyFont(14, .heavy).foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
+            Text("Ruta").buddyFont(15, .heavy).foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Te recoge en").buddyFont(12).foregroundStyle(Color.inkMuted)
-                    TextField("Dónde te recoge", text: $pickup)
-                        .buddyFont(15, .bold).foregroundStyle(Color.verde900)
-                        .submitLabel(.done)
+                HStack(spacing: 12) {
+                    Circle().strokeBorder(Color.verde900, lineWidth: 3).frame(width: 12, height: 12)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Te recoge en").buddyFont(12).foregroundStyle(Color.inkMuted)
+                        Text(pickup).buddyFont(16, .bold).foregroundStyle(Color.verde900).lineLimit(2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { pickingPickup = true } label: {
+                        HStack(spacing: 5) {
+                            LocationPin(size: 13)
+                            Text("Cambiar").buddyFont(13, .bold)
+                        }
+                        .foregroundStyle(Color.verde900)
+                        .padding(.horizontal, 12).frame(height: 34)
+                        .background(Color.lienzo, in: Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityLabel("Cambiar dónde te recoge")
                 }
                 .padding(.vertical, 12)
                 Divider()
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Destino").buddyFont(12).foregroundStyle(Color.inkMuted)
-                    Text(trip.destination).buddyFont(15, .bold).foregroundStyle(Color.verde900)
+                HStack(spacing: 12) {
+                    Circle().fill(Color(hex: "C8642F")).frame(width: 12, height: 12)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Destino").buddyFont(12).foregroundStyle(Color.inkMuted)
+                        Text(trip.destination).buddyFont(16, .bold).foregroundStyle(Color.verde900)
+                    }
+                    Spacer()
                 }
                 .padding(.vertical, 12)
             }
-            .padding(.horizontal, 16)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, 16).padding(.vertical, 2)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+        }
+    }
+
+    /// El mismo mapa de «Compartir un lugar»: tocar un lugar o dejar el pin en un punto.
+    private var pickupMap: some View {
+        let here = LocationService.current?.userLocation.map { ($0.coordinate.latitude, $0.coordinate.longitude) }
+        return ElegirLugarEnMapaView(
+            initialCoords: here ?? (-10.7351432, -75.2676019),
+            categories: [],
+            isSubmitting: false,
+            errorMessage: nil,
+            onPickSpot: { spot in pickup = spot.name; pickingPickup = false },
+            onPropose: { name, _, _, _ in pickup = name; pickingPickup = false },
+            pickTitle: "Recogerme aquí",
+            proposeTitle: "Recogerme aquí",
+            newEyebrow: "PUNTO DE RECOJO",
+            namePlaceholder: "¿Dónde te recoge? Ej. Hostal Villa",
+            suggestMapPlaces: true,
+            onSwipeBack: { pickingPickup = false }
+        )
+        .overlay(alignment: .topLeading) {
+            CircleBackButton { pickingPickup = false }
+                .background(Color.white, in: Circle())
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                .padding(.leading, 20).padding(.top, 8)
         }
     }
 
     @ViewBuilder private func tripReturn(_ trip: TransportTrip) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("¿Te recoge de vuelta?").buddyFont(14, .heavy).foregroundStyle(Color.verde900)
+            Text("¿Te recoge de vuelta?").buddyFont(15, .heavy).foregroundStyle(Color.verde900)
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 8) {
-                FilterChip(title: "Solo ida", selected: !roundTrip) { Haptic.select(); roundTrip = false }
-                FilterChip(title: "Ida y vuelta", selected: roundTrip) { Haptic.select(); roundTrip = true }
+                tripChoice("Solo ida", on: !roundTrip) { roundTrip = false }
+                tripChoice("Ida y vuelta", on: roundTrip) { roundTrip = true }
             }
             if roundTrip {
                 HStack {
-                    Text("Hora de regreso").buddyFont(14, .heavy).foregroundStyle(Color.verde900)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Hora de regreso").buddyFont(15, .heavy).foregroundStyle(Color.verde900)
+                        Text("Te recoge en \(trip.destination)").buddyFont(12).foregroundStyle(Color.inkMuted)
+                    }
                     Spacer()
                     DatePicker("Hora de regreso", selection: $returnTime, displayedComponents: .hourAndMinute)
                         .labelsHidden().tint(Color.verde900)
                         .environment(\.locale, Locale(identifier: "es_PE_POSIX@hours=h23"))
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
             }
             if trip.noSignal {
-                NoSignalNote(text: "En \(trip.destination) no hay señal: deja el regreso acordado.")
+                NoSignalNote(text: "En \(trip.destination) no hay señal. Deja la hora de regreso acordada desde aquí.")
             }
+        }
+    }
+
+    private func tripChoice(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button { Haptic.select(); action() } label: {
+            Text(title).buddyFont(14, .bold)
+                .foregroundStyle(on ? Color.white : Color.verde900)
+                .frame(maxWidth: .infinity).frame(height: 44)
+                .background(on ? Color.verde900 : Color.white, in: Capsule())
+                .overlay { if !on { Capsule().stroke(Color(hex: "DAD8CF"), lineWidth: 1) } }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private var driverNote: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Nota para el conductor").buddyFont(15, .heavy).foregroundStyle(Color.verde900)
+                Spacer()
+                Text("Opcional").buddyFont(12).foregroundStyle(Color.inkMuted)
+            }
+            TextField("Ej.: llevamos 2 mochilas grandes.", text: $note, axis: .vertical)
+                .lineLimit(2...5).buddyFont(14).foregroundStyle(Color.verde900)
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .frame(minHeight: 64, alignment: .topLeading)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(hex: "DAD8CF"), lineWidth: 1))
         }
     }
 
     /// Abre el chat del negocio con el servicio y envía un solo mensaje con la solicitud.
     private func send() {
-        var msg = "Hola, quiero reservar \(route.product.name) para el \(dayText.lowercased()) a las \(timeText)"
+        // Formato fijo «Clave: valor»: el negocio lo lee como texto y la app lo
+        // muestra como tarjeta de reserva (tablero «Transporte · 2. Solicitud enviada»).
+        var lines = [ReservaRequest.header, route.product.name]
         if let trip = route.trip {
-            msg += ". Recojo en \(pickup.trimmingCharacters(in: .whitespaces)) hacia \(trip.destination)"
-            msg += roundTrip ? ", ida y vuelta (regreso a las \(returnText))" : ", solo ida"
+            lines.append("Ruta: \(pickup.trimmingCharacters(in: .whitespaces)) → \(trip.destination)")
         }
-        msg += ", " + qtyText
-        msg += ". Total " + BuddyFormat.price(total) + "."
+        lines.append("Fecha: \(dayText)")
+        lines.append("\(route.trip != nil ? "Recojo" : "Hora"): \(timeText)")
+        if route.trip != nil { lines.append("Regreso: \(roundTrip ? returnText : "Solo ida")") }
+        lines.append("\(qtyLabel): \(people)")
+        lines.append("Total: \(BuddyFormat.price(total))")
+        let n = note.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+        if !n.isEmpty { lines.append("Nota: \(n)") }
+        let msg = lines.joined(separator: "\n")
         let cover = route.pres.photos?.first?.url ?? route.pres.photoUrl ?? route.product.coverUrl
         chatTarget = BusinessChatTarget(
             spotId: route.card.id.lowercased(), title: route.card.name,
@@ -2391,6 +2553,9 @@ struct BusinessLocationMapScreen: View {
     @State private var refDraft = ""
     @State private var saving = false
     @State private var errorText: String?
+    /// «Cómo llegar» se abre por estado, no con un NavigationLink con cierre: así un refresco
+    /// de la pantalla (referencia cargada) no cancela ni repite el push (Keyla, 3 Dic 2026: «bucle»).
+    @State private var howToGetSpot: String?
 
     private var biz: ProtoBusiness? { store.businesses.first { $0.id == businessId } }
     private var loc: BusinessLocation? { biz?.locations?.first { $0.id == locationId } }
@@ -2421,6 +2586,10 @@ struct BusinessLocationMapScreen: View {
         .hidesBuddyTabBar()
         .task(id: "\(l?.lat ?? 0),\(l?.lng ?? 0)") { await loadAddress(coord) }
         .task { await loadReference() }
+        .navigationDestination(item: $howToGetSpot) { spot in
+            BusinessHowToGetScreen(spotId: spot, farmId: businessId, businessName: loc?.name ?? biz?.name ?? "",
+                                   coordinate: loc.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) })
+        }
         .fullScreenCover(isPresented: $moving) {
             ElegirLugarEnMapaView(initialCoords: (coord.latitude, coord.longitude),
                                   categories: [], isSubmitting: saving, errorMessage: errorText,
@@ -2429,6 +2598,11 @@ struct BusinessLocationMapScreen: View {
                                   pickTitle: "Guardar aquí", proposeTitle: "Guardar aquí", newEyebrow: "MOVER EL PUNTO",
                                   fixedName: l?.name ?? biz?.name ?? "",
                                   onSwipeBack: { moving = false })
+            // Salida sin guardar, como el resto de pantallas (Keyla, 4 Dic 2026: no tenía atrás).
+            .overlay(alignment: .topLeading) {
+                CircleBackButton { moving = false }
+                    .padding(.leading, Spacing.edge).padding(.top, 8)
+            }
         }
         .alert("Referencia", isPresented: $editingRef) {
             TextField("Ej. Frente a la plaza, puerta verde", text: $refDraft)
@@ -2445,8 +2619,12 @@ struct BusinessLocationMapScreen: View {
                     Text("Villa Rica, Oxapampa, Pasco").buddyFont(13).foregroundStyle(Color.inkMuted)
                 }
                 Spacer(minLength: 8)
-                Text("En el mapa").buddyFont(12, .bold).foregroundStyle(Color.verde900)
-                    .padding(.horizontal, 10).padding(.vertical, 5).background(Color.paleSage, in: Capsule())
+                // En revisión aún no lo ven los viajeros (Keyla, 4 Dic 2026).
+                let inReview = biz?.pending == true || businessId.hasPrefix("pending-")
+                Text(inReview ? "En revisión" : "En el mapa").buddyFont(12, .bold)
+                    .foregroundStyle(inReview ? Color.terracota600 : Color.verde900)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(inReview ? Color.terracota600.opacity(0.12) : Color.paleSage, in: Capsule())
             }
             if let r = l?.reference, !r.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
@@ -2469,6 +2647,24 @@ struct BusinessLocationMapScreen: View {
                 .buttonStyle(.pressable)
                 .disabled(saving)
             }
+            // Ubicación → Cómo llegar (Keyla, 3 Dic 2026): para cualquier negocio.
+            if let spot = l?.spotId {
+                Button { howToGetSpot = spot } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "point.topleft.down.to.point.bottomright.curvepath").buddyFont(17).foregroundStyle(Color.verde900)
+                            .frame(width: 40, height: 40).background(Color.paleSage, in: RoundedRectangle(cornerRadius: 12))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Cómo llegar").buddyFont(15, .bold).foregroundStyle(Color.verde900)
+                            Text("Opcional · paso a paso desde un punto conocido").buddyFont(12).foregroundStyle(Color.inkMuted)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right").buddyFont(13, .semibold).foregroundStyle(Color.inkMuted)
+                    }
+                    .padding(.top, 4)
+                }
+                .buttonStyle(.pressable)
+            }
         }
         .padding(18)
         .background(Color.white, in: RoundedRectangle(cornerRadius: 24))
@@ -2479,6 +2675,10 @@ struct BusinessLocationMapScreen: View {
     private func loadAddress(_ c: CLLocationCoordinate2D) async {
         guard let p = try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: c.latitude, longitude: c.longitude)).first else { return }
         address = [p.thoroughfare, p.subThoroughfare].compactMap { $0 }.joined(separator: " ").nonEmpty ?? p.name
+        // Guarda la dirección para que la lista de Ubicaciones la muestre (no «Punto en el mapa»).
+        let text = [p.thoroughfare.map { t in p.subThoroughfare.map { "\(t) \($0)" } ?? t }, p.locality]
+            .compactMap { $0 }.joined(separator: ", ")
+        if !text.isEmpty, loc?.address != text { update { $0.address = text } }
     }
 
     /// La referencia guardada en el servidor gana a la del teléfono.
@@ -2715,7 +2915,7 @@ struct BusinessPhotosScreen: View {
             // Solo con al menos una foto (Keyla, 2 Dic 2026).
             if !list.isEmpty {
                 if ctx == nil {
-                    Text("Guardadas en tu teléfono. Se publican cuando guardes tu ubicación.")
+                    Text(businessId.hasPrefix("pending-") ? "Guardadas en tu teléfono. Se publican cuando aprobemos tu negocio." : "Guardadas en tu teléfono. Se publican cuando guardes tu ubicación.")
                         .buddyFont(12).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
                 }
                 Text("Usa ⋯ en una foto para ponerla de portada o eliminarla.")
@@ -2916,6 +3116,35 @@ struct BusinessNoPlaceScreen: View {
 // MARK: - Transporte (tablero «Ficha · ¿Necesitas transporte? → Transporte», 3 Dic 2026)
 // Los servicios de los negocios de transporte de la zona, con la tarjeta de servicio de
 // «Productos y servicios». Una acción por tarjeta: «Pedir reserva» (ServiceReserveView con la ruta).
+
+/// Solicitud de reserva enviada como texto con formato fijo (el servidor solo
+/// guarda tarjetas de producto o lugar). Se lee de vuelta para dibujar la tarjeta.
+struct ReservaRequest: Equatable {
+    static let header = "Solicitud de reserva"
+    let title: String
+    var route: String?
+    var fields: [(label: String, value: String)] = []
+    var total: String?
+    var note: String?
+
+    static func == (l: Self, r: Self) -> Bool { l.title == r.title && l.total == r.total && l.route == r.route }
+
+    init?(body: String) {
+        let lines = body.split(separator: "\n", omittingEmptySubsequences: true).map { String($0).trimmingCharacters(in: .whitespaces) }
+        guard lines.count >= 3, lines[0] == Self.header else { return nil }
+        title = lines[1]
+        for l in lines.dropFirst(2) {
+            guard let i = l.range(of: ": ") else { continue }
+            let k = String(l[..<i.lowerBound]), v = String(l[i.upperBound...])
+            switch k {
+            case "Ruta": route = v
+            case "Total": total = v
+            case "Nota": note = v
+            default: fields.append((k, v))
+            }
+        }
+    }
+}
 
 /// Aviso naranja: el lugar marcó «Sin señal de celular».
 struct NoSignalNote: View {

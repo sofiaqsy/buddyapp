@@ -164,8 +164,14 @@ final class TravelerService {
         }
         // First meaningful action: create a new guest traveler
         dlog("🧳 [TravelerService.ensureSession] → no session found, calling /travelers/init")
-        return try await createGuestSession()
+        // Al primer arranque varias lecturas llegan aquí a la vez: un solo
+        // /travelers/init para todas (si no, se creaban varios guests).
+        return try await guestCoalescer.run { [self] in
+            if let tid = travelerId { return try await refreshIfNeeded(travelerId: tid) }
+            return try await createGuestSession()
+        }
     }
+    private let guestCoalescer = RefreshCoalescer()
 
     // MARK: – Create guest session
 

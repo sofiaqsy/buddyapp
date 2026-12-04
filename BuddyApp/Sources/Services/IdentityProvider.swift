@@ -181,6 +181,25 @@ enum FincasAuth {
             let cred = try await GoogleProvider().signIn()
             postBody = "id_token=\(cred.identityToken)&providerId=google.com"
         }
+        return try await exchange(postBody: postBody)
+    }
+
+    /// Sin ventanas: si la persona ya entró a Buddy con Google, se reusa esa
+    /// cuenta para abrir la sesión de negocio (Keyla, 4 Dic 2026: no pedir
+    /// entrar dos veces). nil si no hay sesión de Google guardada.
+    static func silentGoogleSignIn() async -> Session? {
+        guard GIDSignIn.sharedInstance.hasPreviousSignIn() else { return nil }
+        do {
+            let user = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
+            guard let token = user.idToken?.tokenString else { return nil }
+            return try await exchange(postBody: "id_token=\(token)&providerId=google.com")
+        } catch {
+            dlog("🏪 [FincasAuth] Google silencioso falló: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    private static func exchange(postBody: String) async throws -> Session {
         var req = URLRequest(url: URL(string: "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=\(apiKey)")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -319,7 +338,9 @@ struct FincasProduct: Decodable, Identifiable, Hashable {
             // Servicio: "por noche" (sin el 1) (Keyla, 29 Nov 2026).
             if let u = unit, u.hasPrefix("por "), packSize == nil || packSize == 1 { return u }
             let size = packSize.map { $0.truncatingRemainder(dividingBy: 1) == 0 ? String(Int($0)) : String($0) } ?? ""
-            return [size, unit ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
+            // "12 unidades", no "12 unidad".
+            let u = (unit == "unidad" && (packSize ?? 1) != 1) ? "unidades" : (unit ?? "")
+            return [size, u].filter { !$0.isEmpty }.joined(separator: " ")
         }
     }
     let id: String

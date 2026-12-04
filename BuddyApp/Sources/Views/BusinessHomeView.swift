@@ -160,16 +160,46 @@ struct BusinessHomeView: View {
             }
             _ = try await APIClient.shared.linkFincasBusinesses(firebaseToken: token)
             let st = AccountStore.shared
+            let oldId = live.id, reviewCategory = live.category
             var approved = live
             approved.id = farmId
             approved.pending = nil
             approved.category = "Cuenta negocio"
-            st.businesses.removeAll { $0.id == live.id || $0.id == farmId }
+            st.businesses.removeAll { $0.id == oldId || $0.id == farmId }
             st.businesses.append(approved)
             st.activeBusinessId = farmId
+            await BusinessHomeView.handOffApproved(oldId: oldId, farmId: farmId, category: reviewCategory)
             Haptic.success()
         } catch {
             approvalNote = "No pudimos revisar ahora. Intenta de nuevo."
+        }
+    }
+
+    /// Lo que el dueño dejó en el teléfono mientras estaba «En revisión» pasa al negocio
+    /// aprobado: fotos (se suben al guardar la ubicación) y categoría (a la base), sin
+    /// tablas temporales (Keyla, 4 Dec 2026). Lo usan los dos caminos de aprobación.
+    @MainActor
+    static func handOffApproved(oldId: String, farmId: String, category: String?) async {
+        PendingOwnerPhotos.shared.move(from: oldId, to: farmId)
+        // Ubicaciones guardadas en el teléfono: se crean en el servidor (las fotos se suben a la primera).
+        await AccountStore.shared.pushLocalLocations(businessId: farmId)
+        await saveReviewCategory(category, farmId: farmId)
+    }
+
+    /// Pasa la categoría guardada en el teléfono a la base, solo si el negocio aún no tiene una.
+    /// Si falla, el dueño puede elegirla después en «Descripción y categoría».
+    static func saveReviewCategory(_ name: String?, farmId: String) async {
+        guard let name, !name.isEmpty, name != "Cuenta negocio" else { return }
+        do {
+            let farm = try await APIClient.shared.fetchFarmCategories(farmId: farmId)
+            guard farm.main == nil else { return }
+            let cats = try await APIClient.shared.fetchSpotCategories()
+            guard let match = cats.first(where: {
+                $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+            }) else { dlog("🏪 [Categorías] «\(name)» no está en el catálogo"); return }
+            try await APIClient.shared.setFarmCategories(farmId: farmId, main: match.id, secondary: [])
+        } catch {
+            dlog("🏪 [Categorías] no se pudo guardar al aprobar: \(error)")
         }
     }
 
@@ -270,6 +300,8 @@ struct BusinessHomeView: View {
             }
         }
         // Ubicaciones nuevas esperan aprobación: "En revisión" hasta que se aprueben (Keyla, 26 Nov 2026).
+        // Reintento: si al aprobarse no hubo señal, las ubicaciones del teléfono se suben al abrir.
+        .task { if isLinked { await AccountStore.shared.pushLocalLocations(businessId: live.id) } }
         .task(id: (live.locations ?? []).compactMap(\.spotId).joined()) { await loadPendingSpots(); await loadHeaderPlace() }
     }
 
@@ -494,10 +526,24 @@ struct BusinessHomeView: View {
             }
             .buttonStyle(.pressable)
             if remoteLoading && remote.isEmpty {
-                HStack(spacing: 10) {
-                    ProgressView().tint(Color.brand)
-                    Text("Cargando tus productos…").font(BT.callout).foregroundStyle(Color.inkMuted)
+                // Esqueleto con la forma de las tarjetas de producto (Keyla, 3 Dic 2026).
+                VStack(alignment: .leading, spacing: 16) {
+                    SkeletonBox(cornerRadius: 4).frame(width: 110, height: 11)
+                    ForEach(0..<3, id: \.self) { i in
+                        HStack(spacing: 12) {
+                            SkeletonBox(cornerRadius: 16).frame(width: 64, height: 64)
+                            VStack(alignment: .leading, spacing: 8) {
+                                SkeletonBox(cornerRadius: 4).frame(width: CGFloat([160, 130, 180][i]), height: 14)
+                                SkeletonBox(cornerRadius: 4).frame(width: 90, height: 12)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(12)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+                    }
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Cargando tus productos")
             } else if let remoteError, remote.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(remoteError).font(BT.footnote).foregroundStyle(Color.ink)

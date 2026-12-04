@@ -107,6 +107,9 @@ struct OpenStatusText: View {
         if let v = try? await APIClient.shared.fetchVisitInfo(spotId: spotId) { info[spotId] = v }
         else { asked.remove(spotId) }   // sin red: se vuelve a intentar la próxima vez
     }
+
+    /// Tras editar «Cómo llegar»: la próxima lectura trae lo nuevo.
+    func forget(_ spotId: String) { asked.remove(spotId); info[spotId] = nil }
 }
 
 /// Fila de un lugar guardado. Toda la fila abre el lugar; el marcador lo quita.
@@ -301,3 +304,337 @@ struct ProductTile: View {
     }
 }
 
+
+// MARK: - Compartir (lugar y negocio) · canvas «Compartir · 1–4» y «Compartir negocio · 1–4» (Keyla, 4 Dic 2026)
+//
+// UNA hoja para los dos: la ficha del lugar turístico y la del negocio arman un
+// ShareTarget y abren CompartirSheet. El enlace va a www.buddyapp.biz (buddy-admin),
+// que sirve la página web sin la app y la vista previa que ve el chat.
+
+struct ShareTarget: Identifiable {
+    enum Kind { case lugar, negocio, producto, publicacion }
+    let kind: Kind
+    /// Lugar o negocio: el spot. Producto: el spot del negocio. Publicación: el journey.
+    let spotId: String
+    /// Lugar, negocio o producto; en una publicación, el nombre de quien la publicó.
+    let name: String
+    /// «LUGAR TURÍSTICO · NATURALEZA» / «PRODUCTOS LOCALES · VILLA RICA».
+    let eyebrow: String
+    /// Una línea bajo el nombre en la vista previa.
+    let subtitle: String
+    let coverUrl: String?
+    /// Hasta 3 etiquetas para la historia (actividades o productos).
+    let tags: [String]
+    let photoCredit: String?
+    /// Producto: «Desde S/ 12» (la presentación disponible más barata, Keyla 4 Dic 2026).
+    var price: String? = nil
+    /// Producto: quién lo vende (siempre se muestra).
+    var seller: String? = nil
+    /// Producto: su id, para el enlace /n/<negocio>/<producto>.
+    var productId: String? = nil
+    var isService = false
+    /// Publicación: la ciudad.
+    var city = "Villa Rica"
+    var id: String { spotId + (productId ?? "") }
+
+    var path: String {
+        switch kind {
+        case .lugar: return "l/\(spotId.lowercased())"
+        case .negocio: return "n/\(spotId.lowercased())"
+        case .producto: return "n/\(spotId.lowercased())/\(productId ?? "")"
+        case .publicacion: return "p/\(spotId.lowercased())"
+        }
+    }
+    var url: URL { URL(string: "https://www.buddyapp.biz/\(path)")! }
+    var shortLink: String { "BUDDYAPP.BIZ/\(path.prefix(1).uppercased())" }
+    var title: String {
+        switch kind {
+        case .lugar: return "Compartir lugar"
+        case .negocio: return "Compartir negocio"
+        case .producto: return isService ? "Compartir servicio" : "Compartir producto"
+        case .publicacion: return "Compartir publicación"
+        }
+    }
+    var defaultMessage: String {
+        switch kind {
+        case .lugar: return "Mira este lugar en Villa Rica, ¿vamos?"
+        case .negocio: return "Mira este negocio en Villa Rica"
+        case .producto: return "Mira esto de Villa Rica: \(name)"
+        case .publicacion: return "Mira esta foto de \(name.split(separator: " ").first.map(String.init) ?? name) en Buddy"
+        }
+    }
+    var storyBadge: String {
+        switch kind {
+        case .lugar: return "LUGAR TURÍSTICO"
+        case .negocio: return "NEGOCIO LOCAL"
+        case .producto: return isService ? "SERVICIO EN VILLA RICA" : "PRODUCTO DE VILLA RICA"
+        case .publicacion: return "PUBLICACIÓN"
+        }
+    }
+    /// El botón blanco de la historia.
+    var storyLink: String {
+        switch kind {
+        case .producto: return isService ? "RESÉRVALO EN BUDDY" : "PÍDELO EN BUDDY"
+        case .publicacion: return "VER EN BUDDY"
+        default: return shortLink
+        }
+    }
+    var storyFooter: String {
+        switch kind {
+        case .producto: return "Producto local en Buddy"
+        case .publicacion: return "Publicación en Buddy"
+        default: return "Descúbrelo en Buddy"
+        }
+    }
+    /// La línea gris bajo las opciones.
+    var footnote: String {
+        switch kind {
+        case .producto: return "Se comparte el \(isService ? "servicio" : "producto"), no una presentación. El precio siempre es el actual del negocio."
+        case .publicacion: return "Se comparte con el nombre de \(name.split(separator: " ").first.map(String.init) ?? name). Si la publicación se borra o se hace privada, el enlace deja de funcionar."
+        default: return "«Chat» abre WhatsApp, Telegram o Mensajes con la vista previa lista."
+        }
+    }
+    /// La publicación no tiene «Imagen» (canvas «Compartir publicación · 1»).
+    var offersImage: Bool { kind != .publicacion }
+    var previewTitle: String {
+        switch kind {
+        case .lugar, .negocio: return "\(name) · Villa Rica"
+        default: return name
+        }
+    }
+}
+
+extension ShareTarget {
+    /// «Compartir publicación» (canvas, Keyla 4 Dic 2026). Enlace /p/<journey>.
+    static func post(_ j: APIJourney, author: String, place: String, photo: String?) -> ShareTarget {
+        let text = [j.title, j.description].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.joined(separator: ". ")
+        let city = place.isEmpty ? "Villa Rica" : place
+        return ShareTarget(kind: .publicacion, spotId: j.id, name: author, eyebrow: "PUBLICACIÓN",
+                           subtitle: (text.isEmpty ? "" : String(text.prefix(80)) + "\n") + "\(city) · Publicación en Buddy",
+                           coverUrl: photo ?? j.coverUrl, tags: [], photoCredit: nil, city: city)
+    }
+}
+
+/// Marca «b.» de Buddy (cuadro verde, punto naranja).
+struct BuddyMark: View {
+    var size: CGFloat = 30
+    var inverted = false
+    var body: some View {
+        (Text("b").foregroundColor(inverted ? Color.verde900 : .white) + Text(".").foregroundColor(Color(hex: "E8894E")))
+            .font(.system(size: size * 0.6, weight: .heavy))
+            .frame(width: size, height: size)
+            .background(inverted ? Color.white : Color.verde900, in: RoundedRectangle(cornerRadius: size * 0.3))
+            .accessibilityHidden(true)
+    }
+}
+
+/// Hoja «Compartir» (frame 1).
+struct CompartirSheet: View {
+    let target: ShareTarget
+    @Environment(\.dismiss) private var dismiss
+    @State private var message = ""
+    @State private var copied = false
+    @State private var working = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Text(target.title).font(.system(size: 20, weight: .heavy)).foregroundStyle(Color.verde900)
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
+                        .frame(width: 36, height: 36).background(Color(hex: "F2F1EC"), in: Circle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("Cerrar")
+            }
+            preview
+            VStack(alignment: .leading, spacing: 6) {
+                (Text("Mensaje ").font(.system(size: 13, weight: .bold))
+                 + Text("(puedes cambiarlo)").font(.system(size: 13, weight: .medium)).foregroundColor(Color.inkMuted))
+                    .foregroundStyle(Color.verde900)
+                TextField(target.defaultMessage, text: $message)
+                    .font(.system(size: 14)).foregroundStyle(Color.verde900)
+                    .padding(.horizontal, 14).frame(height: 46)
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(hex: "DAD8CF")))
+                    .accessibilityLabel("Mensaje")
+            }
+            HStack(spacing: 4) {
+                action("Chat", system: "bubble.left", bg: "E3F0E6", fg: "1F6A41") { shareLink() }
+                action("Historia", system: "rectangle.portrait", bg: "FBE7DA", fg: "A8521F") { Task { await shareImage(story: true) } }
+                if target.offersImage {
+                    action("Imagen", system: "photo", bg: "E3ECE4", fg: "243A30") { Task { await shareImage(story: false) } }
+                }
+                action(copied ? "Copiado" : "Copiar", system: copied ? "checkmark" : "link", bg: "F2F1EC", fg: "243A30") { copy() }
+                action("Más", system: "ellipsis", bg: "F2F1EC", fg: "243A30") { shareLink() }
+            }
+            .disabled(working)
+            Text(target.footnote)
+                .font(.system(size: 12)).foregroundStyle(Color.inkMuted)
+                .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 20).padding(.top, 22).padding(.bottom, 12)
+        .background(Color.white)
+        .onAppear { if message.isEmpty { message = target.defaultMessage } }
+        .presentationDetents([.height(560)])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(28)
+    }
+
+    private var preview: some View {
+        VStack(spacing: 0) {
+            Color(hex: "E3ECE4")
+                .overlay(CachedImage(urlString: target.coverUrl ?? "") { img in img.resizable().scaledToFill() } placeholder: { Color(hex: "E3ECE4") })
+                .frame(height: 150).clipped()
+                .accessibilityLabel("Vista previa: \(target.name)")
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(target.previewTitle).font(.system(size: 15, weight: .heavy)).foregroundStyle(Color.verde900).lineLimit(1)
+                    if let p = target.price {
+                        Text(p).font(.system(size: 14, weight: .heavy)).foregroundStyle(Color(hex: "2F7A4F"))
+                    }
+                    Text(target.subtitle).font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(2)
+                    if let seller = target.seller {
+                        Text("Lo vende \(seller) · Villa Rica").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.verde900).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                BuddyMark(size: 30)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+        }
+        .background(Color(hex: "F2F1EC"))
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+    }
+
+    private func action(_ label: String, system: String, bg: String, fg: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            VStack(spacing: 6) {
+                Image(systemName: system).font(.system(size: 21, weight: .semibold)).foregroundStyle(Color(hex: fg))
+                    .frame(width: 56, height: 56).background(Color(hex: bg), in: Circle())
+                Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.verde900)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private var text: String { message.trimmingCharacters(in: .whitespaces).isEmpty ? target.defaultMessage : message }
+
+    private func shareLink() { presentShare([ShareMessage(text: text, url: target.url)]) }
+
+    private func copy() {
+        UIPasteboard.general.string = "\(text) \(target.url.absoluteString)"
+        Haptic.select(); copied = true
+        Task { try? await Task.sleep(for: .seconds(2)); copied = false }
+    }
+
+    /// Historia 1080×1920 (frame 3) o imagen 1200×630 (la vista previa).
+    @MainActor private func shareImage(story: Bool) async {
+        working = true; defer { working = false }
+        var photo: UIImage?
+        if let s = target.coverUrl, let u = URL(string: s) { photo = await ImageCache.shared.load(u) }
+        let r = ImageRenderer(content: story ? AnyView(ShareStoryCard(target: target, photo: photo))
+                                             : AnyView(SharePreviewCard(target: target, photo: photo)))
+        r.scale = 3
+        guard let img = r.uiImage else { return }
+        presentShare(story ? [img] : [img, ShareMessage(text: text, url: target.url)])
+    }
+
+    private func presentShare(_ items: [Any]) {
+        guard let root = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first?.rootViewController else { return }
+        var top = root; while let p = top.presentedViewController { top = p }
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        vc.popoverPresentationController?.sourceView = top.view
+        top.present(vc, animated: true)
+    }
+}
+
+/// Texto + enlace para el menú de compartir: el enlace va como URL para que el chat arme la vista previa.
+final class ShareMessage: NSObject, UIActivityItemSource {
+    let text: String, url: URL
+    init(text: String, url: URL) { self.text = text; self.url = url }
+    func activityViewControllerPlaceholderItem(_ c: UIActivityViewController) -> Any { url }
+    func activityViewController(_ c: UIActivityViewController, itemForActivityType t: UIActivity.ActivityType?) -> Any? {
+        t == .copyToPasteboard ? "\(text) \(url.absoluteString)" : "\(text)\n\(url.absoluteString)"
+    }
+}
+
+/// Historia 9:16 (frame 3). Se dibuja a 360×640 pt × 3 = 1080×1920 px.
+struct ShareStoryCard: View {
+    let target: ShareTarget
+    let photo: UIImage?
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            Color(hex: "0E1A14")
+            if let photo { Image(uiImage: photo).resizable().scaledToFill().frame(width: 360, height: 640).clipped() }
+            LinearGradient(stops: [.init(color: .black.opacity(0.35), location: 0), .init(color: .clear, location: 0.22),
+                                   .init(color: .clear, location: 0.45), .init(color: Color(hex: "0C1611").opacity(0.85), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 13) {
+                Text(target.storyBadge).font(.system(size: 10, weight: .heavy)).tracking(1).foregroundStyle(.white)
+                    .padding(.horizontal, 11).frame(height: 26).background(Color(hex: "2F7A4F"), in: Capsule())
+                Text(target.name).font(.system(size: 40, weight: .heavy)).tracking(-1.2).foregroundStyle(.white)
+                    .lineLimit(3).minimumScaleFactor(0.6)
+                if let p = target.price {
+                    Text(p).font(.system(size: 20, weight: .heavy)).foregroundStyle(Color.verde900)
+                        .padding(.horizontal, 14).frame(height: 40).background(Color.white, in: Capsule())
+                }
+                if let seller = target.seller {
+                    Label(seller, systemImage: "storefront").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                } else {
+                    Label(target.kind == .publicacion ? target.city : "Villa Rica, Oxapampa", systemImage: "mappin")
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                }
+                if !target.tags.isEmpty {
+                    HStack(spacing: 7) {
+                        ForEach(Array(target.tags.prefix(3)), id: \.self) { t in
+                            Text(t).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                                .padding(.horizontal, 11).frame(height: 28)
+                                .background(Color.white.opacity(0.2), in: Capsule())
+                                .overlay(Capsule().stroke(Color.white.opacity(0.4)))
+                        }
+                    }
+                }
+                Label(target.storyLink, systemImage: "link").font(.system(size: 13, weight: .heavy)).tracking(0.4)
+                    .foregroundStyle(Color.verde900).padding(.horizontal, 16).frame(height: 42)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                    .frame(maxWidth: .infinity)
+                HStack {
+                    HStack(spacing: 8) { BuddyMark(size: 22, inverted: true); Text(target.storyFooter).font(.system(size: 12, weight: .bold)) }
+                    Spacer()
+                    if let c = target.photoCredit { Text("Foto: \(c)").font(.system(size: 10)).opacity(0.75) }
+                }
+                .foregroundStyle(.white).padding(.top, 14)
+            }
+            .padding(.horizontal, 20).padding(.bottom, 30)
+        }
+        .frame(width: 360, height: 640)
+        .environment(\.colorScheme, .light)
+    }
+}
+
+/// Imagen 1200×630 (canvas «Imagen de vista previa»). 400×210 pt × 3.
+struct SharePreviewCard: View {
+    let target: ShareTarget
+    let photo: UIImage?
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            Color.verde900
+            if let photo { Image(uiImage: photo).resizable().scaledToFill().frame(width: 400, height: 210).clipped() }
+            LinearGradient(colors: [.clear, Color(hex: "0C1611").opacity(0.85)], startPoint: .top, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(target.eyebrow).font(.system(size: 9, weight: .bold)).tracking(1).foregroundStyle(Color(hex: "F3C9A8"))
+                Text(target.name).font(.system(size: 28, weight: .heavy)).tracking(-0.8).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.6)
+                if let p = target.price { Text(p).font(.system(size: 15, weight: .heavy)).foregroundStyle(.white) }
+                Text(target.seller.map { "Lo vende \($0)" } ?? "\(target.kind == .publicacion ? target.city : "Villa Rica, Oxapampa") · Perú")
+                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
+            }
+            .padding(18)
+            HStack(spacing: 6) { BuddyMark(size: 22, inverted: true); Text("Buddy").font(.system(size: 13, weight: .heavy)).foregroundStyle(.white) }
+                .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(width: 400, height: 210)
+    }
+}
