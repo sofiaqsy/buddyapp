@@ -345,23 +345,15 @@ final class AuthService {
     }
 
     // MARK: – Complete profile para usuarios de Apple/Google (sin sesión Supabase)
-    /// Usa el traveler JWT directamente — no requiere access_token de Supabase.
+    /// Usa el traveler JWT — no requiere access_token de Supabase.
+    /// Va a PATCH /v1/users/{travelerId}: buddy-core quitó PATCH /v1/auth/profile el
+    /// 4 Dic 2026 (99e29fa) y respondía 404, así que Editar perfil mostraba «No se pudo
+    /// guardar» (6 Dic 2026). /users/{id} escribe la misma fila de travelers, solo deja
+    /// cambiar el perfil propio, y APIClient renueva la sesión si el token venció.
     func completeProfileForSocialLogin(fullName: String) async throws {
-        guard let token = traveler.token else { throw AuthError.noSession }
-
-        let url = URL(string: "\(coreURL)/profile")!
-        var req = URLRequest(url: url)
-        req.httpMethod = "PATCH"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(token)",  forHTTPHeaderField: "Authorization")
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["full_name": fullName])
-
-        let (data, response) = try await session.data(for: req)
-        let status  = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let bodyStr = String(data: data, encoding: .utf8) ?? "empty"
-        dlog("👤 completeProfileSocial → status: \(status), body: \(bodyStr)")
-
-        guard (200...299).contains(status) else { throw AuthError.sendFailed(bodyStr) }
+        guard traveler.token != nil, let travelerId = traveler.travelerId else { throw AuthError.noSession }
+        try await APIClient.shared.updateUserName(travelerId: travelerId, fullName: fullName)
+        dlog("completeProfileSocial → saved")
         defaults.set(true, forKey: "buddy.onboardingDone")
     }
 

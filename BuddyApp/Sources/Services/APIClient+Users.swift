@@ -250,6 +250,12 @@ extension APIClient {
         try await requestVoid(path: "/users/\(travelerId)", method: "PATCH", body: ["bio": bio])
     }
 
+    /// Nombre del perfil (Editar perfil, IdentitySheet). Antes iba a /auth/profile,
+    /// que buddy-core ya no tiene (404 desde el 4 Dic 2026).
+    func updateUserName(travelerId: String, fullName: String) async throws {
+        try await requestVoid(path: "/users/\(travelerId)", method: "PATCH", body: ["full_name": fullName])
+    }
+
     func deleteAccount() async throws {
         try await requestVoid(path: "/users/me", method: "DELETE")
     }

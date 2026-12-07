@@ -134,6 +134,32 @@ final class AuthServiceTests: XCTestCase {
         XCTAssertFalse(traveler.needsReauth)
     }
 
+    /// Editar perfil (6 Dic 2026): el nombre iba a PATCH /v1/auth/profile, que buddy-core
+    /// ya no tiene (404, «No se pudo guardar»). Ahora va a PATCH /v1/users/{travelerId}
+    /// con { full_name }. Servidor falso: nada sale a internet.
+    func test_saveName_patchesOwnTravelerRow() async throws {
+        let original = APIClient.session
+        APIClient.session = StubURLProtocol.session()
+        defer { APIClient.session = original }
+        let id = "test-\(UUID().uuidString)"
+        traveler.hydrate(travelerId: id, token: "T1", status: "verified", secret: nil)
+        StubURLProtocol.handler = { r in
+            r.url?.path == "/v1/users/\(id)" ? .init(status: 200, body: Data("{}".utf8)) : .init(status: 404)
+        }
+
+        try await auth.completeProfileForSocialLogin(fullName: "Keyla Prueba")
+
+        let r = try XCTUnwrap(StubURLProtocol.requests.first { $0.url?.path == "/v1/users/\(id)" })
+        XCTAssertEqual(r.httpMethod, "PATCH")
+        XCTAssertNil(StubURLProtocol.requests.first { $0.url?.path.hasSuffix("/auth/profile") == true })
+        let body = try XCTUnwrap(r.httpBodyStream.map { s -> Data in
+            s.open(); defer { s.close() }; var d = Data(); var b = [UInt8](repeating: 0, count: 1024)
+            while s.hasBytesAvailable { let n = s.read(&b, maxLength: 1024); if n <= 0 { break }; d.append(b, count: n) }; return d } ?? r.httpBody)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
+        XCTAssertEqual(json, ["full_name": "Keyla Prueba"])
+        XCTAssertTrue(defaults.bool(forKey: "buddy.onboardingDone"))
+    }
+
     func test_verifiedTraveler_authRejected_keepsAccountAsksLogin() async {
         signedIn()
         traveler.hydrate(travelerId: "V1", token: "old", status: "verified", secret: nil)
