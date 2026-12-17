@@ -139,4 +139,27 @@ final class DecodingTests: XCTestCase {
         let back = try JSONDecoder().decode([String: LocalProductsCache.Entry].self, from: JSONEncoder().encode(all))
         XCTAssertEqual(back["a"]?.items, all["a"]?.items)
     }
+
+    // Buscar encuentra todos los productos (Keyla, 17 Dic 2026): Inicio mostraba 1 de los
+    // 4 tours de Mashin y Buscar usaba esa misma lista cortada.
+
+    func test_searchList_keepsEveryProductOfOneStore() throws {
+        let card = try JSONDecoder.buddy.decode(APIPlaceCardsResponse.self, from: fixture("place_cards")).items[0]
+        let tours = ["Perené", "Oxapampa", "Villa Rica", "Pozuzo"].map { product($0, visible: [true]) }
+        let all = LocalProductTile.tiles(card: card, items: tours)
+        let out = LocalProductTile.searchList(first: [all[3]], all: all)
+        XCTAssertEqual(out.map(\.product.name), ["Pozuzo", "Perené", "Oxapampa", "Villa Rica"])
+    }
+
+    func test_tiles_skipHiddenPrices() throws {
+        let card = try JSONDecoder.buddy.decode(APIPlaceCardsResponse.self, from: fixture("place_cards")).items[0]
+        let out = LocalProductTile.tiles(card: card, items: [product("Café", visible: [true, false])])
+        XCTAssertEqual(out.map { $0.pres?.id }, ["Café-0"])
+    }
+
+    private func product(_ name: String, visible: [Bool]) -> FincasProduct {
+        let pres: [[String: Any]] = visible.enumerated().map { ["id": "\(name)-\($0.offset)", "unit": "por persona", "price": 70, "visible": $0.element] }
+        let d = try! JSONSerialization.data(withJSONObject: ["id": name, "name": name, "presentations": pres])
+        return try! JSONDecoder().decode(FincasProduct.self, from: d)
+    }
 }

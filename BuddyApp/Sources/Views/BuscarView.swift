@@ -265,7 +265,7 @@ struct BuscarView: View {
         }
         if !prods.isEmpty {
             group("Productos locales") {
-                ForEach(prods.prefix(6)) { t in
+                ForEach(prods) { t in
                     row(icon: AnyView(thumb(t.pres?.photos?.first?.url ?? t.product.coverUrl ?? t.card.coverUrl, fallback: .productos)), title: highlighted(t.product.name),
                         subtitle: productSubtitle(t), fill: t.product.name) { open { onOpenProduct(t) } }
                 }

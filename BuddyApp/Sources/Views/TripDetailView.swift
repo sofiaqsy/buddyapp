@@ -2465,6 +2465,21 @@ struct LocalProductTile: Identifiable {
     let card: APIPlaceCard
     let product: FincasProduct
     let pres: FincasProduct.Presentation?
+
+    /// Una por presentación visible; el producto solo, si no tiene ninguna.
+    static func tiles(card: APIPlaceCard, items: [FincasProduct]) -> [LocalProductTile] {
+        items.flatMap { p -> [LocalProductTile] in
+            let shown = (p.presentations ?? []).filter { $0.visible != false }
+            if shown.isEmpty { return [LocalProductTile(id: "\(card.id)-\(p.id)", card: card, product: p, pres: nil)] }
+            return shown.map { LocalProductTile(id: "\(card.id)-\(p.id)-\($0.id)", card: card, product: p, pres: $0) }
+        }
+    }
+
+    /// La lista de Buscar: primero los de Inicio, en su orden, y después todos los demás, sin repetir.
+    static func searchList(first: [LocalProductTile], all: [LocalProductTile]) -> [LocalProductTile] {
+        var seen = Set<String>()
+        return (first + all).filter { seen.insert($0.id).inserted }
+    }
 }
 
 /// Cara de la tarjeta de producto del panel (foto cuadrada, nombre, precio y

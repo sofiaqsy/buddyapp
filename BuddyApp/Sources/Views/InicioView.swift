@@ -3374,6 +3374,9 @@ struct HomeRowsView: View {
     /// Fila "Servicios locales" (Keyla, 28 Nov 2026): lo que ofrecen transporte,
     /// guías, centros recreativos y hospedaje, aparte de los productos.
     @State private var localServices: [LocalProductTile] = []
+    /// Todo lo que ofrecen los negocios de la zona, para Buscar. Las filas de Inicio se
+    /// cortan para no repetir tienda; Buscar no debe perder ninguno (Keyla, 17 Dic 2026).
+    @State private var searchProducts: [LocalProductTile] = []
     /// Coincidencias en productos: id del lugar -> productos que coinciden.
     @State private var productHits: [String: [ProductSearchHit.P]] = [:]
     @FocusState private var searchFocused: Bool
@@ -3532,6 +3535,8 @@ struct HomeRowsView: View {
             for id in prefetchKey.split(separator: ",") { RouteStore.prefetch(destinationId: String(id)) }
         }
         .task(id: localProductsKey) { await loadLocalProducts() }
+        // El dueño publicó, cambió u ocultó algo: Inicio y Buscar lo muestran sin reabrir la app.
+        .onReceive(NotificationCenter.default.publisher(for: .fincasProductsChanged)) { _ in Task { await loadLocalProducts() } }
         .task(id: touristDestinationId) {
             if let id = touristDestinationId { await loadTouristPlaces(destinationId: id) }
             // Ya se sabe si hay lugares para la portada (evita el salto al abrir, 13 Dic 2026).
@@ -3655,7 +3660,7 @@ struct HomeRowsView: View {
         // Entra y sale como una ventana, no desde abajo (Keyla, 5 Dic 2026).
         .slideCover(isPresented: $showBuscar) {
             BuscarView(categories: shortcutItems, touristPlaces: touristPlaces, businesses: local,
-                       products: localProducts + localServices,
+                       products: searchProducts,
                        onOpenCategory: { openListado($0) }, onOpenPlace: onOpenPlace,
                        onOpenProduct: { t in
                            openTile(t)
@@ -3852,7 +3857,7 @@ struct HomeRowsView: View {
     /// sus últimos productos guardados en el teléfono.
     private func loadLocalProducts() async {
         let spots = Array(local.prefix(20))
-        guard !spots.isEmpty else { localProducts = []; localServices = []; return }
+        guard !spots.isEmpty else { localProducts = []; localServices = []; searchProducts = []; return }
         // Los últimos productos guardados: se ven al instante, y se quedan si el servidor
         // de productos falla, en vez de esconder la sección (Keyla, 15 Dic 2026).
         let saved = LocalProductsCache.load()
@@ -3881,6 +3886,8 @@ struct HomeRowsView: View {
         for c in spots { pages[c.id] = (c, items[c.id.lowercased()] ?? []) }
         localProducts = interleaved(spots, pages: pages) { !Self.isServiceCategory($0.category) }
         localServices = interleaved(spots, pages: pages) { Self.isServiceCategory($0.category) }
+        let everything = spots.flatMap { c in LocalProductTile.tiles(card: c, items: pages[c.id]?.1 ?? []) }
+        searchProducts = LocalProductTile.searchList(first: localProducts + localServices, all: everything)
     }
 
     /// Categorías cuyo catálogo son servicios, no cosas para llevar (Keyla, 28 Nov 2026).
@@ -3899,12 +3906,7 @@ struct HomeRowsView: View {
         var perStore: [[LocalProductTile]] = []
         for c in rotated(spots) where include(c) {
             guard let (card, items) = pages[c.id] else { continue }
-            var mine: [LocalProductTile] = []
-            for p in items {
-                let shown = (p.presentations ?? []).filter { $0.visible != false }
-                if shown.isEmpty { mine.append(LocalProductTile(id: "\(card.id)-\(p.id)", card: card, product: p, pres: nil)) }
-                for pr in shown { mine.append(LocalProductTile(id: "\(card.id)-\(p.id)-\(pr.id)", card: card, product: p, pres: pr)) }
-            }
+            let mine = LocalProductTile.tiles(card: card, items: items)
             if !mine.isEmpty { perStore.append(shuffled(mine)) }
         }
         // Intercaladas (Keyla, 23 Nov 2026): una de cada tienda por vuelta, para
