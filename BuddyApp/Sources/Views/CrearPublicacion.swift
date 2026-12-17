@@ -67,6 +67,7 @@ struct CrearPublicarView: View {
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
         }
+        .tracksScreen(.publishPost)
         .scrollDismissesKeyboard(.interactively)
         .background(Color.lienzo.ignoresSafeArea())
         .safeAreaInset(edge: .bottom) { bottomBar }

@@ -67,6 +67,7 @@ struct ListadoView: View {
             .padding(.vertical, 12)
             if showsMap { mapView } else { list }
         }
+        .tracksScreen(.list)
         .background(Color.hueso.ignoresSafeArea())
         // Deslizar a la derecha desde el borde vuelve atrás, como el resto (Keyla, 4 Dic 2026).
         .edgeSwipeBack { dismiss() }

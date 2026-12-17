@@ -161,6 +161,7 @@ struct TripCanvasEditorView: View {
             .padding(.bottom, 30)
             .animation(.spring(response: 0.35, dampingFraction: 0.78), value: activePanel)
         }
+        .tracksScreen(.createPost)
         .ignoresSafeArea()
         .photosPicker(isPresented: $showPhotoPicker,
                       selection: $photoPickerItems,

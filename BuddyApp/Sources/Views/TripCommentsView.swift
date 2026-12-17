@@ -61,6 +61,7 @@ struct TripCommentsView: View {
 
     var body: some View {
         Group { if post { postBody } else if embedded { embeddedBody } else { fullBody } }
+            .tracksScreen(.publication)
             .sheet(item: $sharing) { CompartirSheet(target: $0) }
     }
 

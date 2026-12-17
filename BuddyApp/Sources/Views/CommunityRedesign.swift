@@ -270,6 +270,7 @@ struct CommunityCityView: View {
                 .padding(.bottom, 130)
             }
         }
+        .tracksScreen(.city)
         .scrollIndicators(.hidden)
         .ignoresSafeArea(edges: .top)
         .background(Color.hueso.ignoresSafeArea())

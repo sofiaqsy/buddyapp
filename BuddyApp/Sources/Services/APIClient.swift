@@ -131,7 +131,9 @@ final class APIClient {
         isRetry: Bool = false,
         rawSink: (@Sendable (Data) -> Void)? = nil
     ) async throws -> T {
-        guard let url = URL(string: baseURL + path) else {
+        // `path` completo sigue siendo la clave para juntar peticiones y para HomeBootstrap.
+        let privado = PrivatePoint.isOn ? PrivatePoint.split(path) : (path: path, point: nil)
+        guard let url = URL(string: baseURL + privado.path) else {
             throw APIError.invalidURL
         }
 
@@ -167,6 +169,7 @@ final class APIClient {
         req.httpMethod = method
         req.setValue(reqId, forHTTPHeaderField: "X-Request-ID")
         headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
+        if let punto = privado.point { req.setValue(punto, forHTTPHeaderField: PrivatePoint.header) }
 
         if let body {
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -188,7 +191,7 @@ final class APIClient {
             let enviar: @Sendable () async throws -> (Data, HTTPURLResponse) = {
                 dlog("🌐 [APIClient] \(method) \(path) reqId=\(reqId.prefix(8))")
                 let t0 = Date()
-                let (d, r) = try await APIClient.session.data(for: peticion)
+                let (d, r) = try await Telemetry.watching(method, path: path, requestId: reqId) { try await APIClient.session.data(for: peticion) }
                 dlog("⏱️ [tiempo] \(method) \(path) \(Cronometro.ms(desde: t0))ms")
                 guard let h = r as? HTTPURLResponse else { throw APIError.unknown }
                 return (d, h)
@@ -197,7 +200,8 @@ final class APIClient {
         } else {
             dlog("🌐 [APIClient] \(method) \(path) reqId=\(reqId.prefix(8))")
             let t0 = Date()
-            let (d, response) = try await APIClient.session.data(for: req)
+            let enviada = req
+            let (d, response) = try await Telemetry.watching(method, path: path, requestId: reqId) { try await APIClient.session.data(for: enviada) }
             dlog("⏱️ [tiempo] \(method) \(path) \(Cronometro.ms(desde: t0))ms")
             guard let h = response as? HTTPURLResponse else { throw APIError.unknown }
             (data, http) = (d, h)
@@ -244,6 +248,8 @@ final class APIClient {
         } catch {
             let preview = String(data: data.prefix(500), encoding: .utf8) ?? "<non-UTF8>"
             dlog("❌ [APIClient] decode \(T.self) failed [\(path)] reqId=\(reqId.prefix(8)): \(error)\nraw: \(preview)")
+            Telemetry.track(.apiFailed(route: TelemetryEvent.route(path), status: http.statusCode, ms: 0, error: .decode,
+                                       trace: reqId.replacingOccurrences(of: "-", with: "").lowercased()))
             throw error
         }
     }
@@ -260,7 +266,8 @@ final class APIClient {
         req.httpMethod = method
         headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
         if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
-        let (data, response) = try await APIClient.session.data(for: req)
+        let enviada = req
+        let (data, response) = try await Telemetry.watching(method, path: path, requestId: nil) { try await APIClient.session.data(for: enviada) }
         guard let http = response as? HTTPURLResponse else { throw APIError.unknown }
 
         if http.statusCode == 401, !isRetry {

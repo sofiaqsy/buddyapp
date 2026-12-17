@@ -44,6 +44,7 @@ struct AddBusinessFlow: View {
             case .contact: contactStep
             }
         }
+        .tracksScreen(.addBusiness)
         .background(Color.canvas)
         .navigationTitle("Agrega tu negocio")
         .navigationBarTitleDisplayMode(.inline)

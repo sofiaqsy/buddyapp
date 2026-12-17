@@ -215,6 +215,7 @@ struct BuddyChatView: View {
                 }
             }
         }
+        .tracksScreen(.chat)
         .background(Color.canvas)
         .navigationBarHidden(true)
         .sheet(item: $activeSheet) { sheet in

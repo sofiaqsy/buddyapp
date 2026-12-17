@@ -144,8 +144,18 @@ final class ImageCache {
             return await enCurso.value
         }
         let tarea = Task<UIImage?, Never>(priority: .userInitiated) { [weak self] in
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let image = ImageCache.decode(data) else { return nil }
+            let data: Data
+            do {
+                let (d, r) = try await URLSession.shared.data(from: url)
+                data = d
+                if (r as? HTTPURLResponse)?.statusCode == 404 { Telemetry.track(.photoFailed(Telemetry.photoContext(url), .not_found)); return nil }
+            } catch {
+                if Telemetry.failure(error) != nil { Telemetry.track(.photoFailed(Telemetry.photoContext(url), .network)) }
+                return nil
+            }
+            guard let image = ImageCache.decode(data) else {
+                Telemetry.track(.photoFailed(Telemetry.photoContext(url), .decode)); return nil
+            }
             // Se guardan los bytes descargados tal cual: ya son JPEG. Antes se
             // volvía a codificar cada foto (jpegData), CPU de más por imagen.
             self?.store(image, data: data, key: key)

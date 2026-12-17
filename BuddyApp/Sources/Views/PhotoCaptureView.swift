@@ -177,6 +177,7 @@ struct PhotoCaptureView: View {
                 ProgressView().tint(.white).controlSize(.large)
             }
         }
+        .tracksScreen(.photoCapture)
         .animation(.snappy(duration: 0.2), value: shots.count)
         .confirmationDialog("¿Descartar \(shots.count == 1 ? "la foto" : "las \(shots.count) fotos")?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Descartar", role: .destructive) { shots = []; close() }

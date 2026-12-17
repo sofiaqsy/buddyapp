@@ -1055,6 +1055,7 @@ struct YoView: View {
         defer { isDeletingAccount = false }
         do {
             try await APIClient.shared.deleteAccount()
+            Telemetry.forget()
             AuthService.shared.signOut()
         } catch {
             dlog("[YoView] deleteAccount error: \(error.localizedDescription)")
@@ -1179,6 +1180,12 @@ struct YoView: View {
                 .clipShape(RoundedRectangle(cornerRadius: Radius.sm))
                 .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
                 .padding(.horizontal, Spacing.edge)
+
+                if Telemetry.isOn {
+                    TelemetryChoiceRow()
+                        .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.sm))
+                        .padding(.horizontal, Spacing.edge).padding(.top, Spacing.lg).padding(.bottom, 140)
+                }
             }
         }
         .background(Color.canvas)

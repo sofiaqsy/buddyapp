@@ -686,7 +686,7 @@ struct InicioView: View {
                         .environmentObject(routeStore)
                 }
                 .navigationDestination(for: APIPlaceCard.self) { place in
-                    PlaceDestination(card: place)
+                    PlaceDestination(card: place, source: .inicio)
                 }
                 // Detalle de producto o servicio (tableros «Inicio · Detalle…», 2 Dic 2026).
                 .navigationDestination(for: ProductDetailRoute.self) { r in ProductDetailView(route: r) }
@@ -975,8 +975,8 @@ struct InicioView: View {
     /// La última portada mostrada: mientras Inicio recarga (la ubicación se
     /// vuelve a resolver) la foto se queda, en vez de pasar un segundo por el
     /// verde (Keyla, 24 Nov 2026). También cubre el arranque en frío.
-    @AppStorage("inicio.lastHeroUrl") private var lastHeroUrl = ""
-    @AppStorage("inicio.lastHeroName") private var lastHeroName = ""
+    @SavedSetting("inicio.lastHeroUrl") private var lastHeroUrl = ""
+    @SavedSetting("inicio.lastHeroName") private var lastHeroName = ""
     private var heroMemoryKey: String { (freshHeroUrl ?? "") + "|" + (resolvedLocation?.destinationName ?? "") }
     private func rememberHero() {
         if let url = freshHeroUrl { lastHeroUrl = url }
@@ -1452,6 +1452,8 @@ struct InicioView: View {
         dlog("⏱️ [tiempo] Home listo (fuera el esqueleto) a los \(Cronometro.desdeArranque())ms del arranque, con \(spotsStore.spots.count) spot(s) en memoria — \(motivo)")
         isLoadingData = false
         PerfLog.ms("inicio-listo(\(motivo))", since: Cronometro.arranque)
+        let listo = Cronometro.desdeArranque()
+        if listo < 60_000 { Telemetry.track(.screenLoaded(.inicio, ms: listo, fromCache: false)) }
     }
 
     private func _loadDataBody(force: Bool) async {

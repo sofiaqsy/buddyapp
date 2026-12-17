@@ -10,7 +10,19 @@ import MapKit
 /// completa; negocio → ficha del negocio a pantalla completa (BusinessPageView). Así todas las entradas abren lo mismo.
 struct PlaceDestination: View {
     let card: APIPlaceCard
+    var source: TelemetryEvent.Source = .other
+    var searchId: UUID? = nil
+    @State private var counted = false
+
     var body: some View {
+        page.onAppear {
+            guard !counted else { return }
+            counted = true
+            Telemetry.track(.placeOpened(id: card.id.lowercased(), source, searchId: searchId))
+        }
+    }
+
+    @ViewBuilder private var page: some View {
         if HomeRowsView.touristCategories.contains(HomeRowsView.categoryName(card)) {
             TouristPlaceView(card: card)
         } else {
@@ -80,6 +92,7 @@ struct TouristPlaceView: View {
                 .padding(.top, -28)
             }
         }
+        .tracksScreen(.place)
         .scrollIndicators(.hidden)
         }
         .ignoresSafeArea(edges: .top)
@@ -520,6 +533,7 @@ struct TouristPlaceView: View {
     // MARK: Acciones y carga
     /// Primera vez: loader hasta tener todo. Después: la última versión al instante y se actualiza en silencio.
     private func open() async {
+        let t0 = Date(), cached = PageCache.tourist[spotId] != nil
         if let c = PageCache.tourist[spotId] {
             visit = c.visit; about = c.about; gallery = c.gallery; nearby = c.nearby
             nearbyCharging = c.nearbyCharging; transport = c.transport; guide = c.guide
@@ -530,6 +544,7 @@ struct TouristPlaceView: View {
             await PageLoader.preload(heroPhotos.first)
             withAnimation(.easeOut(duration: 0.2)) { ready = true }
         }
+        if !cached, !Task.isCancelled { Telemetry.track(.screenLoaded(.place, ms: Cronometro.ms(desde: t0), fromCache: false)) }
         PageCache.tourist[spotId] = .init(visit: visit, about: about, gallery: gallery, nearby: nearby,
                                           nearbyCharging: nearbyCharging, transport: transport, guide: guide)
     }

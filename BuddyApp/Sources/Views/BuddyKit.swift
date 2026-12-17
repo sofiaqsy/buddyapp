@@ -475,6 +475,7 @@ struct CompartirSheet: View {
                 .font(.system(size: 12)).foregroundStyle(Color.inkMuted)
                 .multilineTextAlignment(.center).frame(maxWidth: .infinity)
         }
+        .tracksScreen(.share)
         .padding(.horizontal, 20).padding(.top, 22).padding(.bottom, 12)
         .background(Color.white)
         .onAppear { if message.isEmpty { message = target.defaultMessage } }
@@ -529,6 +530,7 @@ struct CompartirSheet: View {
     private func copy() {
         UIPasteboard.general.string = "\(text) \(target.url.absoluteString)"
         Haptic.select(); copied = true
+        Telemetry.used(.share)
         Task { try? await Task.sleep(for: .seconds(2)); copied = false }
     }
 
@@ -545,6 +547,7 @@ struct CompartirSheet: View {
     }
 
     private func presentShare(_ items: [Any]) {
+        Telemetry.used(.share)
         guard let root = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first?.rootViewController else { return }
         var top = root; while let p = top.presentedViewController { top = p }
         let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)

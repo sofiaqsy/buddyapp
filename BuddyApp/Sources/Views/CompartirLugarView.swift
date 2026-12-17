@@ -106,6 +106,7 @@ struct CompartirLugarSheet: View {
                 }
             }
         }
+        .tracksScreen(.recommend)
         .interactiveDismissDisabled(isSubmitting)
     }
 
@@ -1392,6 +1393,7 @@ struct RecomendarLugarView: View {
                 .safeAreaInset(edge: .bottom) { bottomBar }
             }
         }
+        .tracksScreen(.recommend)
         .animation(.easeOut(duration: 0.2), value: step)
         .sheet(isPresented: $showPicker, onDismiss: {
             if let c = pickedCard { place = RecommendDraft(title: c.name, spotId: c.id); placeCover = c.coverUrl; pickedCard = nil }

@@ -54,6 +54,7 @@ struct TravelerProfileView: View {
                 }
                 .padding(.top, Spacing.lg)
             }
+            .tracksScreen(.travelerProfile)
             .background(Color.canvas)
             // Jalar hacia abajo actualiza sin pantalla de carga.
             .refreshable { await load(silent: true) }

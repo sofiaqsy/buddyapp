@@ -126,6 +126,7 @@ struct BusinessPageView: View {
                 .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 56)
             }
         }
+        .tracksScreen(.place)
         }
         .scrollIndicators(.hidden)
         .ignoresSafeArea(edges: .top)
@@ -752,6 +753,7 @@ struct BusinessPageView: View {
 
     /// Segunda vez: la última versión guardada al instante y se actualiza en silencio.
     private func open() async {
+        let t0 = Date(), cached = PageCache.business[spotId] != nil
         if let c = PageCache.business[spotId] {
             products = c.products; linked = c.linked; gallery = c.gallery; touristVisit = c.visit
             ready = true
@@ -761,6 +763,7 @@ struct BusinessPageView: View {
             await PageLoader.preload(heroPhotos.first)
             withAnimation(.easeOut(duration: 0.2)) { ready = true }
         }
+        if !cached, !Task.isCancelled { Telemetry.track(.screenLoaded(.place, ms: Cronometro.ms(desde: t0), fromCache: false)) }
         PageCache.business[spotId] = .init(products: products, linked: linked, gallery: gallery, visit: touristVisit)
     }
 

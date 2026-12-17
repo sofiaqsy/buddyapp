@@ -38,6 +38,17 @@ enum AppTab: Int, CaseIterable {
 // MARK: – ROOT VIEW
 
 struct RootView: View {
+    /// Tiempo por pestaña: la de Yo es «Mi negocio» cuando hay un negocio activo.
+    private func trackTab() {
+        let tab = router.selectedTab
+        let screen: TelemetryEvent.Screen = switch tab {
+        case .inicio: .inicio
+        case .trips: .community
+        case .conexiones: .conexiones
+        case .yo: accounts.active != nil ? .businessHome : .yo
+        }
+        ScreenTime.shared.select(tab: tab.rawValue, screen: screen)
+    }
     /// Teclado abierto: la barra de pestañas se esconde (Keyla, 24 Nov 2026).
     @State private var keyboardVisible = false
     @EnvironmentObject var locationService: LocationService
@@ -92,6 +103,9 @@ struct RootView: View {
         .onReceive(AccountStore.shared.$activeBusinessId.removeDuplicates().dropFirst()) { _ in
             Task { await BizPending.shared.refresh() }
         }
+        .onAppear { trackTab() }
+        .onChange(of: router.selectedTab) { _, _ in trackTab() }
+        .onChange(of: accounts.active != nil) { _, _ in trackTab() }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
         // Notificación de un negocio: su conversación se abre directo.

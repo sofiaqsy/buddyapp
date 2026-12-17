@@ -92,6 +92,7 @@ struct IdentitySheet: View {
             }
             .animation(.easeInOut(duration: 0.22), value: step)
         }
+        .tracksScreen(.signIn)
         .background(Color.canvas)
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)

@@ -176,3 +176,20 @@ extension View {
     /// Deslizar a la derecha desde el borde izquierdo ejecuta `action` (normalmente `dismiss()`).
     func edgeSwipeBack(_ action: @escaping () -> Void) -> some View { modifier(EdgeSwipeBack(action: action)) }
 }
+
+// MARK: – Ajuste guardado que solo avisa de su propio cambio (17 Dic 2026)
+/// Se usa como @AppStorage, pero para una sola pantalla. Con un punto en la clave, @AppStorage
+/// redibuja por CUALQUIER ajuste que se guarde, y el mapa de Google guarda uno cada vez que se
+/// acomoda: con una ficha abierta desde Buscar, Inicio y el mapa se redibujaban sin parar (80 % del procesador).
+@propertyWrapper struct SavedSetting<Value>: DynamicProperty {
+    private let key: String
+    @State private var value: Value
+    init(wrappedValue: Value, _ key: String) {
+        self.key = key
+        _value = State(initialValue: UserDefaults.standard.object(forKey: key) as? Value ?? wrappedValue)
+    }
+    var wrappedValue: Value {
+        get { value }
+        nonmutating set { value = newValue; UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}

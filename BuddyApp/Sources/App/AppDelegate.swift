@@ -172,6 +172,7 @@ final class KeyboardDismisser: NSObject, UIGestureRecognizerDelegate {
     static func install() {
         for scene in UIApplication.shared.connectedScenes {
             guard let ws = scene as? UIWindowScene else { continue }
+            ws.windows.forEach { TapWatcher.install(in: $0) }
             for window in ws.windows where !(window.gestureRecognizers ?? []).contains(where: { $0.name == "buddy.dismissKeyboard" }) {
                 let tap = UITapGestureRecognizer(target: window, action: #selector(UIView.endEditing(_:)))
                 tap.name = "buddy.dismissKeyboard"

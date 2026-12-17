@@ -663,6 +663,7 @@ struct NewProductFlow: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .tracksScreen(.newProduct)
         .keyboardDoneBar()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ProductBottomBar(hint: bottomHint,
@@ -1371,6 +1372,7 @@ struct NewServiceView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .tracksScreen(.newProduct)
         .keyboardDoneBar()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ProductBottomBar(hint: photo == nil ? "Agrega una foto para publicar" : nil,
@@ -1623,6 +1625,7 @@ struct ProductDetailView: View {
                 .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 24)
             }
         }
+        .tracksScreen(.product)
         .ignoresSafeArea(edges: .top)
         // Fondo detrás de la hora cuando la foto ya pasó (Keyla, 2 Dic 2026).
         .overlay(alignment: .top) {
@@ -1930,12 +1933,12 @@ struct ProductDetailView: View {
             } else {
                 HStack(spacing: 12) {
                     HStack(spacing: 0) {
-                        Button { if qty > 1 { qty -= 1 } } label: {
+                        Button { ScreenTime.shared.stepperTap(); if qty > 1 { qty -= 1 } } label: {
                             Image(systemName: "minus").buddyFont(14, .bold).frame(width: 44, height: 52)
                         }
                         .accessibilityLabel("Menos")
                         Text("\(qty)").buddyFont(16, .heavy).frame(minWidth: 22)
-                        Button { if qty < 99 { qty += 1 } } label: {
+                        Button { ScreenTime.shared.stepperTap(); if qty < 99 { qty += 1 } } label: {
                             Image(systemName: "plus").buddyFont(14, .bold).frame(width: 44, height: 52)
                         }
                         .accessibilityLabel("Más")
@@ -2136,12 +2139,12 @@ struct ServiceReserveView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         HStack(spacing: 0) {
-                            Button { if people > 1 { people -= 1 } } label: {
+                            Button { ScreenTime.shared.stepperTap(); if people > 1 { people -= 1 } } label: {
                                 Image(systemName: "minus").buddyFont(14, .bold).frame(width: 44, height: 44)
                             }
                             .accessibilityLabel(perPerson ? "Menos personas" : "Menos cantidad")
                             Text("\(people)").buddyFont(16, .heavy).frame(minWidth: 24)
-                            Button { if people < 50 { people += 1 } } label: {
+                            Button { ScreenTime.shared.stepperTap(); if people < 50 { people += 1 } } label: {
                                 Image(systemName: "plus").buddyFont(14, .bold).frame(width: 44, height: 44)
                             }
                             .accessibilityLabel(perPerson ? "Más personas" : "Más cantidad")
@@ -2167,6 +2170,7 @@ struct ServiceReserveView: View {
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
         }
+        .tracksScreen(.reserve)
         .overlay(alignment: .top) {
             Color.lienzo.frame(height: windowTopInset()).offset(y: -windowTopInset()).allowsHitTesting(false)
         }
@@ -3222,6 +3226,7 @@ struct TransportListView: View {
             .navigationDestination(item: $detail) { r in ProductDetailView(route: r) }
             .navigationDestination(item: $reserve) { r in ServiceReserveView(route: r) }
         }
+        .tracksScreen(.transport)
         .task { await load() }
     }
 

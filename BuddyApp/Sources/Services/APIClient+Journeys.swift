@@ -259,7 +259,9 @@ extension APIClient {
         do {
             try await publishJourneyNow(journeyId: journeyId, tripId: tripId, pages: pages)
             await UploadStatus.shared.finished()
+            Telemetry.used(.publishPost)
         } catch {
+            Telemetry.used(.publishPost, ok: false)
             await UploadStatus.shared.failed { [weak self] in
                 try? await self?.publishJourney(journeyId: journeyId, tripId: tripId, pages: pages)
             }
@@ -375,7 +377,9 @@ extension APIClient {
         do {
             try await publishTripNow(tripId: tripId, places: places)
             await UploadStatus.shared.finished()
+            Telemetry.used(.publishPost)
         } catch {
+            Telemetry.used(.publishPost, ok: false)
             await UploadStatus.shared.failed { [weak self] in
                 try? await self?.publishTrip(tripId: tripId, places: places)
             }

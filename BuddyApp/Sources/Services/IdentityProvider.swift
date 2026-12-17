@@ -449,6 +449,7 @@ extension FincasAuth {
     static func createProduct(farmId: String, name: String, description: String, key: String) async throws -> String {
         let json = try await write("POST", "/api/v1/farms/\(farmId)/products", body: ["name": name, "description": description], key: key)
         guard let id = json["id"] as? String else { throw FincasError.server("No recibimos el producto creado. Revisa la lista.") }
+        Telemetry.used(.createProduct)
         return id
     }
     /// Lectura pública (sin sesión): trae la foto de cada presentación aunque la

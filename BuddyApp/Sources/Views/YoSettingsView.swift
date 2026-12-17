@@ -51,6 +51,7 @@ struct YoSettingsView: View {
                     divider
                     row("globe", "Idioma", value: "Español", action: nil)
                 }
+                if Telemetry.isOn { group("PRIVACIDAD") { TelemetryChoiceRow() } }
                 Button { Haptic.light(); onLogout() } label: {
                     Label("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right")
                         .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.verde900)
@@ -74,6 +75,7 @@ struct YoSettingsView: View {
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 140)
         }
+        .tracksScreen(.settings)
         .background(Self.fondo.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
     }

@@ -301,7 +301,7 @@ struct TripDetailView: View {
             ZStack(alignment: .bottom) {
                 mapView
                     .ignoresSafeArea()
-                    .navigationDestination(item: $businessPage) { PlaceDestination(card: $0) }
+                    .navigationDestination(item: $businessPage) { PlaceDestination(card: $0, source: .map) }
 
                 backAndShareBar
                     .padding(.top, geo.safeAreaInsets.top + 8)
@@ -329,6 +329,7 @@ struct TripDetailView: View {
             }
             .ignoresSafeArea(edges: .top)
         }
+        .tracksScreen(.map)
         // Oculta la barra pero CONSERVA el swipe-back desde el borde (a diferencia
         // de navigationBarHidden, que lo desactiva).
         .navigationBarBackButtonHidden(true)
@@ -599,6 +600,7 @@ struct TripDetailView: View {
             return
         }
         let url = URL(string: "https://www.google.com/maps/dir/?api=1&destination=\(p.latitude),\(p.longitude)&travelmode=driving")!
+        Telemetry.track(.directionsOpened(placeId: p.id.uuidString.lowercased()))
         dlog("🧭 [ComoLlegar] googleMaps → place=\(p.name) lat=\(p.latitude) lng=\(p.longitude)")
         dlog("🧭 [ComoLlegar] googleMaps URL: \(url.absoluteString)")
         UIApplication.shared.open(url) { ok in
@@ -627,6 +629,7 @@ struct TripDetailView: View {
             return
         }
         let url = URL(string: "https://waze.com/ul?ll=\(p.latitude),\(p.longitude)&navigate=yes")!
+        Telemetry.track(.directionsOpened(placeId: p.id.uuidString.lowercased()))
         dlog("🧭 [ComoLlegar] waze → place=\(p.name) lat=\(p.latitude) lng=\(p.longitude)")
         dlog("🧭 [ComoLlegar] waze URL: \(url.absoluteString)")
         UIApplication.shared.open(url) { ok in
@@ -641,6 +644,7 @@ struct TripDetailView: View {
         }
         let name = p.name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? p.name
         let url = URL(string: "https://maps.apple.com/?daddr=\(p.latitude),\(p.longitude)&q=\(name)")!
+        Telemetry.track(.directionsOpened(placeId: p.id.uuidString.lowercased()))
         dlog("🧭 [ComoLlegar] appleMaps → place=\(p.name) lat=\(p.latitude) lng=\(p.longitude)")
         dlog("🧭 [ComoLlegar] appleMaps URL: \(url.absoluteString)")
         UIApplication.shared.open(url) { ok in
@@ -1742,6 +1746,7 @@ struct BusinessChatView: View {
     var body: some View {
         if pushed {
             chatContent
+                .tracksScreen(.chat)
                 // Una sola flecha (la propia) y el campo de texto por encima de la
                 // barra flotante; con el teclado abierto la barra se esconde.
                 .navigationBarBackButtonHidden(true)
@@ -1752,6 +1757,7 @@ struct BusinessChatView: View {
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         } else {
             NavigationStack { chatContent }
+                .tracksScreen(.chat)
         }
     }
 
@@ -2340,6 +2346,9 @@ struct BusinessChatView: View {
         defer { sending = false }
         do {
             let m = try await APIClient.shared.sendBusinessChat(conversationId: id, body: body, card: pendingCard)
+            if side != "business", !messages.contains(where: { $0.senderRole == m.senderRole }), let spot = target.spotId {
+                Telemetry.track(.businessQuestionSent(businessId: spot.lowercased(), conversationId: id.lowercased(), pendingCard.map { $0.kind == "product" ? .product : .place } ?? .none))
+            }
             messages.append(m)
             text = ""
             pendingCard = nil

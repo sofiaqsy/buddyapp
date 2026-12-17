@@ -60,6 +60,7 @@ struct BuscarView: View {
             .background(Color.white, in: UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
             .background(alignment: .bottom) { Color.white.frame(height: 60).offset(y: 40).ignoresSafeArea() }
         }
+        .tracksScreen(.search)
         .background(Color.hueso.ignoresSafeArea())
         // El foco se pide al terminar la animación de entrada: pedido en onAppear,
         // iOS lo soltaba al acabar el empuje y lo primero que se escribía se perdía

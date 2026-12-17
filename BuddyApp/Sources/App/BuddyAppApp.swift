@@ -51,7 +51,7 @@ struct BuddyAppApp: App {
                 // Validación en background: si el token almacenado ya no es válido,
                 // AuthState lo marca y la UI transiciona a estado anónimo.
                 .task { await authState.validate() }
-                .onAppear { PerfLog.ms("primera-pantalla", since: Cronometro.arranque) }
+                .onAppear { PerfLog.ms("primera-pantalla", since: Cronometro.arranque); Telemetry.start() }
                 // Tocar fuera de un campo de texto cierra el teclado, en toda la app.
                 .onAppear { DispatchQueue.main.async { KeyboardDismisser.install() } }
                 // Ventanas nuevas (al volver a la app): se vuelve a revisar, sin duplicar.
