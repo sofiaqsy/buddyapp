@@ -63,4 +63,25 @@ final class GroupSeatsTests: XCTestCase {
         XCTAssertEqual(OfferUnits.choiceTitle(category: "Hospedaje"), "Elige una opción")
         XCTAssertEqual(OfferUnits.choiceTitle(category: nil), "Elige una opción")
     }
+
+    // «Por persona» y «por grupo» no son presentaciones: el servicio sale una vez.
+
+    private func priced(_ id: String, _ unit: String, _ size: Double, _ price: Double, visible: Bool = true) -> FincasProduct.Presentation {
+        FincasProduct.Presentation(id: id, packSize: size, unit: unit, price: price, stock: nil, visible: visible, photos: nil)
+    }
+
+    func test_listed_serviceAppearsOnceWithLowestPrice() {
+        let all = [priced("g", "por grupo", 4, 280), priced("p", "por persona", 1, 70)]
+        XCTAssertEqual(OfferUnits.listed(all).map(\.id), ["p"])
+    }
+
+    func test_listed_hiddenPriceNeverChosen() {
+        let all = [priced("p", "por persona", 1, 70, visible: false), priced("g", "por grupo", 4, 280)]
+        XCTAssertEqual(OfferUnits.listed(all).map(\.id), ["g"])
+    }
+
+    func test_listed_productsKeepEachPresentation() {
+        let all = [priced("a", "g", 250, 25), priced("b", "g", 500, 45)]
+        XCTAssertEqual(OfferUnits.listed(all).map(\.id), ["a", "b"])
+    }
 }

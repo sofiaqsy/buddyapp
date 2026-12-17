@@ -2466,10 +2466,10 @@ struct LocalProductTile: Identifiable {
     let product: FincasProduct
     let pres: FincasProduct.Presentation?
 
-    /// Una por presentación visible; el producto solo, si no tiene ninguna.
+    /// Una por presentación visible (un servicio, una sola vez); el producto solo, si no tiene ninguna.
     static func tiles(card: APIPlaceCard, items: [FincasProduct]) -> [LocalProductTile] {
         items.flatMap { p -> [LocalProductTile] in
-            let shown = (p.presentations ?? []).filter { $0.visible != false }
+            let shown = OfferUnits.listed(p.presentations ?? [])
             if shown.isEmpty { return [LocalProductTile(id: "\(card.id)-\(p.id)", card: card, product: p, pres: nil)] }
             return shown.map { LocalProductTile(id: "\(card.id)-\(p.id)-\($0.id)", card: card, product: p, pres: $0) }
         }

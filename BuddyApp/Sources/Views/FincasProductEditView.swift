@@ -126,9 +126,9 @@ struct FincasProductEditView: View {
         .confirmationDialog("¿Eliminar este producto?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Eliminar producto", role: .destructive) { Task { await deleteProduct() } }
         } message: { Text("Deja de verse en tu ficha.") }
-        .confirmationDialog("¿Quitar esta presentación?", isPresented: Binding(get: { presToRemove != nil }, set: { if !$0 { presToRemove = nil } }),
+        .confirmationDialog(isService ? "¿Quitar esta opción?" : "¿Quitar esta presentación?", isPresented: Binding(get: { presToRemove != nil }, set: { if !$0 { presToRemove = nil } }),
                             titleVisibility: .visible) {
-            Button("Quitar presentación", role: .destructive) {
+            Button(isService ? "Quitar opción" : "Quitar presentación", role: .destructive) {
                 if let id = presToRemove { Task { await removePresentation(id); dismiss() } }
                 presToRemove = nil
             }
@@ -175,7 +175,7 @@ struct FincasProductEditView: View {
                         .accessibilityLabel("Portada")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction { photoViewer = PresPhotoView(photos: [cover], start: 0) }
-                    Text("Es la foto de la primera presentación. Para cambiarla, toca la presentación.")
+                    Text(isService ? "Es la foto de la primera opción. Para cambiarla, toca la opción." : "Es la foto de la primera presentación. Para cambiarla, toca la presentación.")
                         .buddyFont(12).foregroundStyle(Color.inkMuted)
                 }
             }
@@ -380,7 +380,7 @@ struct FincasProductEditView: View {
             .frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 1) {
                 Text("Foto").buddyFont(14, .bold).foregroundStyle(Color.verde900)
-                Text(d.photos.isEmpty && !(d.isNew && pendingPhoto != nil) ? "Usa la portada del producto" : "Foto de esta presentación")
+                Text(d.photos.isEmpty && !(d.isNew && pendingPhoto != nil) ? "Usa la portada del producto" : (isService ? "Foto de esta opción" : "Foto de esta presentación"))
                     .buddyFont(12).foregroundStyle(Color.inkMuted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

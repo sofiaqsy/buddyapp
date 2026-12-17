@@ -707,7 +707,7 @@ struct PlaceGuideDetailSheet: View {
             $0.name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "es")).contains(q)
         }
         let all = source.flatMap { p -> [ProductEntry] in
-            let shown = (p.presentations ?? []).filter { $0.visible != false }
+            let shown = OfferUnits.listed(p.presentations ?? [])
             if shown.isEmpty { return [ProductEntry(id: p.id, product: p, pres: nil)] }
             return shown.map { ProductEntry(id: "\(p.id)-\($0.id)", product: p, pres: $0) }
         }

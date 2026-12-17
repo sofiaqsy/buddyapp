@@ -1045,6 +1045,13 @@ enum OfferUnits {
         guard let n = typed, n > 0 else { return nil }
         return unit == "por grupo" ? (n >= 1 && n == n.rounded() ? n : nil) : n
     }
+    /// Lo que sale en las listas. «Por persona» y «por grupo» son formas de cobrar el mismo
+    /// servicio, no presentaciones: sale una vez, con el precio más bajo (Keyla, 17 Dic 2026).
+    static func listed(_ all: [FincasProduct.Presentation]) -> [FincasProduct.Presentation] {
+        let shown = all.filter { $0.visible != false }
+        guard shown.count > 1, shown.allSatisfy({ isService($0.unit ?? "") }) else { return shown }
+        return shown.min { ($0.price ?? .infinity) < ($1.price ?? .infinity) }.map { [$0] } ?? []
+    }
     /// Título para elegir entre los precios de un servicio (Keyla, 17 Dic 2026).
     static func choiceTitle(category: String?) -> String {
         (category ?? "").localizedCaseInsensitiveContains("transport") ? "¿Cómo quieres ir?" : "Elige una opción"
@@ -1745,13 +1752,6 @@ struct ProductDetailView: View {
     // MARK: Fotos
 
     /// En un servicio, «1 unidad» se lee «por unidad», como «por persona» (Keyla, 2 Dic 2026).
-    private func optionTitle(_ pr: FincasProduct.Presentation) -> String {
-        if pr.label.isEmpty { return isService ? "Opción" : "Presentación" }
-        guard isService else { return pr.label }
-        let s = priceUnit(pr.label)
-        return s.prefix(1).uppercased() + s.dropFirst()
-    }
-
     private func priceUnit(_ label: String) -> String {
         guard isService, label.hasPrefix("1 ") else { return label }
         return "por " + label.dropFirst(2)
@@ -1877,36 +1877,8 @@ struct ProductDetailView: View {
                     Text("Cantidad y precio, tal como los cargó el negocio.").buddyFont(13).foregroundStyle(Color.inkMuted)
                 }
             }
-            ForEach(shown) { pr in
-                let on = pr.id == selected?.id
-                Button { Haptic.select(); presId = pr.id } label: {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            Circle().stroke(on ? Color.verde900 : Color(hex: "B9B7AE"), lineWidth: 2).frame(width: 22, height: 22)
-                            if on { Circle().fill(Color.verde900).frame(width: 12, height: 12) }
-                        }
-                        // Foto de cada presentación: distingue dos «250 g» (Keyla, 2 Dic 2026).
-                        // En un servicio no: sería la misma foto en cada fila.
-                        if !isService {
-                            CachedImage(urlString: pr.photos?.first?.url ?? pr.photoUrl ?? product.coverUrl) { img in
-                                img.resizable().scaledToFill()
-                            } placeholder: { Color.paleSage }
-                            .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 8))
-                            .accessibilityHidden(true)
-                        }
-                        Text(optionTitle(pr)).buddyFont(15, .bold).foregroundStyle(Color.verde900)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if let p = pr.price {
-                            Text(BuddyFormat.price(p)).buddyFont(15, .heavy).foregroundStyle(Color.verde900)
-                        }
-                    }
-                    .padding(.horizontal, 16).frame(minHeight: 64)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(on ? Color.verde900 : Color.clear, lineWidth: 2))
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
+            PriceOptionRows(options: shown, selectedId: selected?.id, isService: isService,
+                            fallbackPhoto: product.coverUrl) { presId = $0 }
         }
     }
 
@@ -2084,6 +2056,10 @@ struct ServiceReserveView: View {
     @State private var day = 0
     @State private var time = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date()
     @State private var people = 1
+    /// Desde «¿Necesitas transporte?» el servicio sale una vez: el precio se elige aquí.
+    @State private var presId: String?
+    private var options: [FincasProduct.Presentation] { (route.product.presentations ?? []).filter { $0.visible != false && $0.price != nil } }
+    private var pres: FincasProduct.Presentation { options.first { $0.id == presId } ?? route.pres }
     @State private var chatTarget: BusinessChatTarget?
     @State private var pickup = ""
     @State private var roundTrip = false
@@ -2092,16 +2068,16 @@ struct ServiceReserveView: View {
     @State private var pickingPickup = false
     @State private var detail: ProductDetailRoute?
 
-    private var perPerson: Bool { route.pres.unit == "por persona" }
+    private var perPerson: Bool { pres.unit == "por persona" }
     /// Asientos: un precio «por grupo» con tamaño N (ej. paquete de 4 asientos)
     /// limita a N personas, también al pedir por persona el mismo servicio
     /// (Keyla, 12 Dic 2026). Sin grupo, el tope de siempre: 50.
     private var maxPeople: Int {
-        OfferUnits.maxPeople(for: route.pres, in: route.product.presentations ?? [])
+        OfferUnits.maxPeople(for: pres, in: route.product.presentations ?? [])
     }
-    private var unitPrice: Double { route.pres.price ?? 0 }
+    private var unitPrice: Double { pres.price ?? 0 }
     /// Transporte «por viaje» o «por grupo»: el precio no se multiplica por las personas.
-    private var perTrip: Bool { OfferUnits.chargesOnce(route.pres.unit) }
+    private var perTrip: Bool { OfferUnits.chargesOnce(pres.unit) }
     private var trips: Int { route.trip != nil && roundTrip ? 2 : 1 }
     private var total: Double { unitPrice * Double(perTrip ? 1 : people) * Double(trips) }
     /// Transporte: siempre «Personas» (tablero refinado). También con precio por persona, por grupo
@@ -2155,6 +2131,16 @@ struct ServiceReserveView: View {
                 }
                 if let trip = route.trip {
                     serviceCard
+                    if options.count > 1 {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(OfferUnits.choiceTitle(category: route.card.category)).buddyFont(15, .heavy)
+                                .foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
+                            PriceOptionRows(options: options, selectedId: pres.id, isService: true, fallbackPhoto: nil) { id in
+                                presId = id
+                                people = min(people, maxPeople)
+                            }
+                        }
+                    }
                     tripRoute(trip)
                 }
                 VStack(alignment: .leading, spacing: 10) {
@@ -2202,7 +2188,7 @@ struct ServiceReserveView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(qtyLabel).buddyFont(14, .heavy).foregroundStyle(Color.verde900)
                             if route.trip == nil {
-                                Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(perPerson ? "por persona" : perTrip ? route.pres.label : "c/u")").buddyFont(12).foregroundStyle(Color.inkMuted)
+                                Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(perPerson ? "por persona" : perTrip ? pres.label : "c/u")").buddyFont(12).foregroundStyle(Color.inkMuted)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2278,8 +2264,8 @@ struct ServiceReserveView: View {
 
     /// El servicio elegido: foto, nombre y precio. Se toca para ver el detalle.
     private var serviceCard: some View {
-        let cover = route.pres.photos?.first?.url ?? route.pres.photoUrl ?? route.product.coverUrl
-        return Button { detail = ProductDetailRoute(card: route.card, product: route.product, presId: route.pres.id) } label: {
+        let cover = pres.photos?.first?.url ?? pres.photoUrl ?? route.product.coverUrl
+        return Button { detail = ProductDetailRoute(card: route.card, product: route.product, presId: pres.id) } label: {
             HStack(spacing: 12) {
                 Color.paleSage.frame(width: 48, height: 48)
                     .overlay(CachedImage(urlString: cover) { img in img.resizable().scaledToFill() } placeholder: {
@@ -2288,7 +2274,7 @@ struct ServiceReserveView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(route.product.name).buddyFont(15, .bold).foregroundStyle(Color.verde900).lineLimit(1)
-                    Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(TransportListView.unitText(route.pres.unit))")
+                    Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(TransportListView.unitText(pres.unit))")
                         .buddyFont(12).foregroundStyle(Color.inkMuted).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2438,13 +2424,62 @@ struct ServiceReserveView: View {
         let n = note.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
         if !n.isEmpty { lines.append("Nota: \(n)") }
         let msg = lines.joined(separator: "\n")
-        let cover = route.pres.photos?.first?.url ?? route.pres.photoUrl ?? route.product.coverUrl
+        let cover = pres.photos?.first?.url ?? pres.photoUrl ?? route.product.coverUrl
         chatTarget = BusinessChatTarget(
             spotId: route.card.id.lowercased(), title: route.card.name,
-            card: BizCard(kind: "product", title: route.product.name, subtitle: route.pres.label,
-                          price: route.pres.price.map(BuddyFormat.price), imageUrl: cover,
+            card: BizCard(kind: "product", title: route.product.name, subtitle: pres.label,
+                          price: pres.price.map(BuddyFormat.price), imageUrl: cover,
                           productId: route.product.id),
             photoUrl: route.card.coverUrl, category: route.card.category, draft: msg, autoSend: true)
+    }
+}
+
+/// Las filas para elegir un precio: en la página del producto y al pedir transporte.
+struct PriceOptionRows: View {
+    let options: [FincasProduct.Presentation]
+    let selectedId: String?
+    let isService: Bool
+    let fallbackPhoto: String?
+    let pick: (String) -> Void
+
+    private func title(_ pr: FincasProduct.Presentation) -> String {
+        if pr.label.isEmpty { return isService ? "Opción" : "Presentación" }
+        guard isService else { return pr.label }
+        let s = pr.label.hasPrefix("1 ") ? "por " + pr.label.dropFirst(2) : pr.label
+        return s.prefix(1).uppercased() + s.dropFirst()
+    }
+
+    var body: some View {
+        ForEach(options) { pr in
+            let on = pr.id == selectedId
+            Button { Haptic.select(); pick(pr.id) } label: {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle().stroke(on ? Color.verde900 : Color(hex: "B9B7AE"), lineWidth: 2).frame(width: 22, height: 22)
+                        if on { Circle().fill(Color.verde900).frame(width: 12, height: 12) }
+                    }
+                    // Foto de cada presentación: distingue dos «250 g» (Keyla, 2 Dic 2026).
+                    // En un servicio no: sería la misma foto en cada fila.
+                    if !isService {
+                        CachedImage(urlString: pr.photos?.first?.url ?? pr.photoUrl ?? fallbackPhoto) { img in
+                            img.resizable().scaledToFill()
+                        } placeholder: { Color.paleSage }
+                        .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 8))
+                        .accessibilityHidden(true)
+                    }
+                    Text(title(pr)).buddyFont(15, .bold).foregroundStyle(Color.verde900)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let p = pr.price {
+                        Text(BuddyFormat.price(p)).buddyFont(15, .heavy).foregroundStyle(Color.verde900)
+                    }
+                }
+                .padding(.horizontal, 16).frame(minHeight: 64)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(on ? Color.verde900 : Color.clear, lineWidth: 2))
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(on ? .isSelected : [])
+        }
     }
 }
 
@@ -3399,7 +3434,7 @@ struct TransportListView: View {
         }
     }
 
-    /// Un servicio por presentación visible con precio, de cada negocio de transporte.
+    /// Cada servicio una vez, con su precio más bajo, de cada negocio de transporte.
     private func load() async {
         var out: [TransportOffer] = []
         await withTaskGroup(of: [TransportOffer].self) { group in
@@ -3409,8 +3444,8 @@ struct TransportListView: View {
                     // Igual que la ficha: todo lo de un negocio de servicios (transporte) cuenta como servicio.
                     let serviceBusiness = await HomeRowsView.isServiceCategory(b.category)
                     return page.items.flatMap { p in
-                        (p.presentations ?? [])
-                            .filter { $0.visible != false && $0.price != nil && (serviceBusiness || OfferUnits.isService($0.unit ?? "")) }
+                        OfferUnits.listed(p.presentations ?? [])
+                            .filter { $0.price != nil && (serviceBusiness || OfferUnits.isService($0.unit ?? "")) }
                             .map { TransportOffer(card: b, product: p, pres: $0) }
                     }
                 }
