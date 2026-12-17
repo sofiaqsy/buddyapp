@@ -4284,11 +4284,22 @@ struct HomeRowsView: View {
     /// Tablero «Inicio · Transporte primero» (17 Dic 2026). La tarjeta de la próxima salida
     /// (Lima → Villa Rica) espera a que existan salidas y asientos: no se muestran datos inventados.
     private var transportSection: some View {
-        let tiles = transportServices
-        let stores = Set(tiles.map(\.card.id))
+        let main = TransportRoutes.main(transportServices, inVillaRica: userInVillaRica)
+        let tiles = transportServices.filter { $0.id != main?.id }
+        let stores = Set(transportServices.map(\.card.id))
+        let subtitle: String = {
+            if let main, let r = TransportRoutes.route(main.product.name) {
+                return "Salidas desde \(r.from) · con \(readableBusinessName(main.card.name))"
+            }
+            return stores.count == 1 ? "Tours y viajes con \(readableBusinessName(transportServices[0].card.name))" : "Tours y viajes con conductor"
+        }()
         return VStack(alignment: .leading, spacing: 14) {
-            HomeSectionHeader(eyebrow: "Contrata", title: "Transporte",
-                              subtitle: stores.count == 1 ? "Tours y viajes con \(readableBusinessName(tiles[0].card.name))" : "Tours y viajes con conductor")
+            HomeSectionHeader(eyebrow: "Contrata", title: "Transporte", subtitle: subtitle)
+            if let main {
+                TransportRouteCard(tile: main) { openTile(main) }
+                    .padding(.horizontal, Spacing.edge)
+            }
+            if !tiles.isEmpty {
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(tiles) { t in
@@ -4304,6 +4315,7 @@ struct HomeRowsView: View {
             .scrollTargetBehavior(.viewAligned)
             .scrollIndicators(.hidden)
             .id(reshuffleToken)
+            }
         }
     }
 

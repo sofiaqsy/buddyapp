@@ -24,6 +24,24 @@ final class GroupSeatsTests: XCTestCase {
         XCTAssertNil(OfferUnits.groupLine([one], shown: one))
     }
 
+    func test_route_readsTheCitiesFromTheName() {
+        XCTAssertEqual(TransportRoutes.route("Viaje Lima → Villa Rica")?.from, "Lima")
+        XCTAssertEqual(TransportRoutes.route("Viaje Lima → Villa Rica")?.to, "Villa Rica")
+        XCTAssertNil(TransportRoutes.route("Tour Pozuzo en auto"))
+    }
+
+    func test_mainRoute_dependsOnWhereThePersonIs() throws {
+        let card = try JSONDecoder.buddy.decode(APIPlaceCardsResponse.self, from: Data(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "place_cards", withExtension: "json")))).items[0]
+        func tile(_ name: String) -> LocalProductTile {
+            let d = try! JSONSerialization.data(withJSONObject: ["id": name, "name": name])
+            return LocalProductTile(id: name, card: card, product: try! JSONDecoder().decode(FincasProduct.self, from: d), pres: nil)
+        }
+        let all = [tile("Tour Villa Rica en auto"), tile("Viaje Villa Rica → Lima"), tile("Viaje Lima → Villa Rica")]
+        XCTAssertEqual(TransportRoutes.main(all, inVillaRica: true)?.product.name, "Viaje Villa Rica → Lima")
+        XCTAssertEqual(TransportRoutes.main(all, inVillaRica: false)?.product.name, "Viaje Lima → Villa Rica")
+        XCTAssertNil(TransportRoutes.main([tile("Tour Villa Rica en auto")], inVillaRica: false))
+    }
+
     func test_isTransport() {
         XCTAssertTrue(OfferUnits.isTransport("Transporte con conductor"))
         XCTAssertFalse(OfferUnits.isTransport("Guías"))

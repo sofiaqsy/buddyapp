@@ -310,6 +310,85 @@ struct ServiceRow: View {
     }
 }
 
+/// Viajes entre ciudades (Keyla, 17 Dic 2026): un servicio llamado «Viaje Lima → Villa Rica»
+/// es una ruta. En Villa Rica se sugiere la vuelta a Lima; en otro lugar o sin ubicación, Lima → Villa Rica.
+enum TransportRoutes {
+    /// «Viaje Lima → Villa Rica» → ("Lima", "Villa Rica"); nil si el nombre no tiene flecha.
+    static func route(_ name: String) -> (from: String, to: String)? {
+        let parts = name.components(separatedBy: "→")
+        guard parts.count == 2 else { return nil }
+        var from = parts[0].trimmingCharacters(in: .whitespaces)
+        if from.lowercased().hasPrefix("viaje ") { from = String(from.dropFirst(6)) }
+        let to = parts[1].trimmingCharacters(in: .whitespaces)
+        return from.isEmpty || to.isEmpty ? nil : (from, to)
+    }
+    /// La ruta principal: sale de Villa Rica si la persona está allí; si no, va a Villa Rica.
+    static func main(_ tiles: [LocalProductTile], inVillaRica: Bool) -> LocalProductTile? {
+        let routes = tiles.filter { route($0.product.name) != nil }
+        func starts(_ t: LocalProductTile, at city: String) -> Bool {
+            route(t.product.name)?.from.localizedCaseInsensitiveCompare(city) == .orderedSame
+        }
+        func ends(_ t: LocalProductTile, at city: String) -> Bool {
+            route(t.product.name)?.to.localizedCaseInsensitiveCompare(city) == .orderedSame
+        }
+        let pick = inVillaRica ? routes.first { starts($0, at: "Villa Rica") } : routes.first { ends($0, at: "Villa Rica") }
+        return pick ?? routes.first
+    }
+}
+
+/// La salida principal arriba de «Transporte» (tablero «Inicio · Transporte primero»).
+/// Sin autos ni fechas cargadas todavía: «Próxima salida por planificar» y «Planificar viaje».
+struct TransportRouteCard: View {
+    let tile: LocalProductTile
+    let onPlan: () -> Void
+
+    var body: some View {
+        let r = TransportRoutes.route(tile.product.name) ?? ("", "")
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Próxima salida por planificar", systemImage: "calendar")
+                .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900.opacity(0.85))
+            HStack(spacing: 10) {
+                Text(r.from).font(.system(size: 22, weight: .heavy)).foregroundStyle(Color.verde900)
+                HStack(spacing: 6) {
+                    Circle().stroke(Color.verde900, lineWidth: 2).frame(width: 8, height: 8)
+                    dashes
+                    BuddyIcon(name: .transporte, size: 18)
+                    dashes
+                    Circle().fill(Color.verde900).frame(width: 9, height: 9)
+                }
+                .accessibilityHidden(true)
+                Text(r.to).font(.system(size: 22, weight: .heavy)).foregroundStyle(Color.verde900)
+            }
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("De \(r.from) a \(r.to)")
+            HStack(alignment: .firstTextBaseline) {
+                Text("por \(readableBusinessName(tile.card.name))").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Color.verde900)
+                Spacer()
+                if let price = tile.pres?.price {
+                    Text(BuddyFormat.priceShort(price)).font(.system(size: 20, weight: .heavy)).foregroundStyle(Color.verde900)
+                    Text("por asiento").font(.system(size: 12.5)).foregroundStyle(Color.inkMuted)
+                }
+            }
+            Button(action: onPlan) {
+                Text("Planificar viaje").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 48)
+                    .background(Color.verde900, in: Capsule())
+            }
+            .buttonStyle(.pressable)
+        }
+        .padding(18)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private var dashes: some View {
+        Line().stroke(style: StrokeStyle(lineWidth: 2, dash: [4, 3])).foregroundStyle(Color(hex: "C9D3CE")).frame(height: 2)
+    }
+    private struct Line: Shape {
+        func path(in rect: CGRect) -> Path { Path { p in p.move(to: CGPoint(x: 0, y: rect.midY)); p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY)) } }
+    }
+}
+
 /// Tarjeta de un tour o viaje en la sección «Transporte» de Inicio
 /// (tablero «Inicio · Transporte primero», 17 Dic 2026). Con ícono y no con foto:
 /// los tours de un negocio suelen llevar la misma foto del local.
