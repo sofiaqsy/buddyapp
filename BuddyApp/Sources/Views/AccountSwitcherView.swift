@@ -199,7 +199,9 @@ struct AccountSwitcherView: View {
                 }
                 .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
 
-                NavigationLink(value: RegisterBusinessRoute()) {
+                // Primero pide la cuenta y busca los negocios que ya tiene; crear uno nuevo
+                // sale de ahí. Ir directo al formulario invitaba a crearlo dos veces (Keyla, 17 Dic 2026).
+                NavigationLink(value: LinkBusinessRoute()) {
                     HStack(spacing: 12) {
                         Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(Color.verde900)
                             .frame(width: 48, height: 48).background(Color.paleSage, in: Circle())
