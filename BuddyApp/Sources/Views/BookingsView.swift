@@ -65,7 +65,7 @@ enum BookingRules {
 
     /// Fecha y hora elegidas en la pantalla, sin depender del formato de 12 o 24 h del teléfono.
     static func isoDay(_ d: Date) -> String {
-        let c = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: d)
+        let c = limaCalendar.dateComponents([.year, .month, .day], from: d)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
     static func isoTime(_ d: Date) -> String {
@@ -83,6 +83,21 @@ enum BookingRules {
         f.calendar = Calendar(identifier: .gregorian)
         f.locale = Locale(identifier: locale); f.timeZone = zone; f.dateFormat = format
         return f
+    }
+    /// Los días de reserva son días de Lima, aunque el teléfono tenga otra zona horaria.
+    static let limaCalendar: Calendar = {
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(secondsFromGMT: -5 * 3600)!; return c
+    }()
+    /// Mañana y los 13 días siguientes en Lima, cada uno al mediodía: así su nombre
+    /// sale igual en cualquier zona horaria del teléfono.
+    static func next14(from now: Date = Date()) -> [Date] {
+        let today = limaCalendar.startOfDay(for: now)
+        return (1...14).compactMap { limaCalendar.date(byAdding: .hour, value: $0 * 24 + 12, to: today) }
+    }
+    /// «Proponer horario» solo si cambia algo: ni lo que pidió el viajero ni lo último propuesto.
+    static func isUnchanged(day: String, time: String, booking: BizBooking) -> Bool {
+        (day == booking.date && time == booking.time)
+            || (booking.proposedDate != nil && day == booking.proposedDate && time == (booking.proposedTime ?? booking.time))
     }
     private static let utc = TimeZone(secondsFromGMT: 0)!
     private static let limaDay = make("yyyy-MM-dd", TimeZone(secondsFromGMT: -5 * 3600)!, "en_US_POSIX")
@@ -120,12 +135,16 @@ func bookingErrorText(_ error: Error) -> String {
     @Published private(set) var loaded = false
     @Published private(set) var failed = false
     private var farmId: String?
+    /// Sube con cada cambio guardado: una lectura que empezó antes no lo pisa.
+    private var changes = 0
 
     func load(farmId: String) async {
         if self.farmId != farmId { self.farmId = farmId; items = []; loaded = false; failed = false }
+        let startedAt = changes
         do {
             let fresh = try await APIClient.shared.businessBookings(farmId: farmId)
             guard self.farmId == farmId else { return }   // cambió de cuenta mientras cargaba
+            guard changes == startedAt else { return }     // traería el estado de antes del cambio
             items = fresh; loaded = true; failed = false
         } catch {
             guard self.farmId == farmId, !Task.isCancelled else { return }
@@ -137,6 +156,7 @@ func bookingErrorText(_ error: Error) -> String {
         // La respuesta de un cambio no repite el nombre del viajero.
         var b = b; b.travelerName = b.travelerName ?? items[i].travelerName
         items[i] = b
+        changes += 1
     }
 }
 
@@ -365,10 +385,7 @@ struct DayStrip: View {
         let d = DateFormatter(); d.locale = Locale(identifier: "es_PE"); d.dateFormat = f; return d
     }
     /// Desde mañana: el mismo día suele ser tarde para confirmar.
-    static func next14() -> [Date] {
-        let today = Calendar.current.startOfDay(for: Date())
-        return (1...14).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: today) }
-    }
+    static func next14() -> [Date] { BookingRules.next14() }
     static func name(_ d: Date) -> String {
         let s = short.string(from: d).replacingOccurrences(of: ".", with: "")
         return s.prefix(1).uppercased() + s.dropFirst()
@@ -423,7 +440,7 @@ struct ProposeTimeView: View {
     }
 
     private var same: Bool {
-        BookingRules.isoDay(days[day]) == booking.date && BookingRules.isoTime(time) == booking.time
+        BookingRules.isUnchanged(day: BookingRules.isoDay(days[day]), time: BookingRules.isoTime(time), booking: booking)
     }
 
     var body: some View {
@@ -455,7 +472,7 @@ struct ProposeTimeView: View {
                     Text(errorText).buddyFont(13, .semibold).foregroundStyle(Color.errorRed)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Text(same ? "Es el mismo horario que pidió. Elige otro." : "Le llega en el chat y tiene 24 h para responder.")
+                Text(same ? (booking.proposedDate == nil ? "Es el mismo horario que pidió. Elige otro." : "Ya le propusiste este horario. Elige otro.") : "Le llega en el chat y tiene 24 h para responder.")
                     .buddyFont(12).foregroundStyle(Color.inkMuted).frame(maxWidth: .infinity, alignment: .leading)
                 ProductBottomBarButton(title: sending ? "Enviando…" : "Proponer horario") { Task { await send() } }
                     .disabled(sending || same).opacity(sending || same ? 0.5 : 1)

@@ -24,6 +24,15 @@ final class GroupSeatsTests: XCTestCase {
         XCTAssertNil(OfferUnits.groupLine([one], shown: one))
     }
 
+    func test_next14_areLimaDays_whateverThePhoneZone() {
+        // 23:30 del 17 Dic en Lima = 04:30 del 18 Dic en UTC.
+        let now = ISO8601DateFormatter().date(from: "2026-12-18T04:30:00Z")!
+        let days = BookingRules.next14(from: now)
+        XCTAssertEqual(days.count, 14)
+        XCTAssertEqual(BookingRules.isoDay(days[0]), "2026-12-18")
+        XCTAssertEqual(BookingRules.isoDay(days[13]), "2026-12-31")
+    }
+
     func test_route_readsTheCitiesFromTheName() {
         XCTAssertEqual(TransportRoutes.route("Viaje Lima → Villa Rica")?.from, "Lima")
         XCTAssertEqual(TransportRoutes.route("Viaje Lima → Villa Rica")?.to, "Villa Rica")
@@ -40,6 +49,41 @@ final class GroupSeatsTests: XCTestCase {
         XCTAssertEqual(TransportRoutes.main(all, inVillaRica: true)?.product.name, "Viaje Villa Rica → Lima")
         XCTAssertEqual(TransportRoutes.main(all, inVillaRica: false)?.product.name, "Viaje Lima → Villa Rica")
         XCTAssertNil(TransportRoutes.main([tile("Tour Villa Rica en auto")], inVillaRica: false))
+    }
+
+    func test_tourCard_shortNameAndCarPrice() {
+        XCTAssertEqual(TransportCard.shortName("Tour Villa Rica en auto"), "Tour Villa Rica")
+        XCTAssertEqual(TransportCard.shortName("Viaje Villa Rica → Lima"), "Viaje Villa Rica → Lima")
+        let one = pres("p", "por persona", 1), four = pres("g", "por grupo", 4)
+        XCTAssertEqual(OfferUnits.groupLine([one, four], shown: one, label: "Auto completo"), "Auto completo S/ 140")
+    }
+
+    func test_transportReserve_texts() {
+        XCTAssertEqual(TransportReserve.title("Viaje Lima → Villa Rica"), "Lima → Villa Rica")
+        XCTAssertEqual(TransportReserve.title("Tour Oxapampa en auto"), "Tour Oxapampa")
+        XCTAssertEqual(TransportReserve.subtitle(product: "Viaje Lima → Villa Rica", business: "Mashin", seats: 4), "Con Mashin · auto para 4")
+        XCTAssertEqual(TransportReserve.subtitle(product: "Tour Oxapampa en auto", business: "Mashin", seats: 4), "Con Mashin · salida desde Villa Rica")
+        XCTAssertEqual(TransportReserve.periods.map(\.label), ["Mañana", "Tarde", "Noche"])
+        XCTAssertEqual(TransportReserve.defaultPeriod(product: "Viaje Lima → Villa Rica"), "20:00")
+        XCTAssertEqual(TransportReserve.defaultPeriod(product: "Tour Oxapampa en auto"), "08:00")
+        XCTAssertEqual(TransportReserve.periodLabel("14:00"), "Tarde")
+        XCTAssertEqual(TransportReserve.breakdown(people: 2, seats: true, unitPrice: 150, chargesOnce: false), "2 asientos × S/ 150")
+        XCTAssertEqual(TransportReserve.breakdown(people: 3, seats: false, unitPrice: 75, chargesOnce: false), "3 personas × S/ 75")
+        XCTAssertNil(TransportReserve.breakdown(people: 3, seats: false, unitPrice: 300, chargesOnce: true))
+    }
+
+    func test_transportForPlace_keepsOnlyTheTownTour() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "place_cards", withExtension: "json"))
+        let card = try JSONDecoder.buddy.decode(APIPlaceCardsResponse.self, from: Data(contentsOf: url)).items[0]
+        func offer(_ name: String) throws -> TransportOffer {
+            let p = try JSONDecoder().decode(FincasProduct.self, from: JSONSerialization.data(withJSONObject:
+                ["id": name, "name": name, "presentations": [["id": "a", "unit": "por persona", "price": 10, "packSize": 1]]]))
+            return TransportOffer(card: card, product: p, pres: p.presentations![0])
+        }
+        let all = try ["Tour Oxapampa en auto", "Tour Villa Rica en auto", "Viaje Lima → Villa Rica", "Mototaxi"].map(offer)
+        XCTAssertEqual(TransportReserve.forPlace(all, town: "Villa Rica").map(\.product.name), ["Tour Villa Rica en auto", "Mototaxi"])
+        let others = try ["Tour Oxapampa en auto"].map(offer)
+        XCTAssertEqual(TransportReserve.forPlace(others, town: "Villa Rica").count, 1, "nunca deja la lista vacía")
     }
 
     func test_isTransport() {
@@ -125,6 +169,15 @@ final class BookingRulesTests: XCTestCase {
                          people: Int = 1, product: String = "p1", created: String = "2026-12-17T10:00:00Z") -> BizBooking {
         BizBooking(id: id, conversationId: "c", productId: product, serviceName: "Tour", date: date, time: time,
                    people: people, total: 70, status: status, createdAt: created)
+    }
+
+    func test_propose_needsAChange_fromTheRequestAndTheLastProposal() {
+        var b = booking("a")
+        XCTAssertTrue(BookingRules.isUnchanged(day: "2026-12-19", time: "09:00", booking: b))
+        XCTAssertFalse(BookingRules.isUnchanged(day: "2026-12-20", time: "09:00", booking: b))
+        b.proposedDate = "2026-12-20"; b.proposedTime = "10:00"
+        XCTAssertTrue(BookingRules.isUnchanged(day: "2026-12-20", time: "10:00", booking: b))
+        XCTAssertFalse(BookingRules.isUnchanged(day: "2026-12-20", time: "11:00", booking: b))
     }
 
     func test_departures_groupSameServiceDayAndTime_inOrderOfArrival() {

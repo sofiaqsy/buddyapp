@@ -1056,9 +1056,10 @@ enum OfferUnits {
         (category ?? "").localizedCaseInsensitiveContains("transport")
     }
     /// «Grupo de 4: S/ 140» bajo el precio por persona; nil si el grupo no existe o ya es el precio mostrado.
-    static func groupLine(_ all: [FincasProduct.Presentation], shown: FincasProduct.Presentation?) -> String? {
+    static func groupLine(_ all: [FincasProduct.Presentation], shown: FincasProduct.Presentation?, label: String? = nil) -> String? {
         let groups = all.filter { $0.visible != false && $0.id != shown?.id && groupSeats($0) != nil && $0.price != nil }
         guard let g = groups.min(by: { $0.price! < $1.price! }), let n = groupSeats(g) else { return nil }
+        if let label { return "\(label) \(BuddyFormat.priceShort(g.price!))" }
         return "Grupo de \(n): \(BuddyFormat.priceShort(g.price!))"
     }
     /// Título para elegir entre los precios de un servicio (Keyla, 17 Dic 2026).
@@ -1659,7 +1660,8 @@ struct ProductDetailView: View {
                 gallery
                 VStack(alignment: .leading, spacing: 24) {
                     titleBlock
-                    if shown.count > 1 { presentationPicker }
+                    // Transporte sin opciones: solo el precio por persona (Keyla, 17 Dic 2026).
+                    if shown.count > 1 && !OfferUnits.isTransport(card.category) { presentationPicker }
                     if let d = product.description?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Descripción").buddyFont(17, .heavy).foregroundStyle(Color.verde900)
@@ -1950,7 +1952,8 @@ struct ProductDetailView: View {
         VStack(spacing: 8) {
             // Inicio nunca muestra «Editar producto» (Keyla, 2 Dic 2026): se edita desde Negocio.
             // Si el producto es de tu negocio no se puede pedir a ti misma: solo el aviso.
-            if ownBusinessId != nil {
+            // Servicios: el dueño también ve «Pedir reserva»; la pantalla no deja enviarse una solicitud.
+            if ownBusinessId != nil && !isService {
                 Text("Es tu negocio: así lo ven los viajeros. Para editarlo, ve a Negocio.")
                     .buddyFont(13).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity).padding(.vertical, 8)
@@ -2059,6 +2062,49 @@ struct TransportTrip: Hashable {
     var noSignal = false
 }
 
+/// Tablero «Pedir reserva (viajero)» 1 · Ruta y 1b · Tour (Keyla, 17 Dic 2026): textos y horas sugeridas.
+enum TransportReserve {
+    /// «Lima → Villa Rica» para una ruta; «Tour Oxapampa» para un tour.
+    static func title(_ product: String) -> String {
+        if let r = TransportRoutes.route(product) { return "\(r.from) → \(r.to)" }
+        return TransportCard.shortName(product)
+    }
+    /// «Con Mashin · auto para 4» (ruta) o «Con Mashin · salida desde Villa Rica» (tour).
+    static func subtitle(product: String, business: String, seats: Int?) -> String {
+        if TransportRoutes.route(product) != nil {
+            return "Con \(business)" + (seats.map { " · auto para \($0)" } ?? "")
+        }
+        return "Con \(business) · salida desde Villa Rica"
+    }
+    /// Solo «Mañana», «Tarde» o «Noche» (Keyla, 17 Dic 2026): el conductor confirma la hora exacta.
+    /// La reserva guarda una hora de referencia porque el servidor pide HH:mm.
+    static let periods: [(label: String, time: String)] = [("Mañana", "08:00"), ("Tarde", "14:00"), ("Noche", "20:00")]
+    /// Ruta: de noche (como el tablero); tour: de mañana.
+    static func defaultPeriod(product: String) -> String { TransportRoutes.route(product) != nil ? "20:00" : "08:00" }
+    static func periodLabel(_ time: String) -> String? { periods.first { $0.time == time }?.label }
+    /// «¿Necesitas transporte?» en un lugar de Villa Rica (Keyla, 17 Dic 2026): solo el tour de ese
+    /// pueblo y servicios sin destino; fuera los tours a otros pueblos y los viajes «A → B».
+    /// Si no queda nada, se muestra todo para no dejar la lista vacía.
+    static func forPlace(_ offers: [TransportOffer], town: String) -> [TransportOffer] {
+        let key = town.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+        let kept = offers.filter { o in
+            let name = o.product.name
+            if TransportRoutes.route(name) != nil { return false }
+            let short = TransportCard.shortName(name).lowercased().folding(options: .diacriticInsensitive, locale: nil)
+            guard short.hasPrefix("tour ") else { return true }
+            return short.dropFirst(5) == Substring(key)
+        }
+        return kept.isEmpty ? offers : kept
+    }
+
+    /// «2 asientos × S/ 150» / «3 personas × S/ 75»; nil si el precio no se multiplica.
+    static func breakdown(people: Int, seats: Bool, unitPrice: Double, chargesOnce: Bool) -> String? {
+        guard !chargesOnce else { return nil }
+        let what = seats ? (people == 1 ? "asiento" : "asientos") : (people == 1 ? "persona" : "personas")
+        return "\(people) \(what) × \(BuddyFormat.priceShort(unitPrice))"
+    }
+}
+
 struct ServiceReserveView: View {
     let route: ServiceReserveRoute
     @Environment(\.dismiss) private var dismiss
@@ -2076,6 +2122,20 @@ struct ServiceReserveView: View {
     @State private var note = ""
     @State private var pickingPickup = false
     @State private var detail: ProductDetailRoute?
+    /// Hora sugerida elegida («08:00»); nil = «Otra hora» con el reloj.
+    @State private var timeChoice: String?
+    @State private var choseTime = false
+
+    /// Transporte abierto desde Inicio o la ficha (sin «¿Necesitas transporte?»): diseño
+    /// «Pedir reserva (viajero)». El viaje desde un lugar turístico sigue con su propia ruta.
+    private var transportMode: Bool { route.trip == nil && OfferUnits.isTransport(route.card.category) }
+    private var ownService: Bool {
+        AccountStore.shared.businesses.contains { b in
+            (b.locations ?? []).contains { $0.spotId?.lowercased() == route.card.id.lowercased() }
+        }
+    }
+    private var isRoute: Bool { TransportRoutes.route(route.product.name) != nil }
+    private var groupSeats: Int? { (route.product.presentations ?? []).filter { $0.visible != false }.compactMap(OfferUnits.groupSeats).max() }
 
     private var perPerson: Bool { pres.unit == "por persona" }
     /// Asientos: un precio «por grupo» con tamaño N (ej. paquete de 4 asientos)
@@ -2119,10 +2179,13 @@ struct ServiceReserveView: View {
         let s = fmt(d, "EEE").replacingOccurrences(of: ".", with: "")
         return s.prefix(1).uppercased() + s.dropFirst()
     }
-    private var timeText: String { fmt(time, "H:mm") }
+    private var timeText: String { timeChoice.flatMap(TransportReserve.periodLabel) ?? fmt(time, "H:mm") }
     private var returnText: String { fmt(returnTime, "H:mm") }
     private var dayText: String { "\(dayName(days[day])) \(fmt(days[day], "d"))" }
-    private var summary: String { [dayText, timeText, qtyText].joined(separator: " · ") }
+    private var summary: String {
+        if transportMode, let b = TransportReserve.breakdown(people: people, seats: isRoute, unitPrice: unitPrice, chargesOnce: perTrip) { return b }
+        return [dayText, timeText, qtyText].joined(separator: " · ")
+    }
 
     var body: some View {
         ScrollView {
@@ -2130,14 +2193,22 @@ struct ServiceReserveView: View {
                 HStack(spacing: 14) {
                     CircleBackButton { dismiss() }
                     VStack(alignment: .leading, spacing: 2) {
-                        ProductEyebrow(text: [route.card.name, route.card.category].compactMap { $0 }.joined(separator: " · "))
-                        Text("Pedir reserva").buddyFont(26, .heavy).tracking(-0.6).foregroundStyle(Color.verde900)
-                            .accessibilityAddTraits(.isHeader)
+                        if transportMode {
+                            ProductEyebrow(text: "Pedir reserva")
+                            Text(TransportReserve.title(route.product.name)).buddyFont(26, .heavy).tracking(-0.6).foregroundStyle(Color.verde900)
+                                .lineLimit(2).minimumScaleFactor(0.8).accessibilityAddTraits(.isHeader)
+                            Text(TransportReserve.subtitle(product: route.product.name, business: readableBusinessName(route.card.name), seats: groupSeats))
+                                .buddyFont(13).foregroundStyle(Color.inkMuted)
+                        } else {
+                            ProductEyebrow(text: [route.card.name, route.card.category].compactMap { $0 }.joined(separator: " · "))
+                            Text("Pedir reserva").buddyFont(26, .heavy).tracking(-0.6).foregroundStyle(Color.verde900)
+                                .accessibilityAddTraits(.isHeader)
+                        }
                     }
                 }
                 if let trip = route.trip {
                     serviceCard
-                    if options.count > 1 {
+                    if options.count > 1 && !OfferUnits.isTransport(route.card.category) {
                         VStack(alignment: .leading, spacing: 10) {
                             Text(OfferUnits.choiceTitle(category: route.card.category)).buddyFont(15, .heavy)
                                 .foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
@@ -2150,13 +2221,13 @@ struct ServiceReserveView: View {
                     tripRoute(trip)
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Fecha").buddyFont(14, .heavy).foregroundStyle(Color.verde900)
+                    Text(transportMode ? "¿Qué día?" : "Fecha").buddyFont(transportMode ? 15 : 14, .heavy).foregroundStyle(Color.verde900)
                         .accessibilityAddTraits(.isHeader)
                     DayStrip(days: days, selection: $day)
                     Text("Se reserva con 1 día de anticipación.").buddyFont(12).foregroundStyle(Color.inkMuted)
                 }
-                // Hora libre: aún no hay horarios por servicio.
-                HStack {
+                if transportMode { transportTime } else {
+                HStack {  // hora libre: aún no hay horarios por servicio
                     Text(route.trip != nil ? "Hora de recojo" : "Hora").buddyFont(14, .heavy).foregroundStyle(Color.verde900)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
@@ -2166,12 +2237,15 @@ struct ServiceReserveView: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+                }
                 if let trip = route.trip { tripReturn(trip) }
                 Group {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(qtyLabel).buddyFont(14, .heavy).foregroundStyle(Color.verde900)
-                            if route.trip == nil {
+                            Text(transportMode ? (isRoute ? "Asientos" : "Personas") : qtyLabel).buddyFont(14, .heavy).foregroundStyle(Color.verde900)
+                            if transportMode {
+                                if let n = groupSeats { Text("Máximo \(n) por auto").buddyFont(12).foregroundStyle(Color.inkMuted) }
+                            } else if route.trip == nil {
                                 Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(perPerson ? "por persona" : perTrip ? pres.label : "c/u")").buddyFont(12).foregroundStyle(Color.inkMuted)
                             }
                         }
@@ -2221,12 +2295,19 @@ struct ServiceReserveView: View {
                         if let breakdown { Text(breakdown).buddyFont(12).foregroundStyle(Color.inkMuted) }
                     }
                     Spacer()
-                    Text(BuddyFormat.price(total)).buddyFont(route.trip != nil ? 22 : 16, .heavy).foregroundStyle(Color.verde900)
+                    Text(BuddyFormat.price(total)).buddyFont(route.trip != nil || transportMode ? 22 : 16, .heavy).foregroundStyle(Color.verde900)
                 }
-                Text("Aún no pagas nada. \(readableBusinessName(route.card.name)) confirma por chat y le pagas directamente.")
+                Text(transportMode ? "Pagas directo al conductor. Buddy no cobra." : "Aún no pagas nada. \(readableBusinessName(route.card.name)) confirma por chat y le pagas directamente.")
                     .buddyFont(12).foregroundStyle(Color.inkMuted).frame(maxWidth: .infinity, alignment: .leading)
-                ProductBottomBarButton(title: "Enviar solicitud") { send() }
-                    .disabled(route.trip != nil && pickup.trimmingCharacters(in: .whitespaces).isEmpty)
+                if ownService {
+                    // El dueño ve la pantalla como un viajero, pero no se puede pedir a sí mismo.
+                    Text("Es tu negocio: así lo ven los viajeros. No puedes enviarte una solicitud.")
+                        .buddyFont(13).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity).padding(.vertical, 8)
+                } else {
+                    ProductBottomBarButton(title: "Enviar solicitud") { send() }
+                        .disabled(route.trip != nil && pickup.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
             }
             .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 8)
             .background(
@@ -2376,6 +2457,23 @@ struct ServiceReserveView: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    /// «¿A qué hora?»: Mañana, Tarde o Noche; el conductor confirma la hora.
+    private var transportTime: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("¿A qué hora?").buddyFont(15, .heavy).foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text("El conductor confirma").buddyFont(12).foregroundStyle(Color.inkMuted)
+            }
+            HStack(spacing: 8) {
+                ForEach(TransportReserve.periods, id: \.time) { p in
+                    tripChoice(p.label, on: timeChoice == p.time) { timeChoice = p.time; choseTime = true }
+                }
+            }
+        }
+        .onAppear { if !choseTime { timeChoice = TransportReserve.defaultPeriod(product: route.product.name) } }
+    }
+
     private var driverNote: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
@@ -2397,8 +2495,12 @@ struct ServiceReserveView: View {
         // Formato fijo «Clave: valor»: el negocio lo lee como texto y la app lo
         // muestra como tarjeta de reserva (tablero «Transporte · 2. Solicitud enviada»).
         var lines = [ReservaRequest.header, route.product.name]
+        let pick = pickup.trimmingCharacters(in: .whitespacesAndNewlines)
         if let trip = route.trip {
-            lines.append("Ruta: \(pickup.trimmingCharacters(in: .whitespaces)) → \(trip.destination)")
+            lines.append("Ruta: \(pick) → \(trip.destination)")
+        } else if transportMode, let r = TransportRoutes.route(route.product.name) {
+            lines.append("Ruta: \(r.from) → \(r.to)")
+            if !pick.isEmpty { lines.append("Recojo en: \(pick.replacingOccurrences(of: "\n", with: " "))") }
         }
         lines.append("Fecha: \(dayText)")
         lines.append("\(route.trip != nil ? "Recojo" : "Hora"): \(timeText)")
@@ -2417,9 +2519,11 @@ struct ServiceReserveView: View {
             photoUrl: route.card.coverUrl, category: route.card.category, draft: msg, autoSend: true,
             booking: BookingDraft(
                 productId: route.product.id, serviceName: route.product.name, unit: pres.unit,
-                date: BookingRules.isoDay(days[day]), time: BookingRules.isoTime(time),
+                date: BookingRules.isoDay(days[day]), time: timeChoice ?? BookingRules.isoTime(time),
                 returnTime: route.trip != nil && roundTrip ? BookingRules.isoTime(returnTime) : nil,
-                routeFrom: route.trip == nil ? nil : pickup.trimmingCharacters(in: .whitespaces), routeTo: route.trip?.destination,
+                routeFrom: route.trip != nil ? pickup.trimmingCharacters(in: .whitespaces)
+                    : (transportMode ? TransportRoutes.route(route.product.name)?.from : nil),
+                routeTo: route.trip?.destination ?? (transportMode ? TransportRoutes.route(route.product.name)?.to : nil),
                 people: people, total: total, note: n.isEmpty ? nil : n))
     }
 }
@@ -3396,13 +3500,8 @@ struct TransportListView: View {
                         // El recorte no limita el toque: una foto alta tapaba el botón volver
                         // y abría el detalle en vez de cerrar (bucle, 4 Dic 2026).
                         .contentShape(RoundedRectangle(cornerRadius: 18))
-                        .overlay(alignment: .topLeading) {
-                            Text("Servicio").buddyFont(11, .bold).foregroundStyle(Color(hex: "8A3F14"))
-                                .padding(.horizontal, 8).frame(height: 24)
-                                .background(Color(hex: "FBE7DA"), in: Capsule()).padding(8)
-                        }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(o.product.name).buddyFont(14, .bold).foregroundStyle(Color.verde900).lineLimit(2)
+                        Text(TransportCard.shortName(o.product.name)).buddyFont(14, .bold).foregroundStyle(Color.verde900).lineLimit(2)
                             .multilineTextAlignment(.leading)
                         if readableBusinessName(o.card.name).lowercased() != o.product.name.lowercased() {
                             Text(readableBusinessName(o.card.name)).buddyFont(12).foregroundStyle(Color.inkMuted).lineLimit(1)
@@ -3455,7 +3554,8 @@ struct TransportListView: View {
             }
             for await part in group { out += part }
         }
-        offers = out.sorted { ($0.card.name, $0.product.name) < ($1.card.name, $1.product.name) }
+        offers = TransportReserve.forPlace(out, town: "Villa Rica")
+            .sorted { ($0.card.name, $0.product.name) < ($1.card.name, $1.product.name) }
         loading = false
     }
 }

@@ -362,20 +362,26 @@ struct TransportRouteCard: View {
             .lineLimit(1).minimumScaleFactor(0.7)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("De \(r.from) a \(r.to)")
-            HStack(alignment: .firstTextBaseline) {
-                Text("por \(readableBusinessName(tile.card.name))").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Color.verde900)
-                Spacer()
-                if let price = tile.pres?.price {
-                    Text(BuddyFormat.priceShort(price)).font(.system(size: 20, weight: .heavy)).foregroundStyle(Color.verde900)
-                    Text("por asiento").font(.system(size: 12.5)).foregroundStyle(Color.inkMuted)
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let price = tile.pres?.price {
+                        (Text(BuddyFormat.priceShort(price)).font(.system(size: 22, weight: .heavy)).foregroundStyle(Color.verde900)
+                         + Text(" por asiento").font(.system(size: 13)).foregroundStyle(Color.inkMuted))
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    Text("por \(readableBusinessName(tile.card.name))").font(.system(size: 13)).foregroundStyle(Color.inkMuted).lineLimit(1)
                 }
+                Spacer(minLength: 0)
+                Button(action: onPlan) {
+                    HStack(spacing: 6) {
+                        Text("Planificar viaje").font(.system(size: 15, weight: .bold)).lineLimit(1).fixedSize()
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold))
+                    }
+                    .foregroundStyle(.white).padding(.horizontal, 20).frame(height: 48)
+                    .background(Color.verde700, in: Capsule())  // el verde del buscador (Keyla, 17 Dic 2026)
+                }
+                .buttonStyle(.pressable)
             }
-            Button(action: onPlan) {
-                Text("Planificar viaje").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                    .frame(maxWidth: .infinity).frame(height: 48)
-                    .background(Color.verde900, in: Capsule())
-            }
-            .buttonStyle(.pressable)
         }
         .padding(18)
         .background(Color.white, in: RoundedRectangle(cornerRadius: 24))
@@ -397,28 +403,36 @@ struct TransportCard: View {
     /// Con más de un negocio, la tarjeta dice de quién es.
     var showsBusiness = false
 
+    /// «Tour Villa Rica en auto» → «Tour Villa Rica»: la fila ya se llama «Tours en auto».
+    static func shortName(_ name: String) -> String {
+        name.lowercased().hasSuffix(" en auto") ? String(name.dropLast(8)) : name
+    }
+    /// «4 asientos por auto» si todos los tours tienen el mismo grupo; nil si no.
+    static func seatsLine(_ tiles: [LocalProductTile]) -> String? {
+        let seats = Set(tiles.compactMap { t in (t.product.presentations ?? []).filter { $0.visible != false }.compactMap(OfferUnits.groupSeats).max() })
+        guard seats.count == 1, let n = seats.first else { return nil }
+        return "\(n) asientos por auto"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            BuddyIcon(name: .transporte, size: 22)
-                .frame(width: 40, height: 40)
+        VStack(alignment: .leading, spacing: 12) {
+            // No hay ícono de auto en BuddyIcon: SF «car» (estándar de íconos).
+            Image(systemName: "car").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.verde900)
+                .frame(width: 48, height: 48)
                 .background(Color.paleSage, in: RoundedRectangle(cornerRadius: 14))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(tile.product.name).font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(TransportCard.shortName(tile.product.name)).font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.verde900)
                     .lineLimit(2).multilineTextAlignment(.leading)
-                if showsBusiness {
-                    Text("por \(readableBusinessName(tile.card.name))").font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
-                }
-            }
-            Spacer(minLength: 0)
-            VStack(alignment: .leading, spacing: 3) {
                 if let price = tile.pres?.price {
-                    (Text(BuddyFormat.priceShort(price)).font(.system(size: 17, weight: .bold)).foregroundStyle(Color.verde900)
-                     + Text((tile.pres?.label).map { " \($0)" } ?? "").font(.system(size: 13)).foregroundStyle(Color.inkMuted))
+                    (Text(BuddyFormat.priceShort(price)).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
+                     + Text((tile.pres?.label).map { " \($0)" } ?? "").font(.system(size: 15)).foregroundStyle(Color.inkMuted))
                         .lineLimit(1).minimumScaleFactor(0.8)
                 }
-                if let group = OfferUnits.groupLine(tile.product.presentations ?? [], shown: tile.pres) {
-                    Text(group).font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
-                }
+            }
+            // Sin espacio vacío al final: la tarjeta mide lo que muestra (Keyla, 17 Dic 2026).
+            if showsBusiness {
+                Text("por \(readableBusinessName(tile.card.name))").font(.system(size: 13)).foregroundStyle(Color.inkMuted).lineLimit(1)
             }
         }
         .padding(16)

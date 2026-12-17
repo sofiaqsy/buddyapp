@@ -3352,6 +3352,14 @@ struct HomeRowsView: View {
     /// Tocar un producto o servicio abre su detalle directo, no la ficha del negocio
     /// (Keyla, 2 Dic 2026). Sin esto, se abre el lugar como antes.
     var onOpenProduct: ((LocalProductTile) -> Void)? = nil
+    /// «Planificar viaje» abre «Pedir reserva» directo (tablero «Pedir reserva (viajero)» 1 · Ruta,
+    /// Keyla 17 Dic 2026). El dueño también la ve, sin «Enviar solicitud».
+    private func planTrip(_ t: LocalProductTile) {
+        let pres = t.pres ?? t.product.presentations?.first { $0.visible != false && $0.price != nil }
+        guard let pres else { openTile(t); return }
+        reserveTrip = ServiceReserveRoute(card: t.card, product: t.product, pres: pres)
+    }
+
     private func openTile(_ t: LocalProductTile) {
         if let onOpenProduct { onOpenProduct(t); return }
         ProductFocus.set(spotId: t.card.id, productId: t.product.id, presentationId: t.pres?.id)
@@ -3363,6 +3371,7 @@ struct HomeRowsView: View {
     var heroSlogan: String? = nil
 
     @State private var query = ""
+    @State private var reserveTrip: ServiceReserveRoute?
     /// Fila "Productos locales" (Keyla, 23 Nov 2026): una tarjeta por
     /// presentación de los negocios de la zona, como en su panel.
     @State private var localProducts: [LocalProductTile] = []
@@ -3558,6 +3567,7 @@ struct HomeRowsView: View {
             }
         }
         .task(id: touristDestinationId) { touristBusinessIds = await APIClient.shared.fetchTouristBusinesses() }
+        .navigationDestination(item: $reserveTrip) { r in ServiceReserveView(route: r) }
     }
 
     /// Deslizar hacia abajo en Inicio recarga los lugares y la fila de
@@ -4294,12 +4304,21 @@ struct HomeRowsView: View {
             return stores.count == 1 ? "Tours y viajes con \(readableBusinessName(transportServices[0].card.name))" : "Tours y viajes con conductor"
         }()
         return VStack(alignment: .leading, spacing: 14) {
-            HomeSectionHeader(eyebrow: "Contrata", title: "Transporte", subtitle: subtitle)
+            HomeSectionHeader(eyebrow: "Contrata", title: "Transporte", subtitle: subtitle,
+                              onSeeAll: { openListado(transportServices[0].card.category) })
             if let main {
-                TransportRouteCard(tile: main) { openTile(main) }
+                TransportRouteCard(tile: main) { planTrip(main) }
                     .padding(.horizontal, Spacing.edge)
             }
             if !tiles.isEmpty {
+            // «Tours en auto» con los asientos, como el tablero (Keyla, 17 Dic 2026).
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(main == nil ? "Tours y viajes" : "Tours en auto").font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.verde900)
+                if let seats = TransportCard.seatsLine(tiles) {
+                    Text(seats).font(.system(size: 13)).foregroundStyle(Color.inkMuted)
+                }
+            }
+            .padding(.horizontal, Spacing.edge).padding(.top, 8)
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(tiles) { t in
