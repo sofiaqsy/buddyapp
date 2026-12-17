@@ -450,7 +450,7 @@ struct BusinessPageView: View {
                     Text(p.name).buddyFont(14, .bold).foregroundStyle(Color.verde900).lineLimit(2)
                         .multilineTextAlignment(.leading)
                     if s.count > 1 {
-                        Text("\(s.count) presentaciones").buddyFont(12).foregroundStyle(Color.inkMuted)
+                        Text("\(s.count) \(service ? "opciones" : "presentaciones")").buddyFont(12).foregroundStyle(Color.inkMuted)
                     } else if let l = s.first?.label, !l.isEmpty {
                         Text(l).buddyFont(12).foregroundStyle(Color.inkMuted).lineLimit(1)
                     }
@@ -508,7 +508,7 @@ struct BusinessPageView: View {
                     Text(p.name).buddyFont(15, .bold).foregroundStyle(Color.verde900).lineLimit(2)
                         .multilineTextAlignment(.leading)
                     if s.count > 1 {
-                        Text("\(s.count) presentaciones").buddyFont(13).foregroundStyle(Color.inkMuted)
+                        Text("\(s.count) \(service ? "opciones" : "presentaciones")").buddyFont(13).foregroundStyle(Color.inkMuted)
                     } else if let l = s.first?.label, !l.isEmpty, !service {
                         Text(l).buddyFont(13).foregroundStyle(Color.inkMuted)
                     }

@@ -93,7 +93,7 @@ struct FincasProductEditView: View {
         }
         .keyboardDoneBar()
         .safeAreaInset(edge: .bottom, spacing: 0) { VStack(spacing: 0) {
-            ProductBottomBar(title: focusId.map { $0.hasPrefix("new-") ? "Agregar presentación" : "Guardar cambios" } ?? "Guardar cambios",
+            ProductBottomBar(title: focusId.map { $0.hasPrefix("new-") ? (isService ? "Agregar opción" : "Agregar presentación") : "Guardar cambios" } ?? "Guardar cambios",
                              busy: saving) {
                 editFocus = nil
                 Task { await save() }
@@ -104,7 +104,13 @@ struct FincasProductEditView: View {
         .hidesBuddyTabBar()
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .onAppear(perform: fill)
-        .task { isService = await OfferUnits.businessIsService(route.farmId) }
+        .task {
+            isService = await OfferUnits.businessIsService(route.farmId)
+            // Una opción nueva de un servicio empieza en «por persona», no en gramos.
+            if isService, let i = pres.firstIndex(where: { $0.isNew && $0.id == focusId && $0.unit == "g" && $0.size.isEmpty }) {
+                pres[i].unit = "por persona"; pres[i].size = "1"
+            }
+        }
         .task { await fillMissingPhotos() }
         // Al volver de editar una presentación, la lista de aquí se pone al día.
         .onReceive(NotificationCenter.default.publisher(for: .fincasProductsChanged)) { _ in
@@ -290,9 +296,18 @@ struct FincasProductEditView: View {
     private var currentProduct: FincasProduct? { route.product }
 
     private func presLabel(_ d: PresDraft) -> String {
-        if OfferUnits.isService(d.unit) { return d.unit }
+        if OfferUnits.isService(d.unit) {
+            if d.unit == "por grupo", let n = parseNumber(d.size), n > 1 { return "por grupo de \(Int(n))" }
+            return d.unit
+        }
         let l = [d.size, d.unit].filter { !$0.isEmpty }.joined(separator: " ")
         return l.isEmpty ? "Presentación" : l
+    }
+
+    /// Al cambiar de cobro: «por grupo» pide sus asientos, los demás servicios no llevan tamaño.
+    private func setSize(_ p: Binding<PresDraft>, for unit: String) {
+        guard OfferUnits.isService(unit), unit != p.wrappedValue.unit else { return }
+        p.wrappedValue.size = unit == "por grupo" ? "" : "1"
     }
 
     // MARK: Una presentación (tablero «Agregar presentación»)
@@ -320,10 +335,23 @@ struct FincasProductEditView: View {
             FlowLayout(spacing: 6) {
                 ForEach(isService ? OfferUnits.service : OfferUnits.product, id: \.self) { u in
                     ProductChoiceChip(title: u == "unidad" ? "unid." : u, selected: d.unit == u) {
+                        setSize(p, for: u)
                         p.wrappedValue.unit = u
-                        if OfferUnits.isService(u) { p.wrappedValue.size = "1" }
                     }
                 }
+            }
+        }
+        // Igual que en «Nuevo servicio»: los asientos del grupo limitan la reserva.
+        if d.unit == "por grupo" {
+            HStack(spacing: 10) {
+                TextField("4", text: p.size).keyboardType(.numberPad)
+                    .focused($editFocus, equals: .size)
+                    .buddyFont(15, .bold).foregroundStyle(Color.verde900)
+                    .multilineTextAlignment(.center)
+                    .frame(width: 64)
+                    .productField(focused: editFocus == .size)
+                    .accessibilityLabel("Personas por grupo")
+                Text("personas por grupo (asientos)").buddyFont(14).foregroundStyle(Color.inkMuted)
             }
         }
         VStack(alignment: .leading, spacing: 8) {
@@ -507,8 +535,8 @@ struct FincasProductEditView: View {
                 }
                 Menu {
                     OfferUnitMenuItems(isService: isService) { u in
+                        setSize(p, for: u)
                         p.wrappedValue.unit = u
-                        if OfferUnits.isService(u) { p.wrappedValue.size = "1" }
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -669,7 +697,10 @@ struct FincasProductEditView: View {
 
     /// Valida una presentación y la convierte al formato del API.
     private func payload(_ d: PresDraft) -> [String: Any]? {
-        guard let size = OfferUnits.isService(d.unit) ? 1 : parseNumber(d.size), size > 0 else { errorText = "El tamaño debe ser mayor que 0."; return nil }
+        guard let size = OfferUnits.savedSize(unit: d.unit, typed: parseNumber(d.size)) else {
+            errorText = d.unit == "por grupo" ? "Escribe cuántas personas entran en el grupo, por ejemplo 4." : "El tamaño debe ser mayor que 0."
+            return nil
+        }
         guard let price = parseNumber(d.price), price >= 0 else { errorText = "Escribe el precio en soles, por ejemplo 25.90."; return nil }
         var out: [String: Any] = ["packSize": size, "unit": d.unit, "price": (price * 100).rounded() / 100, "visible": d.visible]
         // No se manda stock: el que tenga el servidor queda igual (Keyla, 2 Dic 2026).

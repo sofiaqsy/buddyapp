@@ -1036,6 +1036,19 @@ enum OfferUnits {
         if let n = groupSeats(pres) { return n }
         return all.filter { $0.visible != false }.compactMap(groupSeats).max() ?? 50
     }
+    /// «Por viaje» o «por grupo»: un solo precio, no se multiplica por las personas.
+    static func chargesOnce(_ unit: String?) -> Bool { ["por viaje", "por grupo"].contains(unit ?? "") }
+    /// El tamaño que se guarda: «por grupo» sus asientos, los demás cobros 1, un producto
+    /// su cantidad. nil = falta o no vale. Antes todo cobro guardaba 1 (Keyla, 17 Dic 2026).
+    static func savedSize(unit: String, typed: Double?) -> Double? {
+        if isService(unit) && unit != "por grupo" { return 1 }
+        guard let n = typed, n > 0 else { return nil }
+        return unit == "por grupo" ? (n >= 1 && n == n.rounded() ? n : nil) : n
+    }
+    /// Título para elegir entre los precios de un servicio (Keyla, 17 Dic 2026).
+    static func choiceTitle(category: String?) -> String {
+        (category ?? "").localizedCaseInsensitiveContains("transport") ? "¿Cómo quieres ir?" : "Elige una opción"
+    }
 
     @MainActor private static var cache: [String: Bool] = [:]
 
@@ -1630,7 +1643,7 @@ struct ProductDetailView: View {
                 gallery
                 VStack(alignment: .leading, spacing: 24) {
                     titleBlock
-                    if !isService && shown.count > 1 { presentationPicker }
+                    if shown.count > 1 { presentationPicker }
                     if let d = product.description?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Descripción").buddyFont(17, .heavy).foregroundStyle(Color.verde900)
@@ -1707,7 +1720,7 @@ struct ProductDetailView: View {
         let n = shown.count
         return ShareTarget(kind: .producto, spotId: card.id, name: product.name,
                            eyebrow: [card.category ?? (isService ? "Servicio" : "Producto local"), seller].joined(separator: " · ").uppercased(),
-                           subtitle: n > 1 ? "\(n) presentaciones" : (shown.first?.label ?? ""),
+                           subtitle: n > 1 ? "\(n) \(isService ? "opciones" : "presentaciones")" : (shown.first?.label ?? ""),
                            coverUrl: product.coverUrl, tags: [], photoCredit: seller,
                            price: price.map { available.isEmpty ? $0 + " · Agotado" : $0 }, seller: seller,
                            productId: product.id, isService: isService)
@@ -1732,6 +1745,13 @@ struct ProductDetailView: View {
     // MARK: Fotos
 
     /// En un servicio, «1 unidad» se lee «por unidad», como «por persona» (Keyla, 2 Dic 2026).
+    private func optionTitle(_ pr: FincasProduct.Presentation) -> String {
+        if pr.label.isEmpty { return isService ? "Opción" : "Presentación" }
+        guard isService else { return pr.label }
+        let s = priceUnit(pr.label)
+        return s.prefix(1).uppercased() + s.dropFirst()
+    }
+
     private func priceUnit(_ label: String) -> String {
         guard isService, label.hasPrefix("1 ") else { return label }
         return "por " + label.dropFirst(2)
@@ -1850,9 +1870,12 @@ struct ProductDetailView: View {
     private var presentationPicker: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Elige una presentación").buddyFont(17, .heavy).foregroundStyle(Color.verde900)
+                Text(isService ? OfferUnits.choiceTitle(category: card.category) : "Elige una presentación")
+                    .buddyFont(17, .heavy).foregroundStyle(Color.verde900)
                     .accessibilityAddTraits(.isHeader)
-                Text("Cantidad y precio, tal como los cargó el negocio.").buddyFont(13).foregroundStyle(Color.inkMuted)
+                if !isService {
+                    Text("Cantidad y precio, tal como los cargó el negocio.").buddyFont(13).foregroundStyle(Color.inkMuted)
+                }
             }
             ForEach(shown) { pr in
                 let on = pr.id == selected?.id
@@ -1863,12 +1886,15 @@ struct ProductDetailView: View {
                             if on { Circle().fill(Color.verde900).frame(width: 12, height: 12) }
                         }
                         // Foto de cada presentación: distingue dos «250 g» (Keyla, 2 Dic 2026).
-                        CachedImage(urlString: pr.photos?.first?.url ?? pr.photoUrl ?? product.coverUrl) { img in
-                            img.resizable().scaledToFill()
-                        } placeholder: { Color.paleSage }
-                        .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 8))
-                        .accessibilityHidden(true)
-                        Text(pr.label.isEmpty ? "Presentación" : pr.label).buddyFont(15, .bold).foregroundStyle(Color.verde900)
+                        // En un servicio no: sería la misma foto en cada fila.
+                        if !isService {
+                            CachedImage(urlString: pr.photos?.first?.url ?? pr.photoUrl ?? product.coverUrl) { img in
+                                img.resizable().scaledToFill()
+                            } placeholder: { Color.paleSage }
+                            .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 8))
+                            .accessibilityHidden(true)
+                        }
+                        Text(optionTitle(pr)).buddyFont(15, .bold).foregroundStyle(Color.verde900)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if let p = pr.price {
                             Text(BuddyFormat.price(p)).buddyFont(15, .heavy).foregroundStyle(Color.verde900)
@@ -2075,11 +2101,12 @@ struct ServiceReserveView: View {
     }
     private var unitPrice: Double { route.pres.price ?? 0 }
     /// Transporte «por viaje» o «por grupo»: el precio no se multiplica por las personas.
-    private var perTrip: Bool { ["por viaje", "por grupo"].contains(route.pres.unit ?? "") }
+    private var perTrip: Bool { OfferUnits.chargesOnce(route.pres.unit) }
     private var trips: Int { route.trip != nil && roundTrip ? 2 : 1 }
     private var total: Double { unitPrice * Double(perTrip ? 1 : people) * Double(trips) }
-    /// Transporte: siempre «Personas» (tablero refinado). Si no, «Personas» solo si el precio es por persona.
-    private var countsPeople: Bool { perPerson || route.trip != nil }
+    /// Transporte: siempre «Personas» (tablero refinado). También con precio por persona, por grupo
+    /// o por viaje: ahí «2 unidades» no cambiaba el total y confundía (Keyla, 17 Dic 2026).
+    private var countsPeople: Bool { perPerson || perTrip || route.trip != nil }
     private var qtyLabel: String { countsPeople ? "Personas" : "Cantidad" }
     private var qtyText: String {
         countsPeople ? (people == 1 ? "1 persona" : "\(people) personas") : (people == 1 ? "1 unidad" : "\(people) unidades")
@@ -2175,7 +2202,7 @@ struct ServiceReserveView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(qtyLabel).buddyFont(14, .heavy).foregroundStyle(Color.verde900)
                             if route.trip == nil {
-                                Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(perPerson ? "por persona" : "c/u")").buddyFont(12).foregroundStyle(Color.inkMuted)
+                                Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(perPerson ? "por persona" : perTrip ? route.pres.label : "c/u")").buddyFont(12).foregroundStyle(Color.inkMuted)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2183,12 +2210,12 @@ struct ServiceReserveView: View {
                             Button { ScreenTime.shared.stepperTap(); if people > 1 { people -= 1 } } label: {
                                 Image(systemName: "minus").buddyFont(14, .bold).frame(width: 44, height: 44)
                             }
-                            .accessibilityLabel(perPerson ? "Menos personas" : "Menos cantidad")
+                            .accessibilityLabel(countsPeople ? "Menos personas" : "Menos cantidad")
                             Text("\(people)").buddyFont(16, .heavy).frame(minWidth: 24)
                             Button { ScreenTime.shared.stepperTap(); if people < maxPeople { people += 1 } } label: {
                                 Image(systemName: "plus").buddyFont(14, .bold).frame(width: 44, height: 44)
                             }
-                            .accessibilityLabel(perPerson ? "Más personas" : "Más cantidad")
+                            .accessibilityLabel(countsPeople ? "Más personas" : "Más cantidad")
                         }
                         .foregroundStyle(Color.verde900)
                         .background(Color.lienzo, in: Capsule())

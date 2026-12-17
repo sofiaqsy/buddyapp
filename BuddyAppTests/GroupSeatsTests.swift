@@ -35,4 +35,32 @@ final class GroupSeatsTests: XCTestCase {
         XCTAssertEqual(pres("g", "por grupo", 4).label, "por grupo de 4")
         XCTAssertEqual(pres("g", "por grupo", 1).label, "por grupo")
     }
+
+    // Elegir entre «por persona» y «por grupo» (Keyla, 17 Dic 2026).
+
+    func test_savedSize_groupKeepsItsSeats() {
+        XCTAssertEqual(OfferUnits.savedSize(unit: "por grupo", typed: 4), 4)
+        XCTAssertNil(OfferUnits.savedSize(unit: "por grupo", typed: nil))
+        XCTAssertNil(OfferUnits.savedSize(unit: "por grupo", typed: 0))
+        XCTAssertNil(OfferUnits.savedSize(unit: "por grupo", typed: 2.5))
+    }
+
+    func test_savedSize_otherServicesAreOne_productsKeepTheirAmount() {
+        XCTAssertEqual(OfferUnits.savedSize(unit: "por persona", typed: nil), 1)
+        XCTAssertEqual(OfferUnits.savedSize(unit: "g", typed: 250), 250)
+        XCTAssertNil(OfferUnits.savedSize(unit: "g", typed: 0))
+    }
+
+    func test_chargesOnce_onlyGroupAndTrip() {
+        XCTAssertTrue(OfferUnits.chargesOnce("por grupo"))
+        XCTAssertTrue(OfferUnits.chargesOnce("por viaje"))
+        XCTAssertFalse(OfferUnits.chargesOnce("por persona"))
+        XCTAssertFalse(OfferUnits.chargesOnce(nil))
+    }
+
+    func test_choiceTitle_transportAsksHowToGo() {
+        XCTAssertEqual(OfferUnits.choiceTitle(category: "Transporte con conductor"), "¿Cómo quieres ir?")
+        XCTAssertEqual(OfferUnits.choiceTitle(category: "Hospedaje"), "Elige una opción")
+        XCTAssertEqual(OfferUnits.choiceTitle(category: nil), "Elige una opción")
+    }
 }
