@@ -193,7 +193,15 @@ final class KeyboardDismisser: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
+    /// Zonas (en coordenadas de la ventana) donde tocar no cierra el teclado,
+    /// p. ej. la barra de escribir del chat con su botón Enviar (Keyla, 4 Dic 2026).
+    static var keepOpenZones: [String: CGRect] = [:]
+
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if let w = touch.window {
+            let p = touch.location(in: w)
+            if Self.keepOpenZones.values.contains(where: { $0.contains(p) }) { return false }
+        }
         // Tocar un campo de texto no cierra el teclado.
         var v: UIView? = touch.view
         while let cur = v {

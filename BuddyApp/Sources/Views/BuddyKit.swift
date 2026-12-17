@@ -19,11 +19,14 @@ struct FilterPill: View {
     var selected = false
     var badge: Int? = nil
     var height: CGFloat = 34
+    /// Ícono de ubicación delante (filtros de ciudad en Comunidad).
+    var pin = false
     let action: () -> Void
 
     var body: some View {
         Button { Haptic.select(); action() } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                if pin { LocationPin(size: 13, color: selected ? .white : Color.verde900) }
                 Text(title).font(.system(size: height > 34 ? 14 : 13, weight: .semibold)).lineLimit(1)
                 if let badge, badge > 0 {
                     Text("\(badge)").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
@@ -43,13 +46,26 @@ struct FilterPill: View {
 
 /// Pestañas en píldora: la elegida en blanco con sombra suave.
 struct SegmentedTabs: View {
-    struct Option: Identifiable, Hashable { let id: String; let label: String }
+    struct Option: Identifiable, Hashable {
+        let id: String; let label: String
+        /// Ancho relativo; 1 = igual que los demás (para etiquetas largas).
+        var weight: CGFloat = 1
+    }
     let options: [Option]
     @Binding var selection: String
     var onSelect: (String) -> Void = { _ in }
 
     var body: some View {
-        HStack(spacing: 0) {
+        GeometryReader { geo in
+            let total = options.reduce(0) { $0 + $1.weight }
+            HStack(spacing: 0) { tabs(unit: geo.size.width / max(total, 1)) }
+        }
+        .frame(height: 38)
+        .padding(4)
+        .background(Color.pista, in: Capsule())
+    }
+
+    @ViewBuilder private func tabs(unit: CGFloat) -> some View {
             ForEach(options) { o in
                 let on = selection == o.id
                 Button {
@@ -58,17 +74,15 @@ struct SegmentedTabs: View {
                     onSelect(o.id)
                 } label: {
                     Text(o.label).font(.system(size: 14, weight: on ? .bold : .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.85)
                         .foregroundStyle(on ? Color.verde900 : Color.inkMuted)
-                        .frame(maxWidth: .infinity).frame(height: 38)
+                        .frame(width: unit * o.weight).frame(height: 38)
                         .background { if on { Capsule().fill(Color.white).shadow(color: .black.opacity(0.08), radius: 1.5, y: 1) } }
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
             }
-        }
-        .padding(4)
-        .background(Color.pista, in: Capsule())
     }
 }
 

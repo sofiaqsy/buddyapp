@@ -15,10 +15,11 @@ extension Color {
     // 60 % hueso y blanco, 30 % verde Buddy, 10 % terracota (solo donde hay que mirar).
     // Los nombres de siempre (canvas, ink, brand…) apuntan a estos valores, así
     // todas las pantallas cambian juntas.
-    static let verde950      = Color(hex: "12241B")   // texto sobre salvia, sombras
-    static let verde900      = Color(hex: "1F3A2E")   // base: encabezado, botones, texto
-    static let verde700      = Color(hex: "2F5443")   // presionado, superficies oscuras
-    static let verde500      = Color(hex: "4E7A63")   // enlaces, íconos secundarios
+    // Color base nuevo #1F4A42 en toda la app (Keyla, 13 Dic 2026; antes #1F3A2E).
+    static let verde950      = Color(hex: "112A25")   // texto sobre salvia, sombras
+    static let verde900      = Color(hex: "1F4A42")   // base: encabezado, botones, texto
+    static let verde700      = Color(hex: "2F6B60")   // presionado, superficies oscuras
+    static let verde500      = Color(hex: "4E8277")   // enlaces, íconos secundarios
     static let verde300      = Color(hex: "A9C1B2")   // texto sobre verde oscuro
     static let salvia100     = Color(hex: "E1E8DC")   // píldora activa, «Ver todos»
     static let salvia50      = Color(hex: "EEF2EA")   // fondo de íconos, chips
@@ -42,32 +43,32 @@ extension Color {
     static let groupedBg     = Color(hex: "EDE9DD")   // Sections, pickers, photo placeholders
 
     // ── Text ────────────────────────────────────────────────────────
-    static let ink           = Color(hex: "1F3A2E")   // Primary text — charcoal (not pure black)
+    static let ink           = Color(hex: "1F4A42")   // Primary text — charcoal (not pure black)
     static let inkMuted      = Color(hex: "55655C")   // Secondary text (4.5:1+ on canvas)
     static let inkFaint      = Color(hex: "6B7A71")   // Placeholders / hints
     static let inkInverse    = Color(hex: "FFFFFF")   // Text on dark (CTAs)
 
     // ── Brand ───────────────────────────────────────────────────────
     /// Deep Forest — primary brand. CTAs, icons, active states, links.
-    static let brand         = Color(hex: "1F3A2E")
+    static let brand         = Color(hex: "1F4A42")
     /// Pressed / hover state.
-    static let brandHover    = Color(hex: "2F5443")
+    static let brandHover    = Color(hex: "2F6B60")
     /// Darkest forest — dark backgrounds, deepest text.
-    static let brandDeep     = Color(hex: "12241B")
+    static let brandDeep     = Color(hex: "112A25")
     /// Disabled state.
     static let brandDisabled = Color(hex: "C9CEC5")
 
     // Legacy aliases so existing call-sites compile without renaming.
     // teal → brand,  tealDeep → brandDeep gradient anchor,  sand → brand,  sandLight → groupedBg
     static let teal          = Color.brand
-    static let tealDeep      = Color(hex: "12241B")   // dark end of brand gradient
+    static let tealDeep      = Color(hex: "112A25")   // dark end of brand gradient
     static let sand          = Color.brand
     static let sandLight     = Color.paleSage   // tintes suaves: pale sage (Villa Rica)
 
     // ── Accent ──────────────────────────────────────────────────────
     /// Soft sage — only for: available, success, location, buddy online.
     /// Never use for CTAs.
-    static let accent        = Color(hex: "4E7A63")
+    static let accent        = Color(hex: "4E8277")
     /// Legacy alias
     static let onlineGreen   = Color.success
 

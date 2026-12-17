@@ -168,7 +168,7 @@ struct JoinBusinessView: View {
             primary("Listo") { onClose() }
         case .pending(let name):
             title("Solicitud enviada")
-            note("La dueña o el dueño de \(name.isEmpty ? "el negocio" : name) debe aprobarla. Te avisaremos cuando puedas entrar.")
+            note("La dueña o el dueño de \(name.isEmpty ? "el negocio" : name) debe aprobarla. Entra a Cambiar de cuenta para ver si ya puedes entrar.")
             primary("Listo") { onClose() }
         case .already:
             title("Ya eres parte de este negocio")

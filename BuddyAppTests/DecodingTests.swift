@@ -111,4 +111,32 @@ final class DecodingTests: XCTestCase {
     func test_brokenJSON_throwsInsteadOfCrashing() {
         XCTAssertThrowsError(try JSONDecoder.buddy.decode(SpotProductsPage.self, from: Data("{\"items\":5}".utf8)))
     }
+
+    // Últimos productos guardados de Inicio (15 Dic 2026).
+
+    private func sampleProducts() throws -> [FincasProduct] {
+        try JSONDecoder().decode(FincasProductPage.self, from: fixture("public_products")).items
+    }
+
+    func test_productsCache_failedPlaceKeepsSaved_emptyAnswerReplaces() throws {
+        let items = try sampleProducts(), now = Date()
+        let old = LocalProductsCache.Entry(at: now.addingTimeInterval(-3600), items: items)
+        // «a» falló (no está en fresh); «b» respondió sin productos.
+        let out = LocalProductsCache.updated(["a": old, "b": old], fresh: ["b": []], now: now)
+        XCTAssertEqual(out["a"]?.items, items)
+        XCTAssertEqual(out["a"]?.at, old.at, "Un fallo no renueva la fecha")
+        XCTAssertEqual(out["b"]?.items, [])
+    }
+
+    func test_productsCache_dropsAfterSevenDays() throws {
+        let now = Date()
+        let old = LocalProductsCache.Entry(at: now.addingTimeInterval(-LocalProductsCache.maxAge - 1), items: try sampleProducts())
+        XCTAssertTrue(LocalProductsCache.merged(["a": old], fresh: [:], now: now).isEmpty)
+    }
+
+    func test_productsCache_survivesSaveAndRead() throws {
+        let all = ["a": LocalProductsCache.Entry(at: Date(), items: try sampleProducts())]
+        let back = try JSONDecoder().decode([String: LocalProductsCache.Entry].self, from: JSONEncoder().encode(all))
+        XCTAssertEqual(back["a"]?.items, all["a"]?.items)
+    }
 }

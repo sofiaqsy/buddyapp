@@ -1,3 +1,4 @@
+import CoreLocation
 import SwiftUI
 import Combine
 
@@ -2116,55 +2117,97 @@ struct StoriesListRoute: Hashable {
     let journeys: [APIJourney]
 }
 
-/// Esqueleto de Comunidad con la forma de las filas (Keyla, 3 Dic 2026):
-/// chips de filtro y dos filas con título y tarjetas verticales.
+/// Esqueleto de Comunidad con la forma de la página de hoy (Keyla, 17 Dic 2026): los estados,
+/// los filtros y las fotos en dos columnas, en el mismo lugar y con los mismos tamaños, para que
+/// nada salte cuando llegan. Antes mostraba dos filas de tarjetas de lado, que ya no existen.
 struct CommunitySkeleton: View {
+    @ObservedObject private var store = StatusStore.shared
+    @ObservedObject private var accounts = AccountStore.shared
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            HStack(spacing: 8) {
-                ForEach([60, 150, 100], id: \.self) { w in
-                    SkeletonBox(cornerRadius: 17).frame(width: CGFloat(w), height: 34)
+        VStack(alignment: .leading, spacing: 0) {
+            // Como StatusRailView: un negocio no tiene «Tu estado» y sin estados de otros no hay fila.
+            if accounts.active == nil || !store.others.isEmpty { statusRail }
+            // CommunityChip: «Para ti», «Siguiendo» y los destinos.
+            row(spacing: 8, top: 18) {
+                ForEach(Array((Session.isVerified ? [76, 98, 112, 88, 104] : [76, 112, 88, 104]).enumerated()), id: \.offset) { _, w in
+                    SkeletonBox(cornerRadius: 18).frame(width: CGFloat(w), height: 36)
                 }
             }
-            .padding(.horizontal, Spacing.edge)
-            ForEach(0..<2, id: \.self) { _ in
-                VStack(alignment: .leading, spacing: 10) {
-                    SkeletonBox(cornerRadius: 4).frame(width: 90, height: 11)
-                    SkeletonBox(cornerRadius: 6).frame(width: 160, height: 24)
-                    SkeletonBox(cornerRadius: 4).frame(width: 200, height: 13)
-                    // Mismo tamaño que las tarjetas reales: foto 270x320 y pie con autor.
-                    // Fila horizontal como la real: dos tarjetas de 270 no caben y
-                    // sin el ScrollView ensanchaban toda la página (4 Dic 2026).
-                    ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(0..<2, id: \.self) { _ in
-                            VStack(alignment: .leading, spacing: 0) {
-                                SkeletonBox(cornerRadius: 0).frame(width: 270, height: 320)
-                                HStack(spacing: 8) {
-                                    SkeletonBox(cornerRadius: 13).frame(width: 26, height: 26)
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        SkeletonBox(cornerRadius: 4).frame(width: 90, height: 12)
-                                        SkeletonBox(cornerRadius: 4).frame(width: 60, height: 10)
-                                    }
-                                }
-                                .padding(12)
-                            }
-                            .background(Color.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 22))
-                        }
-                    }
-                    }
-                    .scrollDisabled(true)
-                    .padding(.top, 8)
-                }
-                .padding(.leading, Spacing.edge)
-            }
+            feed
         }
-        .padding(.top, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .clipped()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Cargando publicaciones")
+        .accessibilityIdentifier("communitySkeleton")
+    }
+
+    private var statusRail: some View {
+        row(spacing: 14, top: 14) {
+            // El tuyo: una línea, o dos y el anillo si ya publicaste uno.
+            if accounts.active == nil {
+                status(photo: store.mine == nil ? 60 : 66, lines: store.mine == nil ? 1 : 2, spacing: 6)
+            }
+            ForEach(0..<min(store.others.count, 5), id: \.self) { _ in status(photo: 66, lines: 2, spacing: 4) }
+            if store.others.isEmpty { line(180, size: 15).padding(.top, 20) }
+        }
+    }
+
+    private func status(photo: CGFloat, lines: Int, spacing: CGFloat) -> some View {
+        VStack(spacing: spacing) {
+            SkeletonBox(cornerRadius: photo / 2).frame(width: photo, height: photo)
+            line(46, size: 12)
+            if lines > 1 { line(34, size: 11) }
+        }
+        .frame(width: 70)
+    }
+
+    /// El mismo reparto del feed (CommunityMasonry) y la forma de MasonryTile.
+    private var feed: some View {
+        let width = CommunityMasonry.columnWidth
+        let (left, right) = CommunityMasonry.columns(Array(0..<6), width: width)
+        return HStack(alignment: .top, spacing: 12) {
+            column(left.map(\.1), width: width)
+            column(right.map(\.1), width: width)
+        }
+        .padding(.horizontal, Spacing.edge)
+        .padding(.top, 16)
+    }
+
+    private func column(_ heights: [CGFloat], width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(Array(heights.enumerated()), id: \.offset) { _, h in
+                VStack(alignment: .leading, spacing: 8) {
+                    SkeletonBox(cornerRadius: 18).frame(width: width, height: h)
+                    HStack(spacing: 7) {
+                        SkeletonBox(cornerRadius: 13).frame(width: 26, height: 26)
+                        VStack(alignment: .leading, spacing: 1) {
+                            line(86, size: 12.5)
+                            line(58, size: 11.5)
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                }
+            }
+        }
+        .frame(width: width)
+    }
+
+    /// Una fila que puede pasarse del borde, como las reales, sin ensanchar la página.
+    private func row<C: View>(spacing: CGFloat, top: CGFloat, @ViewBuilder _ content: () -> C) -> some View {
+        HStack(alignment: .top, spacing: spacing, content: content)
+            .padding(.leading, Spacing.edge)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .padding(.top, top)
+    }
+
+    /// Una línea de texto que todavía no llega: ocupa el alto real de esa letra.
+    private func line(_ width: CGFloat, size: CGFloat) -> some View {
+        Text("A").font(.system(size: size)).hidden()
+            .frame(width: width)
+            .overlay { SkeletonBox(cornerRadius: 4).frame(height: size * 0.8) }
     }
 }
 
@@ -2221,7 +2264,7 @@ struct StoriesRowsView: View {
     private var visible: [APIJourney] {
         var list = stories
         switch filter {
-        case .all: break
+        case .all: list = Self.nearestFirst(list)
         case .destination(let d): list = list.filter { destName($0) == d }
         case .following: list = list.filter { j in j.users?.id.map { follows.isFollowing($0) } ?? false }
         }
@@ -2235,14 +2278,36 @@ struct StoriesRowsView: View {
         }
     }
 
+    /// «Para ti»: lo más cerca de ti primero (Keyla, 13 Dic 2026). Usa el lugar
+    /// de la publicación, o su ciudad; sin ubicación van al final, en su orden.
+    static func nearestFirst(_ list: [APIJourney]) -> [APIJourney] {
+        guard let me = LocationService.current?.userLocation else { return list }
+        func meters(_ j: APIJourney) -> Double? {
+            if let lat = j.spot?.lat, let lng = j.spot?.lng { return me.distance(from: CLLocation(latitude: lat, longitude: lng)) }
+            if let lat = j.destination?.lat, let lng = j.destination?.lng { return me.distance(from: CLLocation(latitude: lat, longitude: lng)) }
+            return nil
+        }
+        return list.enumerated()
+            .map { ($0.offset, $0.element, meters($0.element)) }
+            .sorted { a, b in
+                switch (a.2, b.2) {
+                case let (x?, y?): return x == y ? a.0 < b.0 : x < y
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: return a.0 < b.0
+                }
+            }
+            .map(\.1)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // Estados (Keyla, 12 Dic 2026): arriba de todo, cerca primero.
+            if query.trimmingCharacters(in: .whitespaces).isEmpty { StatusRailView() }
             chips
-            if !query.trimmingCharacters(in: .whitespaces).isEmpty || filter != .all {
-                filteredGrid
-            } else {
-                rowsBody
-            }
+            // Un solo feed (13 Dic 2026): los filtros cambian este feed; ya no
+            // hay filas de lado ni ciudades como secciones.
+            singleFeed
         }
         .task { if !follows.loaded { await follows.load() } }
         .navigationDestination(item: $post) { r in
@@ -2259,13 +2324,13 @@ struct StoriesRowsView: View {
     private var chips: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                CommunityChip(title: "Todo", selected: filter == .all) { pick(.all) }
+                CommunityChip(title: "Para ti", selected: filter == .all) { pick(.all) }
                 // Segundo lugar (Keyla, 3 Dic 2026): visible sin desplazar los destinos.
                 if Session.isVerified {
-                    CommunityChip(title: "Personas que sigo", selected: filter == .following) { pick(.following) }
+                    CommunityChip(title: "Siguiendo", selected: filter == .following) { pick(.following) }
                 }
                 ForEach(destinationNames, id: \.self) { d in
-                    CommunityChip(title: d, selected: filter == .destination(d)) { pick(.destination(d)) }
+                    CommunityChip(title: d, selected: filter == .destination(d), pin: true) { pick(.destination(d)) }
                 }
             }
             .padding(.horizontal, Spacing.edge)
@@ -2278,6 +2343,49 @@ struct StoriesRowsView: View {
         Haptic.select()
         withAnimation(.easeInOut(duration: 0.2)) { filter = (filter == f && f != .all) ? .all : f }
     }
+
+    @ViewBuilder private var singleFeed: some View {
+        let list = visible
+        VStack(alignment: .leading, spacing: 16) {
+            if case .destination(let d) = filter {
+                // «Fotos de Villa Rica» con «Mapa».
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Fotos de \(d)").font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.verde900)
+                        Text("De viajeros y locales").font(.system(size: 12.5)).foregroundStyle(Color.inkMuted)
+                    }
+                    Spacer(minLength: 0)
+                    if let map = mapRoute(list, name: d) {
+                        NavigationLink(value: map) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "map").font(.system(size: 13, weight: .semibold))
+                                Text("Mapa").font(.system(size: 13, weight: .bold))
+                            }
+                            .foregroundStyle(Color.verde900)
+                            .padding(.horizontal, 13).frame(height: 38)
+                            .background(Color.sageTint, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 10)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+                .padding(.horizontal, Spacing.edge)
+            }
+            if list.isEmpty {
+                Text(filter == .following
+                     ? "Aún no sigues a nadie, o quienes sigues no han publicado. Toca un nombre y luego «Seguir»."
+                     : "No encontramos publicaciones con esa búsqueda.")
+                    .font(.system(size: 15)).foregroundStyle(Color.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Spacing.edge)
+            }
+            CommunityMasonry(items: list, showsCity: !isCityFilter) { j in post = TripPostRoute(journey: j) }
+        }
+        .padding(.top, 16)
+    }
+
+    private var isCityFilter: Bool { if case .destination = filter { return true } else { return false } }
 
     /// Con filtro o búsqueda: todos los trips que coinciden, en cuadrícula.
     @ViewBuilder private var filteredGrid: some View {
@@ -2320,7 +2428,7 @@ struct StoriesRowsView: View {
     /// LO ÚLTIMO · Recientes: tarjeta grande 270×320 con «Hace 2 días» y me gusta.
     private var recentRow: some View {
         VStack(alignment: .leading, spacing: 12) {
-            CommunitySectionHeader(eyebrow: "LO ÚLTIMO", title: "Recientes", subtitle: "Lo último que compartieron") { EmptyView() }
+            CommunitySectionHeader(eyebrow: "", title: "Recientes") { EmptyView() }
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
@@ -2330,7 +2438,7 @@ struct StoriesRowsView: View {
                                               onOpen: { post = TripPostRoute(journey: j) },
                                               onOpenComments: { post = TripPostRoute(journey: j, comments: true) },
                                               zoomNamespace: rowsZoom, zoomKey: key,
-                                              width: 270, height: 320, showsAgo: true)
+                                              width: 250, height: 260, showsAgo: true)
                                 .id(key)
                         }
                     }
@@ -2348,13 +2456,8 @@ struct StoriesRowsView: View {
 
     /// FOTOS DE · <ciudad>: tarjetas compactas 150×190 y «Ver todos» a la página de la ciudad.
     private func cityRow(name: String, items: [APIJourney], eyebrow: String = "FOTOS DE", linkable: Bool = true) -> some View {
-        let photos = items.reduce(0) { $0 + max(1, $1.pageThumbs?.count ?? 1) }
-        let spots = Set(items.compactMap(\.spotId)).count
-        let photoText = photos == 1 ? "1 foto" : "\(photos) fotos"
-        let spotText = spots == 0 ? "" : (spots == 1 ? " · 1 lugar en Buddy" : " · \(spots) lugares en Buddy")
         return VStack(alignment: .leading, spacing: 12) {
-            CommunitySectionHeader(eyebrow: eyebrow, title: name,
-                                   subtitle: photoText + spotText) {
+            CommunitySectionHeader(eyebrow: "", title: name) {
                 if linkable {
                     NavigationLink(value: CommunityCityRoute(name: name, journeys: items)) { SeeAllPill() }
                         .buttonStyle(.pressable)
@@ -2650,48 +2753,15 @@ struct CommunityView: View {
                         // Encabezado del rediseño: COMPARTE Y DESCUBRE · Comunidad, buscar y «+».
                         HStack(alignment: .center) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("COMPARTE Y DESCUBRE").font(.system(size: 11, weight: .bold)).tracking(1.2)
-                                    .foregroundStyle(Color.terracota600)
                                 Text("Comunidad").font(.system(size: 32, weight: .heavy)).foregroundStyle(Color.verde900)
                                     .accessibilityAddTraits(.isHeader)
                             }
                             Spacer()
-                            Button {
-                                Haptic.select()
-                                withAnimation(.easeInOut(duration: 0.2)) { searching.toggle() }
-                                if searching { searchFocused = true } else { query = "" }
-                            } label: {
-                                BuddyIcon(name: searching ? .cerrar : .buscar, size: 20, duotone: false)
-                                    .frame(width: 44, height: 44).background(Color.white, in: Circle())
-                                    .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
-                            }
-                            .buttonStyle(.pressable)
-                            .accessibilityLabel(searching ? "Cerrar búsqueda" : "Buscar en la comunidad")
-                            // Mismo flujo que Yo (Keyla, 1 y 3 Dic 2026): reabre el borrador con
-                            // fotos o el trip en curso; sin nada en curso, la cámara.
-                            Button { Haptic.select(); newTrip = TripDraftStore.nuevoTripTarget() } label: {
-                                Image(systemName: "plus").font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
-                                    .frame(width: 44, height: 44).background(Color.verde900, in: Circle())
-                            }
-                            .buttonStyle(.pressable)
-                            .accessibilityLabel("Compartir una publicación")
+                            // Sin buscador en Comunidad (Keyla, 13 Dic 2026).
+                            // Sin «+» en Comunidad (Keyla, 13 Dic 2026): se publica desde Yo.
                         }
                         .padding(.horizontal, Spacing.edge)
                         .padding(.top, Spacing.md)
-
-                        if searching {
-                            HStack(spacing: 10) {
-                                BuddyIcon(name: .buscar, size: 18, color: .inkMuted, duotone: false)
-                                TextField("Viajero, lugar o destino", text: $query)
-                                    .font(.system(size: 15)).autocorrectionDisabled()
-                                    .focused($searchFocused).submitLabel(.search)
-                            }
-                            .padding(.horizontal, 16).frame(height: 46)
-                            .background(Color.white, in: Capsule())
-                            .padding(.horizontal, Spacing.edge)
-                            .padding(.top, 14)
-                            .transition(.opacity)
-                        }
 
                         TravelerStoriesSection(reloadToken: reloadToken, query: query, skeletonToken: skeletonToken)
 
@@ -2748,7 +2818,7 @@ struct CommunityView: View {
                     TripDetailGate(journey: journey).environmentObject(routeStore)
                 }
                 .navigationDestination(for: APIPlaceCard.self) { place in
-                    PlaceDestination(card: place)
+                    PlaceDestination(card: place, source: .community)
                 }
                 .navigationDestination(for: TravelerProfileRoute.self) { route in
                     TravelerProfileView(travelerId: route.travelerId,

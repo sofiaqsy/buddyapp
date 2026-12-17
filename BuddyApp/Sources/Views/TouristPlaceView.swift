@@ -10,12 +10,14 @@ import MapKit
 /// completa; negocio → ficha del negocio a pantalla completa (BusinessPageView). Así todas las entradas abren lo mismo.
 struct PlaceDestination: View {
     let card: APIPlaceCard
+    var onBack: (() -> Void)? = nil
+    /// Desde dónde se abrió, y la búsqueda que llevó aquí (solo un id, nunca el texto).
     var source: TelemetryEvent.Source = .other
     var searchId: UUID? = nil
     @State private var counted = false
-
     var body: some View {
         page.onAppear {
+            // Volver de un producto o del chat no es abrir el lugar otra vez.
             guard !counted else { return }
             counted = true
             Telemetry.track(.placeOpened(id: card.id.lowercased(), source, searchId: searchId))
@@ -24,20 +26,59 @@ struct PlaceDestination: View {
 
     @ViewBuilder private var page: some View {
         if HomeRowsView.touristCategories.contains(HomeRowsView.categoryName(card)) {
-            TouristPlaceView(card: card)
+            TouristPlaceView(card: card, onBack: onBack)
         } else {
             // Ficha del negocio a pantalla completa, sin mapa (Keyla, 2 Dic 2026).
-            BusinessPageView(card: card)
+            BusinessPageView(card: card, onBack: onBack)
         }
     }
+}
+
+/// La ficha de un lugar abierta ENCIMA de Buscar o de una lista: entra desde la
+/// derecha sin cerrar lo de abajo, y Atrás vuelve a esa pantalla (13 Dic 2026).
+struct PlaceCoverScreen: View {
+    let card: APIPlaceCard
+    var source: TelemetryEvent.Source = .other
+    var searchId: UUID? = nil
+    @Environment(\.slideDismiss) private var slideDismiss
+    var body: some View {
+        NavigationStack {
+            // La ficha completa tarda en dibujarse: se mueve primero el esqueleto (liviano)
+            // y la ficha entra al terminar el deslizamiento. Así responde al instante (Keyla, 13 Dic 2026).
+            if mostrar {
+                PlaceDestination(card: card, onBack: slideDismiss, source: source, searchId: searchId)
+                    .toolbar(.hidden, for: .navigationBar)
+            } else {
+                PageLoader(tourist: HomeRowsView.touristCategories.contains(HomeRowsView.categoryName(card))) { slideDismiss?() }
+                    .toolbar(.hidden, for: .navigationBar)
+            }
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(220))
+            mostrar = true
+        }
+    }
+    @State private var mostrar = false
 }
 
 struct TouristPlaceView: View {
     let card: APIPlaceCard
 
-    @Environment(\.dismiss) private var dismiss
+    /// Volver propio (abierta encima de Buscar): sale deslizando como esas pantallas.
+    var onBack: (() -> Void)? = nil
+    @Environment(\.dismiss) private var systemDismiss
+    private func dismiss() { if let onBack { onBack() } else { systemDismiss() } }
     @ObservedObject private var infoStore = SpotInfoStore.shared
     @State private var visit: APIClient.VisitInfo? = nil
+    @State private var showTransport = false
+    @ObservedObject private var spotsStore = SpotsStore.shared
+    /// Negocios de transporte de la zona, como en la ficha del negocio.
+    private var transportPlaces: [APIPlaceCard] {
+        spotsStore.spots.filter {
+            ($0.category ?? "").folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).contains("transport")
+        }
+    }
+    @State private var showMap = false
     @State private var about: String? = nil
     @State private var gallery: APIPlaceGallery? = nil
     @State private var nearby: [APIPlaceCard] = []
@@ -69,12 +110,14 @@ struct TouristPlaceView: View {
                 hero
                 VStack(alignment: .leading, spacing: 30) {
                     titleBlock
-                    if let v = visit, v.hasFacts { factsGrid(v) }
+                    // Mismos componentes que la ficha del negocio (Keyla, 5 Dic 2026).
+                    if let v = visit, v.hasFacts { TouristFactsGrid(visit: v) }
                     if let v = visit, v.isFree { freeNote(proxy) }
                     if let about, !about.isEmpty { aboutSection(about) }
                     howToGet
                     // Sin sección «Ubicación» (Keyla, 3 Dic 2026).
-                    if let v = visit, !v.bring.isEmpty || v.safetyNote != nil { bringSection(v) }
+                    if let v = visit { TouristBring(visit: v) }
+                    if let h = visit?.hours, h.count == 7, visit?.alwaysOpen != true { PlaceHoursSection(hours: h) }
                     // Sin «Ve con un guía local» (Keyla, 3 Dic 2026).
                     if !nearby.isEmpty { nearbySection.id("cerca") }
                     // Sin fotos de viajeros y sin poder subir: no se muestra un
@@ -335,52 +378,33 @@ struct TouristPlaceView: View {
     }
 
     // MARK: Cómo llegar, paso a paso
+    // El mismo componente que la ficha del negocio (TouristHowToGet), Keyla 5 Dic 2026.
     @ViewBuilder private var howToGet: some View {
-        let steps = visit?.steps ?? []
-        if !steps.isEmpty || visit?.hasSignal != nil {
-            VStack(alignment: .leading, spacing: 14) {
-                sectionTitle("Cómo llegar", eyebrow: "PASO A PASO")
-                VStack(alignment: .leading, spacing: 0) {
-                    if let start = visit?.startPoint, !steps.isEmpty {
-                        Text("Desde \(start)").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.inkMuted)
-                            .padding(.bottom, 10)
-                    }
-                    ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
-                        HStack(alignment: .top, spacing: 12) {
-                            VStack(spacing: 4) {
-                                Text("\(i + 1)").font(.system(size: 13, weight: .heavy)).foregroundStyle(.white)
-                                    .frame(width: 28, height: 28).background(Color.verde900, in: Circle())
-                                Rectangle().fill(Color(hex: "E4E2DA")).frame(width: 2).frame(maxHeight: .infinity)
-                            }
-                            .frame(width: 28)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(s.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.verde900)
-                                if let d = s.summary {
-                                    Text(d).font(.system(size: 13)).foregroundStyle(Color.inkMuted)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                            .padding(.bottom, 16)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                    HStack(alignment: .top, spacing: 12) {
-                        BuddyIcon(name: .distancia, size: 14, color: .white, duotone: false)
-                            .frame(width: 28, height: 28).background(Color(hex: "C8642F"), in: Circle())
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(card.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.verde900)
-                            if let sig = visit?.hasSignal {
-                                Text(sig ? "Hay señal de celular" : "No hay señal de celular")
-                                    .font(.system(size: 13)).foregroundStyle(Color.inkMuted)
-                            }
-                        }
-                    }
-                    if let t = transport { transportCard(t) }
+        if let v = visit {
+            TouristHowToGet(visit: v, placeName: card.name,
+                            coordinate: card.lat.flatMap { la in card.lng.map { CLLocationCoordinate2D(latitude: la, longitude: $0) } },
+                            mapSymbol: card.category.map { CategoryIcon.symbol(for: $0) } ?? "mappin",
+                            reference: infoStore.info[card.id.lowercased()]?.reference ?? infoStore.info[card.id]?.reference,
+                            onTransport: transportPlaces.isEmpty && transport == nil ? nil : { showTransport = true },
+                            onMap: { showMap = true })
+                // La misma lista de transporte que la ficha del negocio (Keyla, 5 Dic 2026).
+                .fullScreenCover(isPresented: $showTransport) {
+                    TransportListView(placeName: card.name,
+                                      businesses: transportPlaces.isEmpty ? [transport].compactMap { $0 } : transportPlaces,
+                                      visit: visit)
                 }
-                .padding(16)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
-            }
+                // Nuestro mapa, igual que la ficha del negocio (Keyla, 5 Dic 2026).
+                .fullScreenCover(isPresented: $showMap) {
+                    PlaceFocusMapScreen(card: card, onOpenPage: { showMap = false })
+                }
         }
+    }
+
+    private func openDirections() {
+        guard let la = card.lat, let lo = card.lng else { return }
+        let item = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: la, longitude: lo)))
+        item.name = card.name
+        item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDriving])
     }
 
     // MARK: Qué llevar
@@ -514,7 +538,7 @@ struct TouristPlaceView: View {
                     .buttonStyle(.pressable)
                 }
             }
-            CommunityPhotoRow(visits: gallery?.visits ?? [], spotId: spotId, canUpload: Session.isVerified,
+            CommunityPhotoRow(visits: gallery?.visits ?? [], spotId: spotId, placeName: card.name, placeCover: card.coverUrl, canUpload: Session.isVerified,
                               onOpen: { community = PlaceCommunityRoute(spotId: spotId, placeName: card.name, canUpload: Session.isVerified) },
                               onUploaded: { gallery = try? await APIClient.shared.fetchSpotGallery(spotId: spotId) }, grid: true)
         }
@@ -550,20 +574,59 @@ struct TouristPlaceView: View {
     }
 
     private func load() async {
+        let c = await Self.fetch(card)
+        // Si una consulta falla (poca señal), se queda lo que ya se mostraba.
+        if let x = c.about { about = x }
+        if let x = c.visit { visit = x }
+        if let x = c.gallery { gallery = x }
+        if c.loadedNearby {
+            transport = c.data.transport; guide = c.data.guide
+            nearby = c.data.nearby; nearbyCharging = c.data.nearbyCharging
+        }
+        await infoStore.load(spotId)
+    }
+
+    /// Carga todo lo de la ficha sin abrirla. Inicio la usa para tener listas las
+    /// fichas de la portada: así se abren al instante la primera vez (13 Dic 2026).
+    static func prefetch(_ card: APIPlaceCard) async {
+        let id = card.id.lowercased()
+        guard PageCache.tourist[id] == nil else { return }
+        let c = await fetch(card)
+        guard c.visit != nil || c.about != nil else { return }   // sin señal: no se guarda nada a medias
+        PageCache.tourist[id] = c.data
+        await SpotInfoStore.shared.load(id)
+    }
+
+    private struct Fetched {
+        var data: PageCache.Tourist
+        var visit: APIClient.VisitInfo? { data.visit }
+        var about: String? { data.about }
+        var gallery: APIPlaceGallery? { data.gallery }
+        var loadedNearby: Bool
+    }
+
+    private static func fetch(_ card: APIPlaceCard) async -> Fetched {
+        let spotId = card.id.lowercased()
+        func metersFrom(_ n: APIPlaceCard) -> Double? {
+            guard let a = card.lat, let b = card.lng, let c = n.lat, let d = n.lng else { return nil }
+            return CLLocation(latitude: a, longitude: b).distance(from: CLLocation(latitude: c, longitude: d))
+        }
+        var out = Fetched(data: .init(visit: nil, about: nil, gallery: nil, nearby: [], nearbyCharging: [:],
+                                      transport: nil, guide: nil), loadedNearby: false)
         async let v = try? APIClient.shared.fetchVisitInfo(spotId: spotId)
         async let g = try? APIClient.shared.fetchSpotGallery(spotId: spotId)
         async let near: [APIPlaceCard]? = (card.lat != nil && card.lng != nil)
             ? try? APIClient.shared.fetchPlaceCards(lat: card.lat, lng: card.lng, limit: 12) : nil
         let destPlaces: [APIPlace] = card.destinationId != nil
             ? ((try? await APIClient.shared.fetchPlaces(destinationId: card.destinationId!)) ?? []) : []
-        if let me = destPlaces.first(where: { $0.id.lowercased() == spotId }) { about = me.description }
-        // Si una consulta falla (poca señal), se queda lo que ya se mostraba.
-        if let x = await v { visit = x }
-        if let x = await g { gallery = x }
-        guard let around = await near else { await infoStore.load(spotId); return }
+        if let me = destPlaces.first(where: { $0.id.lowercased() == spotId }) { out.data.about = me.description }
+        out.data.visit = await v
+        out.data.gallery = await g
+        guard let around = await near else { return out }
+        out.loadedNearby = true
         let transportCats = ["Transporte con conductor", "Transporte", "Alquiler de vehículos"]
-        transport = around.first { transportCats.contains(HomeRowsView.categoryName($0)) }
-        guide = around.first { HomeRowsView.categoryName($0) == "Guías y actividades" }
+        out.data.transport = around.first { transportCats.contains(HomeRowsView.categoryName($0)) }
+        out.data.guide = around.first { HomeRowsView.categoryName($0) == "Guías y actividades" }
         // Un guía o un transporte sin fotos de viajeros no sale en la lista de arriba:
         // se busca en todos los lugares aprobados del destino (siempre del servidor, sin caché).
         func asCard(_ p: APIPlace) -> APIPlaceCard {
@@ -573,16 +636,19 @@ struct TouristPlaceView: View {
                          coverAuthorName: nil, coverAuthorAvatarUrl: nil, category: p.placeCategory?.name,
                          photoCount: p.coverUrl == nil ? 0 : 1, isNew: false, buddyCount: 0, buddies: [])
         }
-        if guide == nil, let g = destPlaces.first(where: { $0.placeCategory?.name == "Guías y actividades" }) { guide = asCard(g) }
-        if transport == nil, let t = destPlaces.first(where: { transportCats.contains($0.placeCategory?.name ?? "") }) { transport = asCard(t) }
-        nearby = around
+        if out.data.guide == nil, let g = destPlaces.first(where: { $0.placeCategory?.name == "Guías y actividades" }) { out.data.guide = asCard(g) }
+        if out.data.transport == nil, let t = destPlaces.first(where: { transportCats.contains($0.placeCategory?.name ?? "") }) { out.data.transport = asCard(t) }
+        let nearby = around
             .filter { $0.id.lowercased() != spotId && !HomeRowsView.touristCategories.contains(HomeRowsView.categoryName($0)) }
+            // Negocios «A domicilio» no tienen local: nunca están cerca de un lugar (Keyla, 5 Dic 2026).
+            .filter { $0.delivers != true }
             // Solo a 1 km o menos del lugar (Keyla, 1 Dic 2026); sin ninguno, la sección no se muestra.
             .filter { (metersFrom($0) ?? .infinity) <= 1000 }
             .sorted { (metersFrom($0) ?? 0) < (metersFrom($1) ?? 0) }
             .prefix(6).map { $0 }
+        out.data.nearby = nearby
         // ¿Cuáles de esos negocios cobran entrada? (consulta en paralelo, máx. 6)
-        nearbyCharging = await withTaskGroup(of: (String, String)?.self) { group in
+        out.data.nearbyCharging = await withTaskGroup(of: (String, String)?.self) { group in
             for n in nearby {
                 group.addTask {
                     let info = try? await APIClient.shared.fetchSpotInfo(spotId: n.id)
@@ -590,11 +656,11 @@ struct TouristPlaceView: View {
                     return (n.id, "Entrada " + (e.rates.count > 1 ? "desde " : "") + EntryInfo.money(from))
                 }
             }
-            var out: [String: String] = [:]
-            for await r in group { if let r { out[r.0] = r.1 } }
-            return out
+            var r: [String: String] = [:]
+            for await x in group { if let x { r[x.0] = x.1 } }
+            return r
         }
-        await infoStore.load(spotId)
+        return out
     }
 }
 

@@ -7,6 +7,7 @@ import MapKit
 /// 4.º tab en modo negocio: Resumen, Productos y Mi negocio.
 struct BusinessHomeView: View {
     let business: ProtoBusiness
+    @ObservedObject private var otherUnread = OtherAccountsUnread.shared
     /// Mismo menú "⋯" que Yo (Keyla, 20 Nov 2026).
     var onLinkBusiness: () -> Void = {}
     var onSwitchAccount: () -> Void = {}
@@ -101,7 +102,7 @@ struct BusinessHomeView: View {
                 .frame(width: 34, height: 34).background(Color.paleSage, in: RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 4) {
                 Text("Productos disponibles al aprobar tu negocio").font(BT.headline).foregroundStyle(Color.ink)
-                Text("Revisamos tu negocio y te avisamos. Mientras, completa tu perfil en Mi negocio.")
+                Text("Estamos revisando tu negocio. Entra a Cambiar de cuenta para ver si ya está aprobado. Mientras, completa tu perfil en Mi negocio.")
                     .font(BT.footnote).foregroundStyle(Color.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -194,10 +195,10 @@ struct BusinessHomeView: View {
             let farm = try await APIClient.shared.fetchFarmCategories(farmId: farmId)
             guard farm.main == nil else { return }
             let cats = try await APIClient.shared.fetchSpotCategories()
-            guard let match = cats.first(where: {
-                $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-            }) else { dlog("🏪 [Categorías] «\(name)» no está en el catálogo"); return }
-            try await APIClient.shared.setFarmCategories(farmId: farmId, main: match.id, secondary: [])
+            guard let id = BusinessRequestLogic.categoryId(for: name, in: cats) else {
+                dlog("🏪 [Categorías] «\(name)» no está en el catálogo"); return
+            }
+            try await APIClient.shared.setFarmCategories(farmId: farmId, main: id, secondary: [])
         } catch {
             dlog("🏪 [Categorías] no se pudo guardar al aprobar: \(error)")
         }
@@ -245,6 +246,7 @@ struct BusinessHomeView: View {
                         Image(systemName: "chevron.down")
                             .buddyFont(18, .bold)
                             .foregroundStyle(Color.verde900)
+                        if otherUnread.count > 0 { UnreadBadge(count: otherUnread.count) }
                     }
                 }
                 .buttonStyle(.plain)

@@ -708,9 +708,9 @@ struct BusinessProfileEditor: View {
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 140)
         }
-        .safeAreaInset(edge: .bottom) {
+        .safeAreaInset(edge: .bottom) { VStack(spacing: 0) {
             if section == .visitante || section == .etiquetas { detailsSaveBar }
-        }
+        }.liftsAboveKeyboard() }
         .background(Color.lienzo.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         )
@@ -1542,16 +1542,19 @@ struct BusinessProfileEditor: View {
     private var editBusinessBody: some View {
         loaders(
         VStack(spacing: 0) {
+            // Encabezado fijo: el botón de volver no se va con el scroll (Keyla, 4 Dic 2026).
+            HStack(spacing: 14) {
+                CircleBackButton { dismissScreen() }
+                VStack(alignment: .leading, spacing: 2) {
+                    ProductEyebrow(text: biz?.name ?? "")
+                    Text("Editar negocio").buddyFont(26, .heavy).tracking(-0.6)
+                        .foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    HStack(spacing: 14) {
-                        CircleBackButton { dismissScreen() }
-                        VStack(alignment: .leading, spacing: 2) {
-                            ProductEyebrow(text: biz?.name ?? "")
-                            Text("Editar negocio").buddyFont(26, .heavy).tracking(-0.6)
-                                .foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
-                        }
-                    }
                     Group {
                         VStack(alignment: .leading, spacing: 10) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -1598,11 +1601,11 @@ struct BusinessProfileEditor: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .safeAreaInset(edge: .bottom, spacing: 0) { VStack(spacing: 0) {
             ProductBottomBar(title: "Guardar cambios", enabled: generalChanged, busy: bizSaving) {
                 Task { await saveBusinessEdit() }
             }
-        }
+        }.liftsAboveKeyboard() }
         .background(Color.lienzo.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
@@ -2146,7 +2149,7 @@ struct BusinessEntryScreen: View {
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 140)
         }
-        .safeAreaInset(edge: .bottom) { saveBar }
+        .safeAreaInset(edge: .bottom) { saveBar.liftsAboveKeyboard() }
         .background(Color.lienzo.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
@@ -2371,7 +2374,6 @@ struct BusinessTouristScreen: View {
                     if d.enabled {
                         kindSection
                         factsSection
-                        howToGetLink
                         bringSection
                         safetySection
                         note("La entrada se edita en «Entrada» y la descripción en «Descripción y categoría». Aquí no se repiten.")
@@ -2385,7 +2387,7 @@ struct BusinessTouristScreen: View {
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 140)
         }
-        .safeAreaInset(edge: .bottom) { saveBar }
+        .safeAreaInset(edge: .bottom) { saveBar.liftsAboveKeyboard() }
         .background(Color.lienzo.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
@@ -2748,7 +2750,7 @@ struct BusinessHowToGetScreen: View {
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 140)
         }
-        .safeAreaInset(edge: .bottom) { saveBar }
+        .safeAreaInset(edge: .bottom) { saveBar.liftsAboveKeyboard() }
         .background(Color.lienzo.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
@@ -2758,6 +2760,8 @@ struct BusinessHowToGetScreen: View {
                                        step: r.index >= 0 && r.index < steps.count ? steps[r.index] : nil) { st in
                 if r.index >= 0 && r.index < steps.count { steps[r.index] = st } else { steps.append(st) }
             }
+            // Al volver, limpia la ruta: si se queda guardada, el mismo botón ya no vuelve a abrir.
+            .onDisappear { stepRoute = nil }
         }
         .alert("Punto de partida", isPresented: $writingStart) {
             TextField("Por ejemplo: Mercado municipal", text: $otherText)
@@ -3025,6 +3029,7 @@ struct BusinessHowToGetStepScreen: View {
             .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 12)
             .background(Color.white.shadow(.drop(color: .black.opacity(0.06), radius: 8, y: -4)),
                         in: UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
+            .liftsAboveKeyboard()
         }
         .background(Color.lienzo.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)

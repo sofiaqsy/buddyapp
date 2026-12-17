@@ -563,6 +563,10 @@ struct APIPlaceCard: Codable, Identifiable, Hashable {
     var delivers: Bool? = nil
     /// Negocio sin local físico: se abre el panel sin mapa, con "Pedir por chat".
     var noPlace: Bool? = nil
+    /// Solo en /users/:id/shares: cuántas veces publicó en este lugar y su
+    /// frase más reciente (tablero «Tu perfil rediseñado», 13 Dic 2026).
+    var visitCount: Int? = nil
+    var recommendationText: String? = nil
 
     var photoLabel: String { "\(photoCount) foto\(photoCount == 1 ? "" : "s")" }
 

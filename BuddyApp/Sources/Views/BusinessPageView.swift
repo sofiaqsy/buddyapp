@@ -13,7 +13,10 @@ struct BusinessPageView: View {
     /// el panel de edición de siempre.
     var ownerRoute: BusinessPlaceRoute? = nil
 
-    @Environment(\.dismiss) private var dismiss
+    /// Volver propio (abierta encima de Buscar): sale deslizando como esas pantallas.
+    var onBack: (() -> Void)? = nil
+    @Environment(\.dismiss) private var systemDismiss
+    private func dismiss() { if let onBack { onBack() } else { systemDismiss() } }
     @Environment(\.businessEdit) private var businessEdit
     @ObservedObject private var infoStore = SpotInfoStore.shared
     @ObservedObject private var ownerStore = OwnerPhotoStore.shared
@@ -565,54 +568,7 @@ struct BusinessPageView: View {
 
     // MARK: Horario
 
-    /// Horario resumido (tablero, Keyla 3 Dic 2026): «Hoy» arriba y luego los días
-    /// seguidos con el mismo horario juntos («Lunes a viernes», «Sábado», «Todos los días»).
-    private func hoursSection(_ hours: [DayHours]) -> some View {
-        let today = PlacePublicInfo.today
-        let days = hours.sorted { $0.day < $1.day }
-        func range(_ d: DayHours) -> String { d.open ? "\(HoursSummary.time(d.from)) – \(HoursSummary.time(d.to))" : "Cerrado" }
-        var groups: [(label: String, value: String, open: Bool)] = []
-        var i = 0
-        while i < days.count {
-            var j = i
-            while j + 1 < days.count && range(days[j + 1]) == range(days[i]) { j += 1 }
-            let label = (i == 0 && j == 6) ? "Todos los días"
-                : i == j ? DayHours.names[i]
-                : j == i + 1 ? "\(DayHours.names[i]) y \(DayHours.names[j].lowercased())"
-                : "\(DayHours.names[i]) a \(DayHours.names[j].lowercased())"
-            groups.append((label, range(days[i]), days[i].open))
-            i = j + 1
-        }
-        let todayDay = days.first { $0.day == today }
-        return VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("Horario")
-            VStack(spacing: 0) {
-                if let t = todayDay {
-                    HStack {
-                        Text("Hoy · \(DayHours.names[t.day].lowercased())").buddyFont(14, .heavy)
-                        Spacer()
-                        Text(range(t)).buddyFont(14, .bold)
-                    }
-                    .foregroundStyle(Color.verde900)
-                    .padding(.horizontal, 16).frame(minHeight: 46)
-                    .background(Color(hex: "E3F0E6"))
-                }
-                ForEach(Array(groups.enumerated()), id: \.offset) { _, g in
-                    Divider().overlay(Color(hex: "EFEEE8"))
-                    HStack {
-                        Text(g.label).buddyFont(14).foregroundStyle(Color.inkMuted)
-                        Spacer()
-                        Text(g.value).buddyFont(14, .semibold).foregroundStyle(g.open ? Color.verde900 : Color.inkMuted)
-                    }
-                    .padding(.horizontal, 16).frame(minHeight: 44)
-                }
-            }
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
-            .clipShape(RoundedRectangle(cornerRadius: 20))
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Horario. \(PlacePublicInfo.nowText(hours)). \(HoursSummary.text(hours))")
-        }
-    }
+    private func hoursSection(_ hours: [DayHours]) -> some View { PlaceHoursSection(hours: hours) }
 
     // MARK: Para tu visita
 
@@ -687,7 +643,8 @@ struct BusinessPageView: View {
                                                     canUpload: Session.isVerified && !isOwner)
                 }
                 CommunityPhotoRow(visits: (gallery?.visits ?? []).filter { !ownerUrls.contains($0.coverPhoto ?? "") },
-                                  spotId: spotId, canUpload: Session.isVerified && !isOwner,
+                                  spotId: spotId, placeName: card.name, placeCover: card.coverUrl,
+                                  canUpload: Session.isVerified && !isOwner,
                                   onOpen: { community = PlaceCommunityRoute(spotId: spotId, placeName: card.name,
                                                                             canUpload: Session.isVerified && !isOwner) },
                                   onUploaded: { gallery = try? await APIClient.shared.fetchSpotGallery(spotId: spotId) })
@@ -776,6 +733,24 @@ struct BusinessPageView: View {
         _ = await (i, o, p)
         // Todo negocio puede tener «Cómo llegar» (Keyla, 3 Dic 2026): se lee siempre.
         if let v = try? await APIClient.shared.fetchVisitInfo(spotId: spotId) { touristVisit = v }
+    }
+
+    /// Carga la ficha sin abrirla: las listas la dejan lista para que se abra al
+    /// instante la primera vez (Keyla, 13 Dic 2026).
+    static func prefetch(_ card: APIPlaceCard) async {
+        let id = card.id.lowercased()
+        guard PageCache.business[id] == nil else { return }
+        async let i: Void = SpotInfoStore.shared.load(id)
+        async let o: Void = OwnerPhotoStore.shared.load(id)
+        async let g = try? APIClient.shared.fetchSpotGallery(spotId: id)
+        async let p = try? APIClient.shared.fetchSpotProducts(spotId: id)
+        async let v = try? APIClient.shared.fetchVisitInfo(spotId: id)
+        let page = await p
+        guard let page else { _ = await (i, o); return }   // sin señal: no se guarda nada a medias
+        let gallery = await g, visit = await v
+        _ = await (i, o)
+        if let u = card.coverUrl { await PageLoader.preload(u) }
+        PageCache.business[id] = .init(products: page.items, linked: page.linked != false, gallery: gallery, visit: visit)
     }
 
     /// La entrada sale siempre de la fila «Entrada» del negocio (una sola fuente).
@@ -965,16 +940,19 @@ struct PlaceLocationCardView: View {
         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.border, lineWidth: 1))
         .task(id: card.id) {
             guard address == nil, let la = card.lat, let lo = card.lng else { return }
-            let marks = try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: la, longitude: lo))
-            // Solo la calle: el geocodificador a veces da otro distrito.
-            // A veces Apple devuelve un distrito («Pozuzo») como si fuera la calle.
-            let districts = ["pozuzo", "oxapampa", "villa rica", "chontabamba", "huancabamba",
-                             "palcazu", "puerto bermudez", "puerto bermúdez", "constitucion", "constitución"]
-            if let street = marks?.first?.thoroughfare, !street.isEmpty,
-               !districts.contains(street.lowercased()) {
-                address = "\(street), Villa Rica, Oxapampa, Pasco"
-            }
+            address = await Self.streetAddress(lat: la, lng: lo)
         }
+    }
+
+    /// «Calle, Villa Rica, Oxapampa, Pasco» o nil. Solo la calle: a veces Apple devuelve
+    /// un distrito («Pozuzo») como si fuera la calle. También lo usa la ficha turística.
+    static func streetAddress(lat: Double, lng: Double) async -> String? {
+        let marks = try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: lat, longitude: lng))
+        let districts = ["pozuzo", "oxapampa", "villa rica", "chontabamba", "huancabamba",
+                         "palcazu", "puerto bermudez", "puerto bermúdez", "constitucion", "constitución"]
+        guard let street = marks?.first?.thoroughfare, !street.isEmpty,
+              !districts.contains(street.lowercased()) else { return nil }
+        return "\(street), Villa Rica, Oxapampa, Pasco"
     }
 
     private func openDirections() {
@@ -1188,6 +1166,8 @@ extension APIPlaceGallery {
 struct CommunityPhotoRow: View {
     let visits: [APIPlaceVisit]
     let spotId: String
+    var placeName: String = ""
+    var placeCover: String? = nil
     let canUpload: Bool
     let onOpen: () -> Void
     var onUploaded: () async -> Void = {}
@@ -1216,6 +1196,13 @@ struct CommunityPhotoRow: View {
                                      authorName: r.authorName, authorAvatar: r.authorAvatar)
                 }
                 .fullScreenCover(item: $fallback) { s in PlacePhotoViewer(photos: s.photos, inicial: s.start) }
+                // «¿Fuiste? Recomiéndalo» abre el mismo formulario que «Recomendar»
+                // con este lugar ya elegido (Keyla, 4 Dic 2026).
+                .fullScreenCover(isPresented: $showCapture, onDismiss: { Task { await onUploaded() } }) {
+                    RecomendarLugarView(firstName: nil,
+                                        startPlace: RecommendDraft(title: placeName, spotId: spotId),
+                                        startCover: placeCover)
+                }
         }
     }
 
@@ -1244,7 +1231,7 @@ struct CommunityPhotoRow: View {
                 Button { showCapture = true } label: {
                     HStack(spacing: 8) {
                         if working { ProgressView() } else { Image(systemName: "camera").buddyFont(16, .semibold) }
-                        Text("¿Fuiste? Comparte tu foto").buddyFont(14, .bold)
+                        Text("¿Fuiste? Recomiéndalo").buddyFont(14, .bold)
                     }
                     .foregroundStyle(Color.verde900)
                     .frame(maxWidth: .infinity).frame(height: 46)
@@ -1253,15 +1240,6 @@ struct CommunityPhotoRow: View {
                 }
                 .buttonStyle(.pressable)
                 .disabled(working)
-                .photoCapture(isPresented: $showCapture, maxCount: 10) { datas in
-                    guard !datas.isEmpty else { return }
-                    working = true
-                    Task {
-                        let ok = await TravelerPhotoUpload.upload(spotId: spotId, datas: datas)
-                        if ok { Haptic.success(); await onUploaded() }
-                        await MainActor.run { working = false }
-                    }
-                }
             }
         }
     }
@@ -1298,15 +1276,6 @@ struct CommunityPhotoRow: View {
                     }
                     .buttonStyle(.pressable)
                     .disabled(working)
-                    .photoCapture(isPresented: $showCapture, maxCount: 10) { datas in
-                        guard !datas.isEmpty else { return }
-                        working = true
-                        Task {
-                            let ok = await TravelerPhotoUpload.upload(spotId: spotId, datas: datas)
-                            if ok { Haptic.success(); await onUploaded() }
-                            await MainActor.run { working = false }
-                        }
-                    }
                 }
             }
     }
@@ -1499,6 +1468,60 @@ struct TouristBring: View {
                     .background(Color(hex: "FBEFE6"), in: RoundedRectangle(cornerRadius: 16))
                 }
             }
+        }
+    }
+}
+
+
+/// Horario de la ficha: la misma tarjeta en el negocio y en el lugar turístico (Keyla, 5 Dic 2026).
+struct PlaceHoursSection: View {
+    let hours: [DayHours]
+    /// Horario resumido (tablero, Keyla 3 Dic 2026): «Hoy» arriba y luego los días
+    /// seguidos con el mismo horario juntos («Lunes a viernes», «Sábado», «Todos los días»).
+    var body: some View {
+        let today = PlacePublicInfo.today
+        let days = hours.sorted { $0.day < $1.day }
+        func range(_ d: DayHours) -> String { d.open ? "\(HoursSummary.time(d.from)) – \(HoursSummary.time(d.to))" : "Cerrado" }
+        var groups: [(label: String, value: String, open: Bool)] = []
+        var i = 0
+        while i < days.count {
+            var j = i
+            while j + 1 < days.count && range(days[j + 1]) == range(days[i]) { j += 1 }
+            let label = (i == 0 && j == 6) ? "Todos los días"
+                : i == j ? DayHours.names[i]
+                : j == i + 1 ? "\(DayHours.names[i]) y \(DayHours.names[j].lowercased())"
+                : "\(DayHours.names[i]) a \(DayHours.names[j].lowercased())"
+            groups.append((label, range(days[i]), days[i].open))
+            i = j + 1
+        }
+        let todayDay = days.first { $0.day == today }
+        return VStack(alignment: .leading, spacing: 12) {
+            touristSectionTitle("Horario")
+            VStack(spacing: 0) {
+                if let t = todayDay {
+                    HStack {
+                        Text("Hoy · \(DayHours.names[t.day].lowercased())").buddyFont(14, .heavy)
+                        Spacer()
+                        Text(range(t)).buddyFont(14, .bold)
+                    }
+                    .foregroundStyle(Color.verde900)
+                    .padding(.horizontal, 16).frame(minHeight: 46)
+                    .background(Color(hex: "E3F0E6"))
+                }
+                ForEach(Array(groups.enumerated()), id: \.offset) { _, g in
+                    Divider().overlay(Color(hex: "EFEEE8"))
+                    HStack {
+                        Text(g.label).buddyFont(14).foregroundStyle(Color.inkMuted)
+                        Spacer()
+                        Text(g.value).buddyFont(14, .semibold).foregroundStyle(g.open ? Color.verde900 : Color.inkMuted)
+                    }
+                    .padding(.horizontal, 16).frame(minHeight: 44)
+                }
+            }
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Horario. \(PlacePublicInfo.nowText(hours)). \(HoursSummary.text(hours))")
         }
     }
 }

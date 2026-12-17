@@ -191,7 +191,7 @@ final class APIClient {
             let enviar: @Sendable () async throws -> (Data, HTTPURLResponse) = {
                 dlog("🌐 [APIClient] \(method) \(path) reqId=\(reqId.prefix(8))")
                 let t0 = Date()
-                let (d, r) = try await Telemetry.watching(method, path: path, requestId: reqId) { try await APIClient.session.data(for: peticion) }
+                let (d, r) = try await Telemetry.watching(path: path, requestId: reqId) { try await APIClient.session.data(for: peticion) }
                 dlog("⏱️ [tiempo] \(method) \(path) \(Cronometro.ms(desde: t0))ms")
                 guard let h = r as? HTTPURLResponse else { throw APIError.unknown }
                 return (d, h)

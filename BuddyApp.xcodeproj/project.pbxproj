@@ -42,6 +42,7 @@
 		59C57D661ACDDFF3120D7BF0 /* PlaceSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00435AB5218BA5FA85E9D53 /* PlaceSearch.swift */; };
 		5D5839B64A494E2B16054A38 /* PhotoDismissPhysicsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D8134531C9F1D5901E8296 /* PhotoDismissPhysicsTests.swift */; };
 		A7D1F0C2B3E4D5F6A7B8C9D1 /* TripDraftReopenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7D1F0C2B3E4D5F6A7B8C9D0 /* TripDraftReopenTests.swift */; };
+		A7C3E5F1B2D4C6E8F0A1B2C4 /* GroupSeatsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C3E5F1B2D4C6E8F0A1B2C3 /* GroupSeatsTests.swift */; };
 		7E1E3E7A0000000000000006 /* TelemetryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1E3E7A0000000000000005 /* TelemetryTests.swift */; };
 		B8E2A1D3C4F5E6A7B8C9D0E1 /* BusinessReaddTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8E2A1D3C4F5E6A7B8C9D0E0 /* BusinessReaddTests.swift */; };
 		625E723C2C898CA369DA9BAB /* StoryPagesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 540753D4024B16D9E6563014 /* StoryPagesTests.swift */; };
@@ -52,6 +53,7 @@
 		71055FF622432BA1E064047E /* BusinessFlowTourUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D588E95F477B87ACC43957A5 /* BusinessFlowTourUITests.swift */; };
 		73A61490AADEBA96068CB68A /* AuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A9C67F4EF4667A52E7D1795 /* AuthService.swift */; };
 		75B1D4431DF679727E400137 /* PlaceSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93B3B46F45230495E1D6849D /* PlaceSearchTests.swift */; };
+		E57A0D5B1C2E3F4A5B6C7D81 /* EstadosViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E57A0D5B1C2E3F4A5B6C7D80 /* EstadosViews.swift */; };
 		76B220FB233D149233A2EB03 /* InicioRedesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A21C0404D4B8775916F6212 /* InicioRedesign.swift */; };
 		79964DB7B77D18DE34C68907 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98D98971ED94DF90F50A76D2 /* AppDelegate.swift */; };
 		79A6ECA7101E142369D83C67 /* BuddyComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23B9708943C6655B9E1D812E /* BuddyComponents.swift */; };
@@ -181,6 +183,7 @@
 		1550149B49A7F300660FA059 /* BuddyAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BuddyAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		15520B091A6393DEA0FCC65C /* BuddyKit.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuddyKit.swift; sourceTree = "<group>"; };
 		16CC47F6AED1D83B352BD594 /* spot_products.json */ = {isa = PBXFileReference; includeInIndex = 1; path = spot_products.json; sourceTree = "<group>"; };
+		E57A0D5B1C2E3F4A5B6C7D80 /* EstadosViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EstadosViews.swift; sourceTree = "<group>"; };
 		1A21C0404D4B8775916F6212 /* InicioRedesign.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InicioRedesign.swift; sourceTree = "<group>"; };
 		1E0114A77091C2B311FCEC98 /* InicioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InicioView.swift; sourceTree = "<group>"; };
 		1EE9F253E5FF5ED16D1B9338 /* SwipeBackUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SwipeBackUITests.swift; sourceTree = "<group>"; };
@@ -215,6 +218,7 @@
 		6314F174E41A93BFF75B2A60 /* DecodingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DecodingTests.swift; sourceTree = "<group>"; };
 		66D8134531C9F1D5901E8296 /* PhotoDismissPhysicsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhotoDismissPhysicsTests.swift; sourceTree = "<group>"; };
 		A7D1F0C2B3E4D5F6A7B8C9D0 /* TripDraftReopenTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TripDraftReopenTests.swift; sourceTree = "<group>"; };
+		A7C3E5F1B2D4C6E8F0A1B2C3 /* GroupSeatsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GroupSeatsTests.swift; sourceTree = "<group>"; };
 		7E1E3E7A0000000000000005 /* TelemetryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TelemetryTests.swift; sourceTree = "<group>"; };
 		B8E2A1D3C4F5E6A7B8C9D0E0 /* BusinessReaddTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BusinessReaddTests.swift; sourceTree = "<group>"; };
 		670E157765E203EABD5FBA3A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -537,6 +541,7 @@
 				D5FAF27D47698860045B0058 /* BuddyMap.swift */,
 				42661A47816A53C5D09E8CA0 /* BuddyIcon.swift */,
 				23B9708943C6655B9E1D812E /* BuddyComponents.swift */,
+				E57A0D5B1C2E3F4A5B6C7D80 /* EstadosViews.swift */,
 				1A21C0404D4B8775916F6212 /* InicioRedesign.swift */,
 				9BC17EC0E75A6D3C5457F222 /* BuscarView.swift */,
 				A480D8FEF27973757A310A51 /* ListadoView.swift */,
@@ -618,6 +623,7 @@
 				540753D4024B16D9E6563014 /* StoryPagesTests.swift */,
 				66D8134531C9F1D5901E8296 /* PhotoDismissPhysicsTests.swift */,
 				A7D1F0C2B3E4D5F6A7B8C9D0 /* TripDraftReopenTests.swift */,
+				A7C3E5F1B2D4C6E8F0A1B2C3 /* GroupSeatsTests.swift */,
 				7E1E3E7A0000000000000005 /* TelemetryTests.swift */,
 				B8E2A1D3C4F5E6A7B8C9D0E0 /* BusinessReaddTests.swift */,
 			);
@@ -804,6 +810,7 @@
 				625E723C2C898CA369DA9BAB /* StoryPagesTests.swift in Sources */,
 				5D5839B64A494E2B16054A38 /* PhotoDismissPhysicsTests.swift in Sources */,
 				A7D1F0C2B3E4D5F6A7B8C9D1 /* TripDraftReopenTests.swift in Sources */,
+				A7C3E5F1B2D4C6E8F0A1B2C4 /* GroupSeatsTests.swift in Sources */,
 				7E1E3E7A0000000000000006 /* TelemetryTests.swift in Sources */,
 				B8E2A1D3C4F5E6A7B8C9D0E1 /* BusinessReaddTests.swift in Sources */,
 			);
@@ -921,6 +928,7 @@
 				36F426737F44558C534570F7 /* BuddyMap.swift in Sources */,
 				86226004104C5F1099387069 /* BuddyIcon.swift in Sources */,
 				79A6ECA7101E142369D83C67 /* BuddyComponents.swift in Sources */,
+				E57A0D5B1C2E3F4A5B6C7D81 /* EstadosViews.swift in Sources */,
 				76B220FB233D149233A2EB03 /* InicioRedesign.swift in Sources */,
 				F18C515AAD70016ECB9941BF /* BuscarView.swift in Sources */,
 				ADC540237F2B0B6B463B389C /* ListadoView.swift in Sources */,

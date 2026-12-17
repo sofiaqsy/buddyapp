@@ -160,7 +160,7 @@ private struct EdgeSwipeBack: ViewModifier {
                 .frame(width: 20)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .gesture(
+                .highPriorityGesture(
                     DragGesture(minimumDistance: 10)
                         .onEnded { v in
                             if v.translation.width > 70 && abs(v.translation.height) < 80 { action() }
@@ -175,6 +175,134 @@ private struct EdgeSwipeBack: ViewModifier {
 extension View {
     /// Deslizar a la derecha desde el borde izquierdo ejecuta `action` (normalmente `dismiss()`).
     func edgeSwipeBack(_ action: @escaping () -> Void) -> some View { modifier(EdgeSwipeBack(action: action)) }
+}
+
+
+// MARK: – Pantalla completa que entra y sale como una ventana (derecha ↔ izquierda)
+// El buscador se abría desde abajo; Keyla (5 Dic 2026) lo quiere como una pantalla
+// más: entra desde la derecha, «atrás» la cierra hacia la derecha y deslizar a la
+// derecha desde el borde la arrastra con el dedo.
+
+private struct SlideDismissKey: EnvironmentKey { static let defaultValue: (() -> Void)? = nil }
+extension EnvironmentValues {
+    /// Cierra la pantalla con la animación hacia la derecha (si se abrió con `slideCover`).
+    var slideDismiss: (() -> Void)? {
+        get { self[SlideDismissKey.self] }
+        set { self[SlideDismissKey.self] = newValue }
+    }
+}
+
+private struct SlideScreen<Content: View>: View {
+    @Binding var isPresented: Bool
+    let content: Content
+    @State private var offset: CGFloat = UIScreen.main.bounds.width
+
+    var body: some View {
+        content
+            .environment(\.slideDismiss, close)
+            .offset(x: offset)
+            // Deslizar desde el borde izquierdo (gesto de borde del sistema): la pantalla sigue al dedo.
+            .background(EdgePan(
+                changed: { dx in offset = max(0, dx) },
+                ended: { dx, vx in
+                    if dx > 100 || vx > 600 { close() }
+                    else { withAnimation(.spring(duration: 0.3)) { offset = 0 } }
+                }))
+            .background(ClearCoverBackground())
+            .onAppear { withAnimation(.easeOut(duration: 0.2)) { offset = 0 } }  // más rápida (Keyla, 13 Dic 2026)
+    }
+
+    private func close() {
+        withAnimation(.easeIn(duration: 0.18)) { offset = UIScreen.main.bounds.width }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+            // Sin la animación de modal (bajar): la pantalla ya salió por la derecha.
+            UIView.setAnimationsEnabled(false)
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { isPresented = false }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { UIView.setAnimationsEnabled(true) }
+        }
+    }
+}
+
+/// UIScreenEdgePanGestureRecognizer en la vista que aloja la pantalla completa.
+private struct EdgePan: UIViewRepresentable {
+    let changed: (CGFloat) -> Void
+    let ended: (CGFloat, CGFloat) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> UIView {
+        let v = Host(); v.coordinator = context.coordinator
+        v.isUserInteractionEnabled = false
+        return v
+    }
+    /// Pone el gesto de borde en la ventana mientras la pantalla está abierta y lo quita al cerrarse.
+    final class Host: UIView {
+        weak var coordinator: Coordinator?
+        private var gesture: UIScreenEdgePanGestureRecognizer?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let g = gesture { g.view?.removeGestureRecognizer(g); gesture = nil }
+            guard let window, let coordinator else { return }
+            let g = UIScreenEdgePanGestureRecognizer(target: coordinator, action: #selector(Coordinator.pan(_:)))
+            g.edges = .left
+            window.addGestureRecognizer(g)
+            gesture = g
+        }
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.changed = changed; context.coordinator.ended = ended
+    }
+    final class Coordinator: NSObject {
+        var changed: (CGFloat) -> Void = { _ in }
+        var ended: (CGFloat, CGFloat) -> Void = { _, _ in }
+        @objc func pan(_ g: UIScreenEdgePanGestureRecognizer) {
+            let dx = g.translation(in: g.view).x
+            switch g.state {
+            case .changed: changed(dx)
+            case .ended, .cancelled: ended(dx, g.velocity(in: g.view).x)
+            default: break
+            }
+        }
+    }
+}
+
+/// Fondo transparente para la pantalla completa: se ve Inicio detrás mientras se desliza.
+private struct ClearCoverBackground: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        DispatchQueue.main.async { v.superview?.superview?.backgroundColor = .clear }
+        return v
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
+/// Abre una `slideCover` sin la animación de abajo hacia arriba del sistema.
+func presentSlide(_ set: () -> Void) {
+    // Sin la animación de modal (subir): la pantalla entra desde la derecha.
+    UIView.setAnimationsEnabled(false)
+    var t = Transaction(); t.disablesAnimations = true
+    withTransaction(t, set)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { UIView.setAnimationsEnabled(true) }
+}
+
+extension View {
+    /// `slideCover` con un elemento (como `fullScreenCover(item:)`).
+    func slideCover<Item: Identifiable, C: View>(item: Binding<Item?>, @ViewBuilder content: @escaping (Item) -> C) -> some View {
+        slideCover(isPresented: Binding(get: { item.wrappedValue != nil },
+                                        set: { if !$0 { item.wrappedValue = nil } })) {
+            if let it = item.wrappedValue { content(it) }
+        }
+    }
+
+    /// Como `fullScreenCover`, pero entra desde la derecha y se cierra hacia la derecha.
+    func slideCover<C: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> C) -> some View {
+        fullScreenCover(isPresented: Binding(
+            get: { isPresented.wrappedValue },
+            set: { isPresented.wrappedValue = $0 })) {
+            SlideScreen(isPresented: isPresented, content: content())
+                // Fondo transparente desde el primer cuadro: antes se veía un destello blanco (13 Dic 2026).
+                .presentationBackground(.clear)
+        }
+    }
 }
 
 // MARK: – Ajuste guardado que solo avisa de su propio cambio (17 Dic 2026)

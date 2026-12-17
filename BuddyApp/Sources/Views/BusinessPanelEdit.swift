@@ -665,7 +665,7 @@ struct NewProductFlow: View {
         }
         .tracksScreen(.newProduct)
         .keyboardDoneBar()
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .safeAreaInset(edge: .bottom, spacing: 0) { VStack(spacing: 0) {
             ProductBottomBar(hint: bottomHint,
                              title: step == .photo ? "Siguiente" : (existing == nil ? (isService ? "Publicar servicio" : "Publicar producto") : "Agregar presentación"),
                              enabled: canGoOn, busy: busy) {
@@ -675,7 +675,7 @@ struct NewProductFlow: View {
                 case .details: Task { await create() }
                 }
             }
-        }
+        }.liftsAboveKeyboard() }
         .background(Color.lienzo)
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
@@ -843,8 +843,9 @@ struct NewProductFlow: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(OfferUnits.isService(unit) ? "Cobro" : "Cantidad").buddyFont(12, .bold).foregroundStyle(Color.inkMuted)
                     HStack(spacing: 0) {
-                        if !OfferUnits.isService(unit) {
-                            TextField("250", text: $size).decimalInput($size)
+                        // «por grupo» pide cuántas personas entran (asientos del paquete).
+                        if !OfferUnits.isService(unit) || unit == "por grupo" {
+                            TextField(unit == "por grupo" ? "4" : "250", text: $size).decimalInput($size)
                                 .focused($focus, equals: .size)
                                 .buddyFont(16, .bold).foregroundStyle(Color.verde900)
                                 .padding(.horizontal, 14)
@@ -852,7 +853,8 @@ struct NewProductFlow: View {
                         Menu {
                             OfferUnitMenuItems(isService: isService) { u in
                                 unit = u
-                                if OfferUnits.isService(u) { size = "1" }
+                                if u == "por grupo" { size = "" }
+                                else if OfferUnits.isService(u) { size = "1" }
                             }
                         } label: {
                             HStack(spacing: 4) {
@@ -868,6 +870,10 @@ struct NewProductFlow: View {
                     .frame(height: 50)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(focus == .size ? Color.verde900 : Color(hex: "DAD8CF"), lineWidth: focus == .size ? 2 : 1))
+                    if unit == "por grupo" {
+                        Text("¿Cuántas personas entran? Ej. 4 asientos.")
+                            .buddyFont(12).foregroundStyle(Color.inkMuted)
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 6) {
@@ -902,7 +908,8 @@ struct NewProductFlow: View {
     private var previewCard: some View {
         let shownName = existing?.name ?? (name.trimmingCharacters(in: .whitespaces).isEmpty
             ? (isService ? "Nombre del servicio" : "Nombre del producto") : name.trimmingCharacters(in: .whitespaces))
-        let label = OfferUnits.isService(unit) ? unit : (size.isEmpty ? "" : "\(size) \(unit)")
+        let label = unit == "por grupo" ? ((number(size) ?? 1) > 1 ? "por grupo de \(size)" : unit)
+            : OfferUnits.isService(unit) ? unit : (size.isEmpty ? "" : "\(size) \(unit)")
         return VStack(alignment: .leading, spacing: 10) {
             ProductEyebrow(text: "Así lo verán en tu ficha")
             HStack(spacing: 12) {
@@ -1018,6 +1025,17 @@ enum OfferUnits {
     static let product = ["g", "kg", "ml", "L", "unidad"]
     static let service = ["por persona", "por grupo", "por noche", "por día", "por hora", "por recorrido", "por viaje"]
     static func isService(_ unit: String) -> Bool { unit.hasPrefix("por ") }
+    /// «por grupo» con tamaño mayor a 1: cuántos asientos o personas entran.
+    static func groupSeats(_ p: FincasProduct.Presentation) -> Int? {
+        guard p.unit == "por grupo", let n = p.packSize, n > 1 else { return nil }
+        return Int(n)
+    }
+    /// Tope de personas al reservar: los asientos de este precio, si no el mayor
+    /// grupo visible del mismo servicio, si no 50.
+    static func maxPeople(for pres: FincasProduct.Presentation, in all: [FincasProduct.Presentation]) -> Int {
+        if let n = groupSeats(pres) { return n }
+        return all.filter { $0.visible != false }.compactMap(groupSeats).max() ?? 50
+    }
 
     @MainActor private static var cache: [String: Bool] = [:]
 
@@ -1296,6 +1314,8 @@ struct NewServiceView: View {
     @State private var name = ""
     @State private var price = ""
     @State private var unit = "por persona"
+    /// «Por grupo»: cuántas personas o asientos entran (Keyla, 12 Dic 2026).
+    @State private var seats = ""
     @State private var desc = ""
     @State private var busy = false
     @State private var errorText: String?
@@ -1351,6 +1371,17 @@ struct NewServiceView: View {
                             }
                             .fixedSize()
                         }
+                        if unit == "por grupo" {
+                            HStack(spacing: 10) {
+                                TextField("4", text: $seats).keyboardType(.numberPad)
+                                    .buddyFont(17, .heavy).foregroundStyle(Color.verde900)
+                                    .frame(width: 60)
+                                    .accessibilityLabel("Personas por grupo")
+                                Text("personas por grupo (asientos)").buddyFont(14).foregroundStyle(Color.inkMuted)
+                                Spacer(minLength: 0)
+                            }
+                            .productField(focused: false)
+                        }
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         (Text("Descripción").font(.system(size: 14, weight: .heavy))
@@ -1374,13 +1405,13 @@ struct NewServiceView: View {
         }
         .tracksScreen(.newProduct)
         .keyboardDoneBar()
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .safeAreaInset(edge: .bottom, spacing: 0) { VStack(spacing: 0) {
             ProductBottomBar(hint: photo == nil ? "Agrega una foto para publicar" : nil,
                              title: "Publicar servicio", enabled: canPublish, busy: busy) {
                 focus = nil
                 Task { await publish() }
             }
-        }
+        }.liftsAboveKeyboard() }
         .background(Color.lienzo)
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
@@ -1501,7 +1532,7 @@ struct NewServiceView: View {
             if let id = createdPresId { presId = id } else {
                 guard let id = try await FincasAuth.createPresentation(
                     farmId: farmId, productId: productId,
-                    fields: ["packSize": 1, "unit": unit, "price": (p * 100).rounded() / 100, "visible": true],
+                    fields: ["packSize": unit == "por grupo" ? max(1, Int(seats) ?? 1) : 1, "unit": unit, "price": (p * 100).rounded() / 100, "visible": true],
                     key: presKey) else {
                     errorText = "No recibimos el precio del servicio. Revisa tu lista."
                     return
@@ -1545,6 +1576,8 @@ private struct DetailCircle<Label: View>: View {
 
 struct ProductDetailView: View {
     let route: ProductDetailRoute
+    var autoOrder: Bool = false
+    @State private var autoOrdered = false
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var saved = SavedProductsStore.shared
     @State private var presId: String?
@@ -1637,7 +1670,7 @@ struct ProductDetailView: View {
         .overlay(alignment: .top) { pinnedTopBar }
         .background(Color.lienzo.ignoresSafeArea())
         .edgeSwipeBack { dismiss() }
-        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar.liftsAboveKeyboard() }
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -1653,6 +1686,10 @@ struct ProductDetailView: View {
                              landingChrome: AnyView(pinnedTopBar))
         }
         .navigationDestination(item: $chatTarget) { t in BusinessChatView(target: t, pushed: true) }
+        .task {
+            // Estados · «Pedir por chat»: una sola vez, y nunca en tu propio negocio.
+            if autoOrder && !autoOrdered && ownBusinessId == nil { autoOrdered = true; openChat() }
+        }
         .navigationDestination(item: $reserve) { r in ServiceReserveView(route: r) }
         .sheet(item: $sharing) { CompartirSheet(target: $0) }
     }
@@ -1983,10 +2020,8 @@ struct ProductDetailView: View {
         let s = selected
         let price = s?.price.map(BuddyFormat.price)
         let label = s?.label ?? ""
-        var msg = "Hola, quiero \(qty) de \(product.name)"
-        if !label.isEmpty { msg += " (\(label))" }
-        if let t = total { msg += ". Total " + BuddyFormat.price(t) }
-        msg += "."
+        // El detalle (cantidad, presentación, total) ya va en la tarjeta (Keyla, 4 Dic 2026).
+        let msg = "Hola, me interesa este producto. ¿Está disponible?"
         let cover = s.flatMap { $0.photos?.first?.url ?? $0.photoUrl } ?? product.coverUrl
         chatTarget = BusinessChatTarget(
             spotId: card.id.lowercased(), title: card.name,
@@ -2032,6 +2067,12 @@ struct ServiceReserveView: View {
     @State private var detail: ProductDetailRoute?
 
     private var perPerson: Bool { route.pres.unit == "por persona" }
+    /// Asientos: un precio «por grupo» con tamaño N (ej. paquete de 4 asientos)
+    /// limita a N personas, también al pedir por persona el mismo servicio
+    /// (Keyla, 12 Dic 2026). Sin grupo, el tope de siempre: 50.
+    private var maxPeople: Int {
+        OfferUnits.maxPeople(for: route.pres, in: route.product.presentations ?? [])
+    }
     private var unitPrice: Double { route.pres.price ?? 0 }
     /// Transporte «por viaje» o «por grupo»: el precio no se multiplica por las personas.
     private var perTrip: Bool { ["por viaje", "por grupo"].contains(route.pres.unit ?? "") }
@@ -2144,7 +2185,7 @@ struct ServiceReserveView: View {
                             }
                             .accessibilityLabel(perPerson ? "Menos personas" : "Menos cantidad")
                             Text("\(people)").buddyFont(16, .heavy).frame(minWidth: 24)
-                            Button { ScreenTime.shared.stepperTap(); if people < 50 { people += 1 } } label: {
+                            Button { ScreenTime.shared.stepperTap(); if people < maxPeople { people += 1 } } label: {
                                 Image(systemName: "plus").buddyFont(14, .bold).frame(width: 44, height: 44)
                             }
                             .accessibilityLabel(perPerson ? "Más personas" : "Más cantidad")
@@ -2157,7 +2198,7 @@ struct ServiceReserveView: View {
                         .accessibilityValue("\(people)")
                         .accessibilityAdjustableAction { dir in
                             switch dir {
-                            case .increment: if people < 50 { people += 1 }
+                            case .increment: if people < maxPeople { people += 1 }
                             case .decrement: if people > 1 { people -= 1 }
                             @unknown default: break
                             }
@@ -2175,7 +2216,7 @@ struct ServiceReserveView: View {
             Color.lienzo.frame(height: windowTopInset()).offset(y: -windowTopInset()).allowsHitTesting(false)
         }
         .background(Color.lienzo.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .safeAreaInset(edge: .bottom, spacing: 0) { VStack(spacing: 0) {
             VStack(spacing: 8) {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -2196,7 +2237,7 @@ struct ServiceReserveView: View {
                     .fill(Color.white).shadow(color: .black.opacity(0.06), radius: 8, y: -4)
                     .ignoresSafeArea(edges: .bottom)
             )
-        }
+        }.liftsAboveKeyboard() }
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -2405,13 +2446,15 @@ func readableBusinessName(_ name: String) -> String {
 /// Un producto de Yo · Guardados: busca el producto y su negocio y abre el mismo detalle de Inicio.
 struct SavedProductDetailLoader: View {
     let saved: SavedProduct
+    /// Estados · «Pedir por chat»: abre el producto y su chat de pedido de una vez.
+    var autoOrder: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var route: ProductDetailRoute?
     @State private var failed = false
 
     var body: some View {
         Group {
-            if let route { ProductDetailView(route: route) }
+            if let route { ProductDetailView(route: route, autoOrder: autoOrder) }
             else {
                 VStack(spacing: 14) {
                     HStack { CircleBackButton { dismiss() }; Spacer() }
@@ -2668,8 +2711,13 @@ struct BusinessLocationMapScreen: View {
                         Image(systemName: "chevron.right").buddyFont(13, .semibold).foregroundStyle(Color.inkMuted)
                     }
                     .padding(.top, 4)
+                    // Toda la fila abre «Cómo llegar», también el espacio vacío (Keyla, 4 Dic 2026).
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.pressable)
+                .padding(.vertical, -8)
             }
         }
         .padding(18)

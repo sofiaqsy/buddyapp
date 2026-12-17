@@ -28,6 +28,9 @@ struct TravelerProfileView: View {
     @State private var zoomId: String? = nil
     @State private var openPlace: APIPlaceCard? = nil
     @State private var failed = false
+    @State private var viewingStatus: StatusGroup? = nil
+    @State private var profileTab = "fotos"
+    @State private var openRecommendation: APIPlaceCard? = nil
 
     private var displayName: String {
         (user?.fullName ?? previewName ?? "Viajero").capitalized
@@ -44,11 +47,9 @@ struct TravelerProfileView: View {
                     } else if failed && user == nil {
                         retry
                     } else {
-                        ProfileTopCategoriesRow(title: "Lo que más recomienda", shares: shares)
-                            .padding(.horizontal, Spacing.edge)
-                        if !shares.isEmpty { sharesSection }
-                        if !trips.isEmpty { tripsSection }
-                        if shares.isEmpty && trips.isEmpty { emptyState }
+                        // Como Yo · Tu perfil: pestañas Fotos | Recomendaciones, sin Guardados
+                        // (Keyla, 13 Dic 2026).
+                        if shares.isEmpty && trips.isEmpty { emptyState } else { tabsSection }
                     }
                     Spacer().frame(height: 40)
                 }
@@ -70,6 +71,11 @@ struct TravelerProfileView: View {
                 TripCommentsView(journey: r.journey, post: true)
             }
             .navigationDestination(item: $openPlace) { PlaceDestination(card: $0) }
+            .navigationDestination(item: $openRecommendation) { c in
+                MyRecommendationView(card: c, travelerId: travelerId, authorName: displayName,
+                                     authorAvatar: user?.avatarUrl ?? previewAvatarUrl, isMine: false)
+            }
+            .fullScreenCover(item: $viewingStatus) { g in StatusViewerView(groups: [g], startGroup: 0) }
             .navigationDestination(isPresented: $showAllShares) {
                 MySharesView(travelerId: travelerId, onOpen: { openPlace = $0 }, isMine: false)
             }
@@ -87,9 +93,15 @@ struct TravelerProfileView: View {
     /// Mismo encabezado que Yo · Tu perfil (Keyla, 3 Dic 2026): foto (se abre en
     /// grande), nombre, desde cuándo viaja y, donde Yo tiene Editar, Seguir.
     private var header: some View {
+        // Centrado como Yo · Tu perfil (Keyla, 13 Dic 2026): aro si tiene estado,
+        // y la línea de recomendaciones debajo del nombre.
         ProfileIdentityHeader(avatarUrl: user?.avatarUrl ?? previewAvatarUrl,
                               name: displayName,
-                              subtitle: subtitleLine) {
+                              subtitle: subtitleLine,
+                              statusRing: statusGroup != nil,
+                              centered: true,
+                              statsLine: statsLine,
+                              onRingTap: { viewingStatus = statusGroup }) {
             HStack(spacing: 6) {
                 if let bio = user?.bio, !bio.isEmpty { ProfileStatusPill(text: bio) }
                 // No en el propio perfil ni para invitados.
@@ -99,6 +111,17 @@ struct TravelerProfileView: View {
             }
         }
         .padding(.horizontal, Spacing.edge)
+    }
+
+    private var statusGroup: StatusGroup? {
+        StatusStore.shared.others.first { $0.traveler.id.lowercased() == travelerId.lowercased() }
+    }
+
+    /// «12 recomendaciones», como la línea de Yo (sin conteos en cero).
+    private var statsLine: AttributedString? {
+        guard !shares.isEmpty else { return nil }
+        var num = AttributedString("\(shares.count)"); num.font = .system(size: 14, weight: .bold)
+        return num + AttributedString(shares.count == 1 ? " recomendación" : " recomendaciones")
     }
 
     /// "Buddy en Villa Rica · 12 apoyos" o, si no es buddy, desde cuándo viaja.
@@ -115,6 +138,41 @@ struct TravelerProfileView: View {
     }
 
     // MARK: – Secciones
+
+    private var tabsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SegmentedTabs(options: [.init(id: "fotos", label: "Fotos"),
+                                    .init(id: "recomendaciones", label: "Recomendaciones", weight: 1.45)],
+                          selection: $profileTab)
+                .padding(.horizontal, Spacing.edge)
+            if profileTab == "fotos" {
+                if trips.isEmpty {
+                    Text("Todavía no ha publicado fotos.").font(BT.callout).foregroundStyle(Color.inkMuted)
+                        .frame(maxWidth: .infinity).padding(.vertical, Spacing.xl)
+                } else {
+                    ProfileTripsGrid(journeys: trips, hasMore: tripsHasMore,
+                                     onTap: { zoomId = $0.id; selectedStory = $0 },
+                                     onReachEnd: { Task { await loadMoreTrips() } },
+                                     zoomNamespace: photoZoom,
+                                     visibleId: selectedStory == nil ? nil : zoomId)
+                }
+            } else {
+                VStack(spacing: 10) {
+                    if shares.isEmpty {
+                        Text("Todavía no recomienda lugares.").font(BT.callout).foregroundStyle(Color.inkMuted)
+                            .frame(maxWidth: .infinity).padding(.vertical, Spacing.xl)
+                    }
+                    ForEach(shares, id: \.id) { place in
+                        // La misma pantalla que tus recomendaciones en Yo (Keyla, 13 Dic 2026).
+                        Button { openRecommendation = place } label: { RecommendationRow(card: place) }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, Spacing.edge)
+            }
+        }
+        .padding(.top, 8)
+    }
 
     /// Como «Lugares que recomiendas» en Yo, sin la tarjeta Recomendar.
     private var sharesSection: some View {

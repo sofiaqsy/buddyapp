@@ -257,6 +257,8 @@ struct SkeletonBox: View {
         RoundedRectangle(cornerRadius: cornerRadius)
             .fill(Color.groupedBg)
             .shimmer()
+            // El brillo también se recorta: pintaba esquinas cuadradas en círculos y filtros (17 Dic 2026).
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
     }
 }
 
@@ -308,7 +310,9 @@ struct CachedImage<Content: View, Placeholder: View>: View {
     }
 
     private func loadImage() async {
-        guard let url else { return }
+        // Sin URL o con URL nueva: nunca dejar la foto de OTRO lugar mientras
+        // carga (Keyla, 4 Dic 2026: «Recomiendas» mostraba la foto anterior).
+        guard let url else { uiImage = nil; return }
         if uiImage != nil, ImageCache.shared.memoryImage(url) === uiImage { return }
         // Hit de memoria/disco — disco + decodificación SIEMPRE fuera del main;
         // la asignación de @State, en main.
@@ -319,18 +323,20 @@ struct CachedImage<Content: View, Placeholder: View>: View {
             return
         }
         // Network load — show shimmer
-        await MainActor.run { isLoading = true }
+        await MainActor.run { uiImage = nil; isLoading = true }
         // Una foto recién subida a veces aún no está disponible en el primer pedido:
         // se reintenta 3 veces (1 s, 2 s, 4 s) en vez de quedar vacía (Keyla, 2 Dic 2026).
         var img = await ImageCache.shared.load(url)
         var wait: UInt64 = 1
-        while img == nil, wait <= 4, !Task.isCancelled {
+        while img == nil, wait <= 8, !Task.isCancelled {
             try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
             img = await ImageCache.shared.load(url)
             wait *= 2
         }
         await MainActor.run {
-            if let img { uiImage = img }
+            // Si la nueva no cargó, no dejar la foto ANTERIOR en su lugar: era otra
+            // foto (Keyla, 4 Dic 2026: la portada de Rosal seguía mostrando la vieja).
+            if !Task.isCancelled { uiImage = img }
             isLoading = false
         }
     }

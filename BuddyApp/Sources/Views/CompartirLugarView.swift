@@ -1348,6 +1348,10 @@ extension APINearbySpot {
 
 struct RecomendarLugarView: View {
     var firstName: String? = nil
+    /// Desde la ficha de un lugar («¿Fuiste? Recomiéndalo», Keyla, 4 Dic 2026):
+    /// el lugar ya está elegido y el flujo empieza en «Agrega fotos».
+    var startPlace: RecommendDraft? = nil
+    var startCover: String? = nil
     @Environment(\.dismiss) private var dismiss
 
     private enum Step: Int { case lugar = 1, fotos, gusto, listo }
@@ -1395,6 +1399,9 @@ struct RecomendarLugarView: View {
         }
         .tracksScreen(.recommend)
         .animation(.easeOut(duration: 0.2), value: step)
+        .onAppear {
+            if let sp = startPlace, place == nil { place = sp; placeCover = startCover; step = .fotos }
+        }
         .sheet(isPresented: $showPicker, onDismiss: {
             if let c = pickedCard { place = RecommendDraft(title: c.name, spotId: c.id); placeCover = c.coverUrl; pickedCard = nil }
             if let d = pickedDraft { place = d; placeCover = d.coverUrl; pickedDraft = nil }
@@ -1423,10 +1430,16 @@ struct RecomendarLugarView: View {
 
     // MARK: Encabezado: cerrar/volver + 3 barras
 
+    /// Con el lugar ya elegido desde su ficha el flujo tiene 2 pasos (fotos y qué te gustó).
+    private var fixedPlace: Bool { startPlace != nil }
+    private var totalSteps: Int { fixedPlace ? 2 : 3 }
+    private var stepNumber: Int { fixedPlace ? max(1, step.rawValue - 1) : step.rawValue }
+
     private var header: some View {
         HStack {
             Button { Haptic.light()
-                if step == .lugar { dismiss() } else { step = Step(rawValue: step.rawValue - 1) ?? .lugar }
+                // Desde la ficha: «atrás» en fotos vuelve a la ficha (Keyla, 4 Dic 2026).
+                if step == .lugar || (fixedPlace && step == .fotos) { dismiss() } else { step = Step(rawValue: step.rawValue - 1) ?? .lugar }
             } label: {
                 Image(systemName: step == .lugar ? "xmark" : "chevron.left")
                     .font(.system(size: 17, weight: .bold)).foregroundStyle(Color.verde900)
@@ -1435,11 +1448,11 @@ struct RecomendarLugarView: View {
             .accessibilityLabel(step == .lugar ? "Cancelar" : "Volver")
             Spacer()
             HStack(spacing: 6) {
-                ForEach(1...3, id: \.self) { i in
-                    Capsule().fill(i <= step.rawValue ? Color.verde900 : Color.bordeChip).frame(width: 28, height: 6)
+                ForEach(1...totalSteps, id: \.self) { i in
+                    Capsule().fill(i <= stepNumber ? Color.verde900 : Color.bordeChip).frame(width: 28, height: 6)
                 }
             }
-            .accessibilityElement().accessibilityLabel("Paso \(step.rawValue) de 3")
+            .accessibilityElement().accessibilityLabel("Paso \(stepNumber) de \(totalSteps)")
             Spacer()
             Color.clear.frame(width: 44, height: 44)
         }
@@ -1448,7 +1461,7 @@ struct RecomendarLugarView: View {
 
     private func titulo(_ title: String, _ sub: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("PASO \(step.rawValue) DE 3").font(.system(size: 11, weight: .bold)).tracking(1.2)
+            Text("PASO \(stepNumber) DE \(totalSteps)").font(.system(size: 11, weight: .bold)).tracking(1.2)
                 .foregroundStyle(Color.terracota600)
             Text(title).font(.system(size: 28, weight: .heavy)).tracking(-0.7).foregroundStyle(Color.verde900)
                 .accessibilityAddTraits(.isHeader)
@@ -1565,8 +1578,10 @@ struct RecomendarLugarView: View {
                 Text(place?.title ?? "").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900).lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button("Cambiar") { step = .lugar }
-                .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900)
+            if !fixedPlace {
+                Button("Cambiar") { step = .lugar }
+                    .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900)
+            }
         }
         .padding(.leading, 8).padding(.trailing, 12).padding(.vertical, 8)
         .background(.white, in: RoundedRectangle(cornerRadius: 16))
@@ -1784,17 +1799,17 @@ struct RecomendarLugarView: View {
             Spacer()
             VStack(spacing: 10) {
                 Button { dismiss() } label: {
-                    Text("Ver mi perfil").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900)
+                    Text(startPlace == nil ? "Ver mi perfil" : "Listo").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900)
                         .frame(maxWidth: .infinity).frame(height: 52).background(.white, in: Capsule())
                 }
-                Button {
+                if !fixedPlace { Button {
                     place = nil; placeCover = nil; photos = []; picked = []; comment = ""; query = ""
                     step = .lugar
                 } label: {
                     Text("Recomendar otro lugar").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).frame(height: 52)
                         .overlay(Capsule().strokeBorder(.white.opacity(0.5), lineWidth: 1))
-                }
+                } }
             }
             .buttonStyle(.plain)
             .padding(.bottom, 12)

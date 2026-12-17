@@ -1657,7 +1657,9 @@ struct BusinessInboxView: View {
             loading = true   // esqueleto mientras recarga, como Inicio (Keyla, 4 Dic 2026)
             Task { async let minimo: Void = { try? await Task.sleep(nanoseconds: 600_000_000) }(); await load(); _ = await minimo; loading = false }
         }
-        .fullScreenCover(item: $open, onDismiss: { Task { await load() } }) { t in BusinessChatView(target: t) }
+        .navigationDestination(item: $open) { t in BusinessChatView(target: t, pushed: true) }
+        // El chat se abre como pantalla nueva (no hoja que baja; Keyla, 4 Dic 2026). Al volver, recarga.
+        .onChange(of: open == nil) { _, closed in if closed { Task { await load() } } }
     }
 
     // MARK: Lista (tablero «Conexiones · Lista»)

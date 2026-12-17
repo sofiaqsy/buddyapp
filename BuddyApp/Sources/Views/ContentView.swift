@@ -98,11 +98,12 @@ struct RootView: View {
         }
         // Llega una pregunta o respuesta con la app abierta: actualizar el círculo rojo.
         .onReceive(NotificationCenter.default.publisher(for: .pushReceivedForeground)) { _ in
-            Task { await BizPending.shared.refresh() }
+            Task { await BizPending.shared.refresh(); await OtherAccountsUnread.shared.refresh() }
         }
         .onReceive(AccountStore.shared.$activeBusinessId.removeDuplicates().dropFirst()) { _ in
-            Task { await BizPending.shared.refresh() }
+            Task { await BizPending.shared.refresh(); await OtherAccountsUnread.shared.refresh() }
         }
+        .task { await OtherAccountsUnread.shared.refresh() }
         .onAppear { trackTab() }
         .onChange(of: router.selectedTab) { _, _ in trackTab() }
         .onChange(of: accounts.active != nil) { _, _ in trackTab() }
@@ -177,6 +178,8 @@ private struct RootViewEvents: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: router.selectedTab) { _, tab in
+                // La hora en blanco es solo de la portada de Inicio (13 Dic 2026).
+                InicioStatusBar.apply(tab == .inicio && InicioStatusBar.wantsLight)
                 if tab == .conexiones, authState.isLoggedIn {
                     Task { await chatStore.load() }
                 }
@@ -246,6 +249,7 @@ struct GlassTabBar: View {
     @ObservedObject private var accounts = AccountStore.shared
     /// Un solo fondo que se desliza entre pestañas (Keyla, 29 Nov 2026), no cuatro que aparecen.
     @ObservedObject private var pager = TabPagerProgress.shared
+    @ObservedObject private var otherUnread = OtherAccountsUnread.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func label(_ tab: AppTab) -> String {
@@ -255,7 +259,7 @@ struct GlassTabBar: View {
     /// inactiva, relleno si está activa; la brújula-hoja de Explorar lleva la semilla.
     /// El negocio sigue con su tienda (SF Symbol) hasta que tenga dibujo propio.
     @ViewBuilder private func tabIcon(_ tab: AppTab, _ active: Bool) -> some View {
-        let color = active ? Color.brand : Color.tabBarInactive
+        let color = active ? Color.tituloVerde : Color.tabBarInactive
         switch tab {
         case .yo where accounts.active != nil:
             Image(systemName: icon(tab, active)).font(.system(size: 19, weight: active ? .semibold : .regular))
@@ -275,7 +279,7 @@ struct GlassTabBar: View {
         HStack(spacing: 4) {
             ForEach(AppTab.allCases, id: \.rawValue) { tab in
                 let active = Int(pager.progress.rounded()) == tab.rawValue
-                let badge  = tab == .conexiones ? unreadChats : 0
+                let badge  = tab == .conexiones ? unreadChats : (tab == .yo ? otherUnread.count : 0)
 
                 Button {
                     if Int(pager.progress.rounded()) == tab.rawValue { // la página visible, no `selection` (se actualiza al terminar)
@@ -310,7 +314,7 @@ struct GlassTabBar: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
-                    .foregroundStyle(active ? Color.brand : Color.tabBarInactive)
+                    .foregroundStyle(active ? Color.tituloVerde : Color.tabBarInactive)
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .contentShape(Capsule())
                 }
@@ -412,6 +416,9 @@ private struct TabPager<Page: View>: View {
                         if built.contains(tab) { page(tab) } else { Color.canvas }
                     }
                     .containerRelativeFrame(.horizontal)
+                    // Dentro del pager iOS no sube nada por el teclado: cada pestaña lo
+                    // hace aquí, una sola vez para todas sus pantallas (Keyla, 4 Dic 2026).
+                    .avoidsKeyboardInPager()
                     // Para las pruebas de pantalla: saber qué página se ve (3 Dic 2026).
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("tabPage-\(tab.rawValue)")
@@ -443,7 +450,7 @@ private struct TabPager<Page: View>: View {
             guard let p, p != selection else { return }
             commit?.cancel()
             commit = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(380))
+                try? await Task.sleep(for: .milliseconds(260))
                 guard !Task.isCancelled, position == p else { return }
                 selection = p
             }
@@ -490,7 +497,8 @@ private struct TabPager<Page: View>: View {
         let far = abs((visiblePage ?? selection).rawValue - tab.rawValue) > 1
         if reduceMotion || far { position = tab }
         // Sin rebote y sin arranque brusco: con la curva anterior el primer cuadro ya iba al 60 %.
-        else { withAnimation(.spring(duration: 0.34, bounce: 0)) { position = tab } }
+        // Más rápido (Keyla, 13 Dic 2026: 0.34 s → 0.22 s).
+        else { withAnimation(.spring(duration: 0.22, bounce: 0)) { position = tab } }
     }
 
     /// La pestaña visible y sus vecinas, para que al deslizar no aparezca una página vacía.
@@ -642,3 +650,130 @@ struct UploadStatusBanner: View {
             .accessibilityElement(children: .combine)
     }
 }
+
+
+// MARK: – Teclado dentro del pager (Keyla, 4 Dic 2026)
+// El ScrollView horizontal de las pestañas no pasa el teclado a sus páginas: los
+// campos quedaban tapados y la página entera podía correrse hacia arriba. Cada
+// página escucha un solo aviso del teclado, se acorta lo que el teclado tapa y lo
+// hace con la misma curva y duración del teclado. Vale para todas las pantallas
+// de la pestaña, también las que se abren encima (navegación).
+func keyboardAnimation(_ n: Notification) -> Animation {
+    let d = (n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+    return d > 0 ? .timingCurve(0.38, 0.7, 0.125, 1, duration: d) : .linear(duration: 0)
+}
+
+private struct PagerKeyboardAvoidance: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            // iOS ya acorta las pantallas por el teclado; lo que faltaba era llevar
+            // a la vista el campo donde se escribe (y volver al cerrar).
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
+                let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
+                if end.minY < UIScreen.main.bounds.height { FocusedFieldReveal.reveal(keyboardTop: end.minY, notification: n) }
+                else { FocusedFieldReveal.restore(notification: n) }
+            }
+    }
+}
+
+/// Al abrirse el teclado, el campo donde se escribe se desplaza a la vista en el
+/// mismo movimiento del teclado (no después). Un solo cálculo: dónde quedará el
+/// borde visible de su lista y cuánto falta para que el campo quede encima.
+enum FocusedFieldReveal {
+    private static weak var found: UIResponder?
+
+    private static var lastRun = Date.distantPast
+
+    static func reveal(keyboardTop: CGFloat, notification n: Notification) {
+        // Cada pestaña escucha el teclado: el mismo aviso se atiende una sola vez.
+        guard Date().timeIntervalSince(lastRun) > 0.1 else { return }
+        lastRun = Date()
+        let d = (n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        let c = (n.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt) ?? 7
+        scrollToField(keyboardTop: keyboardTop, duration: d, curve: c)
+        // La barra Guardar sube con el teclado y cambia el espacio de la lista: se vuelve a medir al terminar.
+        DispatchQueue.main.asyncAfter(deadline: .now() + d + 0.05) {
+            scrollToField(keyboardTop: keyboardTop, duration: 0.2, curve: c)
+        }
+    }
+
+    private static func scrollToField(keyboardTop: CGFloat, duration d: Double, curve c: UInt) {
+        found = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.buddyCaptureFirstResponder), to: nil, from: nil, for: nil)
+        guard let field = found as? UIView, let window = field.window else { return }
+        var v = field.superview
+        var scroll: UIScrollView?
+        while let cur = v {
+            // La lista vertical que lo contiene (no el pager de pestañas, que es horizontal).
+            if let sv = cur as? UIScrollView, sv.contentSize.width <= sv.bounds.width + 1 { scroll = sv; break }
+            v = cur.superview
+        }
+        guard let scroll else { return }
+        let fieldRect = field.convert(field.bounds, to: window)
+        let scrollRect = scroll.convert(scroll.bounds, to: window)
+        // Lo que queda visible: encima del teclado y de la barra fija de abajo (Guardar).
+        let barHeight = max(0, scroll.adjustedContentInset.bottom - window.safeAreaInsets.bottom)
+        // Borde de arriba de la barra Guardar en pantalla. Si ya subió con el teclado, el espacio
+        // de abajo de la lista ya lo cuenta: no hay que sumar el teclado otra vez.
+        let barTop = scrollRect.maxY - scroll.adjustedContentInset.bottom
+        let lifted = barTop < keyboardTop - 1
+        let grow = lifted ? 0 : max(0, scrollRect.maxY - keyboardTop)
+        let visibleBottom = (lifted ? barTop : min(scrollRect.maxY, keyboardTop) - barHeight) - 16
+        // Campos altos (varias líneas): basta que se vea el comienzo.
+        let wanted = min(fieldRect.maxY, fieldRect.minY + 120)
+        let delta = wanted - visibleBottom
+        guard delta > 0 else { return }
+        let maxY = max(0, scroll.contentSize.height + scroll.adjustedContentInset.bottom + grow - scroll.bounds.height)
+        let y = min(scroll.contentOffset.y + delta, maxY)
+        if moved !== scroll { moved = scroll; movedFrom = scroll.contentOffset.y }
+        UIView.animate(withDuration: d, delay: 0, options: UIView.AnimationOptions(rawValue: c << 16)) {
+            scroll.contentOffset.y = y
+        }
+    }
+
+    /// La lista que se movió por el teclado y dónde estaba antes.
+    private static weak var moved: UIScrollView?
+    private static var movedFrom: CGFloat = 0
+
+    /// Al cerrarse el teclado, la lista vuelve a donde estaba (sin dejar un hueco
+    /// abajo), con el mismo movimiento del teclado.
+    static func restore(notification n: Notification) {
+        guard let scroll = moved else { return }
+        moved = nil
+        let maxY = max(0, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
+        let y = min(movedFrom, maxY)
+        let d = (n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        let c = (n.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt) ?? 7
+        UIView.animate(withDuration: d, delay: 0, options: UIView.AnimationOptions(rawValue: c << 16)) {
+            scroll.contentOffset.y = y
+        }
+    }
+
+    fileprivate static func capture(_ r: UIResponder) { found = r }
+}
+
+extension UIResponder {
+    @objc func buddyCaptureFirstResponder() { FocusedFieldReveal.capture(self) }
+}
+
+extension View {
+    func avoidsKeyboardInPager() -> some View { modifier(PagerKeyboardAvoidance()) }
+}
+
+/// Sube una barra inferior (botón Guardar) sobre el teclado. Si iOS ya acortó la pantalla, no hace nada.
+/// Se pone en el contenido de `.safeAreaInset(edge: .bottom)`: su borde de abajo queda fijo, así que medirlo es seguro.
+struct KeyboardLift: ViewModifier {
+    @State private var lift: CGFloat = 0
+    @State private var bottomY: CGFloat = 0
+    func body(content: Content) -> some View {
+        content
+            .padding(.bottom, lift)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { bottomY = $0 }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
+                guard let end = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+                let hiding = end.minY >= UIScreen.main.bounds.height
+                withAnimation(keyboardAnimation(n)) { lift = hiding ? 0 : max(0, bottomY - end.minY) }
+            }
+    }
+}
+extension View { func liftsAboveKeyboard() -> some View { modifier(KeyboardLift()) } }

@@ -75,7 +75,10 @@ struct CommunitySectionHeader<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(eyebrow).font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Color.terracota600)
+                // Comunidad ordenada (Keyla, 12 Dic 2026): sin antetítulo, solo título + «Ver todos».
+                if !eyebrow.isEmpty {
+                    Text(eyebrow).font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Color.terracota600)
+                }
                 Text(title).font(.system(size: 20, weight: .heavy)).foregroundStyle(Color.verde900)
                     .accessibilityAddTraits(.isHeader)
                 if let subtitle { Text(subtitle).font(.system(size: 13)).foregroundStyle(Color.inkMuted) }
@@ -288,6 +291,122 @@ struct CommunityCityView: View {
 struct CommunityChip: View {
     let title: String
     var selected = false
+    var pin = false
     let action: () -> Void
-    var body: some View { FilterPill(title: title, selected: selected, height: 36, action: action) }
+    var body: some View { FilterPill(title: title, selected: selected, height: 36, pin: pin, action: action) }
+}
+
+/// Comunidad · un solo feed (13 Dic 2026): dos columnas con alturas distintas,
+/// como Pinterest. Cada foto lleva su ciudad (salvo con filtro de ciudad),
+/// autor y me gusta.
+struct CommunityMasonry: View {
+    let items: [APIJourney]
+    var showsCity = true
+    let onOpen: (APIJourney) -> Void
+
+    /// Alturas que se alternan para que las columnas no queden parejas.
+    private static let ratios: [CGFloat] = [4.0/3.0, 1, 5.0/4.0, 1, 4.0/3.0, 5.0/4.0]
+
+    /// Ancho de cada una de las dos columnas.
+    static var columnWidth: CGFloat { (UIScreen.main.bounds.width - Spacing.edge * 2 - 12) / 2 }
+
+    /// Reparte al más corto, como una columna CSS. El esqueleto usa el mismo reparto.
+    static func columns<T>(_ items: [T], width: CGFloat) -> (left: [(T, CGFloat)], right: [(T, CGFloat)]) {
+        var left: [(T, CGFloat)] = [], right: [(T, CGFloat)] = []
+        var lh: CGFloat = 0, rh: CGFloat = 0
+        for (i, j) in items.enumerated() {
+            let h = width * ratios[i % ratios.count]
+            if lh <= rh { left.append((j, h)); lh += h + 50 } else { right.append((j, h)); rh += h + 50 }
+        }
+        return (left, right)
+    }
+
+    var body: some View {
+        let width = Self.columnWidth
+        let (left, right) = Self.columns(items, width: width)
+        return HStack(alignment: .top, spacing: 12) {
+            column(left, width: width)
+            column(right, width: width)
+        }
+        .padding(.horizontal, Spacing.edge)
+    }
+
+    private func column(_ list: [(APIJourney, CGFloat)], width: CGFloat) -> some View {
+        LazyVStack(alignment: .leading, spacing: 14) {
+            ForEach(list, id: \.0.id) { j, h in
+                MasonryTile(journey: j, width: width, height: h, showsCity: showsCity) { onOpen(j) }
+            }
+        }
+        .frame(width: width)
+    }
+}
+
+private struct MasonryTile: View {
+    let journey: APIJourney
+    let width: CGFloat
+    let height: CGFloat
+    let showsCity: Bool
+    let onOpen: () -> Void
+
+    private var cover: String? { journey.pageThumbs?.first ?? journey.coverUrl ?? journey.destination?.coverUrl }
+    private var city: String { journey.destination?.name ?? journey.place?.name ?? "" }
+    private var author: String { (journey.users?.fullName ?? "Viajero").capitalized }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Foto limpia, sin etiqueta encima (tablero refinado, 13 Dic 2026).
+            Button { Haptic.light(); onOpen() } label: {
+                TripCoverImage(urlString: cover, place: city, trim: false)
+                    .frame(width: width, height: height)
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+            }
+            .buttonStyle(.pressable)
+            .accessibilityLabel("Publicación de \(author)\(city.isEmpty ? "" : " en \(city)")")
+            HStack(spacing: 7) {
+                authorBlock
+                if let n = journey.likesCount, n > 0 {
+                    HStack(spacing: 2) {
+                        Image(systemName: "heart").font(.system(size: 11, weight: .semibold))
+                        Text("\(n)").font(.system(size: 12))
+                    }
+                    .foregroundStyle(Color.inkMuted)
+                    .accessibilityLabel("\(n) me gusta")
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+    }
+
+    /// Autor y, debajo en gris con un pin pequeño, la ciudad. Abre el perfil.
+    @ViewBuilder private var authorBlock: some View {
+        let row = HStack(spacing: 7) {
+            Circle().fill(Color.terracotta).frame(width: 26, height: 26)
+                .overlay {
+                    CachedImage(urlString: journey.users?.avatarUrl) { img in
+                        img.resizable().scaledToFill().frame(width: 26, height: 26).clipShape(Circle())
+                    } placeholder: {
+                        Text(String(author.prefix(1))).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                    }
+                }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(author).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Color.verde900).lineLimit(1)
+                if showsCity && !city.isEmpty {
+                    HStack(spacing: 3) {
+                        LocationPin(size: 9, color: Color.inkMuted)
+                        Text(city).font(.system(size: 11.5)).foregroundStyle(Color.inkMuted).lineLimit(1)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        if let id = journey.users?.id {
+            NavigationLink(value: TravelerProfileRoute(travelerId: id, name: journey.users?.fullName,
+                                                       avatarUrl: journey.users?.avatarUrl)) { row }
+                .buttonStyle(.plain)
+                .accessibilityHint("Abre el perfil")
+        } else {
+            row
+        }
+    }
 }

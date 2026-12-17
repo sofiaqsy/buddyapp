@@ -78,18 +78,7 @@ struct YoGuardadosSection: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 20) {
-            ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                FilterPill(title: "Todo", selected: filter == "todo") { filter = "todo" }
-                FilterPill(title: "Lugares · \(store.places.count)", selected: filter == "lugares") { filter = "lugares" }
-                FilterPill(title: "Productos · \(products.items.count)", selected: filter == "productos") { filter = "productos" }
-                // Las publicaciones guardadas también suman en «Guardados · N» (Keyla, 2 Dic 2026).
-                if !store.trips.isEmpty {
-                    FilterPill(title: "Publicaciones · \(store.trips.count)", selected: filter == "publicaciones") { filter = "publicaciones" }
-                }
-            }
-            .padding(.horizontal, Spacing.edge)
-            }
+            // Sin filtros Lugares · Productos · Publicaciones (Keyla, 13 Dic 2026): se ve todo.
 
             // Sin mapa en Guardados (Keyla, 1 Dic 2026).
 

@@ -158,6 +158,10 @@ enum FincasAuth {
         let status: String
         let businesses: [Business]?
         let businessName: String?
+        /// Con negocios ya aprobados: lo que además espera respuesta («business» o «join»).
+        var pending: [Pending]? = nil
+
+        struct Pending: Decodable { let kind: String?; let businessName: String? }
     }
 
     enum FincasError: LocalizedError {
@@ -252,6 +256,7 @@ enum FincasAuth {
         req.httpBody = Data("{}".utf8)
         let (data, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 { throw FincasError.signIn("Tu sesión venció. Vuelve a entrar con tu cuenta.") }
         guard code == 200 else { throw FincasError.server("El servidor respondió \(code). Intenta de nuevo.") }
         return try JSONDecoder().decode(SessionAnswer.self, from: data)
     }
@@ -322,9 +327,9 @@ extension FincasAuth {
 }
 
 // MARK: – Products API de fincas (dueños y staff), ver buddy-architect/fincas-products-api.md
-struct FincasProduct: Decodable, Identifiable, Hashable {
-    struct Photo: Decodable, Hashable { let id: String; let url: String }
-    struct Presentation: Decodable, Identifiable, Hashable {
+struct FincasProduct: Codable, Identifiable, Hashable {
+    struct Photo: Codable, Hashable { let id: String; let url: String }
+    struct Presentation: Codable, Identifiable, Hashable {
         let id: String
         let packSize: Double?
         let unit: String?
@@ -337,6 +342,8 @@ struct FincasProduct: Decodable, Identifiable, Hashable {
         var label: String {
             // Servicio: "por noche" (sin el 1) (Keyla, 29 Nov 2026).
             if let u = unit, u.hasPrefix("por "), packSize == nil || packSize == 1 { return u }
+            // Paquete con asientos: «por grupo de 4» (Keyla, 12 Dic 2026).
+            if unit == "por grupo", let n = packSize, n > 1 { return "por grupo de \(Int(n))" }
             let size = packSize.map { $0.truncatingRemainder(dividingBy: 1) == 0 ? String(Int($0)) : String($0) } ?? ""
             // "12 unidades", no "12 unidad".
             let u = (unit == "unidad" && (packSize ?? 1) != 1) ? "unidades" : (unit ?? "")

@@ -98,7 +98,6 @@ struct InicioView: View {
     @State private var pioneerConfirmation: String? = nil   // banner tras auto-crear request en lugar sin buddies
     /// Chat abierto desde la card "Tu buddy asignado" (paridad con Android).
     @State private var homeChatTarget: ChatStore.ConnectionItem? = nil
-    @State private var showPublishSuccessToast = false
     @State private var isLoadingData = true
     /// Con -forceSkeleton en los argumentos, el esqueleto se queda a la vista.
     /// Sin esto dura unas decenas de milisegundos (los spots vienen de cache),
@@ -253,7 +252,6 @@ struct InicioView: View {
                 }
             }
         }
-        .toast(isPresented: $showPublishSuccessToast, message: "¡Historia publicada!")
         // El Home siguiendo al viajero tiene que NOTARSE. Sin este aviso el
         // contenido se reemplaza solo y se lee como un fallo de carga.
         .toast(isPresented: $showLocationChangeToast, message: locationChangeMessage ?? "")
@@ -480,23 +478,14 @@ struct InicioView: View {
 
     // MARK: – Contexto de ubicación
 
-    /// Muestra "ESTÁS EN {ciudad}" si hay ubicación; si no, ofrece activarla.
-    /// Si la ubicación YA está concedida pero el usuario no está cerca de ningún
-    /// destino conocido, no mostramos nada (el botón sería engañoso: ya está activa).
+    /// Solo sin permiso de ubicación: «Activa tu ubicación…». La ciudad («Estás en …»)
+    /// vive únicamente en la píldora junto al logo (Keyla, 5 Dic 2026). Lee el estado
+    /// que ya existe: no pide ubicación ni consulta nada nuevo.
     @ViewBuilder
     private var locationContext: some View {
         let authorized = locationService.authorizationStatus == .authorizedWhenInUse ||
                          locationService.authorizationStatus == .authorizedAlways
-        let displayCity = resolvedLocation?.destinationName ?? locationService.currentCity
-        if let city = displayCity {
-            HStack(spacing: 5) {
-                LocationPin(size: 13)
-                    .font(.system(size: 11, weight: .semibold))
-                Text("Estás en \(city)")
-                    .font(BT.caption1.weight(.semibold))
-            }
-            .foregroundStyle(Color.brand)
-        } else if !authorized {
+        if !authorized {
             Button {
                 Haptic.light()
                 switch locationService.authorizationStatus {
@@ -758,7 +747,6 @@ struct InicioView: View {
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .journeyPublished)) { _ in
                     Task { await loadData(force: true, reason: "publicado") }
-                    showPublishSuccessToast = true
                     UIAccessibility.post(notification: .announcement, argument: "Historia publicada")
                 }
                 // Sin toast: acá no se publicó nada, solo cambió el contenido
@@ -833,7 +821,9 @@ struct InicioView: View {
                 }
 
                 Group {
-                    if mostrandoEsqueleto {
+                    // El esqueleto viejo (cajas grises del Inicio anterior) ya no se usa:
+                    // Inicio trae su propia portada oscura mientras carga (13 Dic 2026).
+                    if mostrandoEsqueleto && false {
                         // Real components, statically redacted — not a hand-built fake
                         // screen. (Tried .shimmer() on top of the white card surfaces —
                         // its .plusLighter blend mode blew the whole thing out to solid
@@ -860,7 +850,7 @@ struct InicioView: View {
                     }
                 }
                 .padding(.horizontal, Spacing.edge)
-                .padding(.top, mostrandoEsqueleto ? Spacing.md : 0)
+                .padding(.top, 0)
                 // El composer ocupa el alto libre: dentro, el carrusel es lo
                 // único elástico, así que el sobrante va a la foto y el botón
                 // se queda donde debe.
@@ -977,6 +967,9 @@ struct InicioView: View {
     /// verde (Keyla, 24 Nov 2026). También cubre el arranque en frío.
     @SavedSetting("inicio.lastHeroUrl") private var lastHeroUrl = ""
     @SavedSetting("inicio.lastHeroName") private var lastHeroName = ""
+    /// Último lema mostrado: al abrir la app ya está, así la tarjeta no salta cuando
+    /// llega del servidor (Keyla, 5 Dic 2026).
+    @SavedSetting("inicio.lastHeroSlogan") private var lastHeroSlogan = ""
     private var heroMemoryKey: String { (freshHeroUrl ?? "") + "|" + (resolvedLocation?.destinationName ?? "") }
     private func rememberHero() {
         if let url = freshHeroUrl { lastHeroUrl = url }
@@ -1000,6 +993,7 @@ struct InicioView: View {
         guard let id = heroDestinationId, heroDestination?.id != id else { return }
         if let dest = try? await APIClient.shared.fetchDestination(id: id) {
             heroDestination = dest
+            lastHeroSlogan = dest.slogan ?? ""
         }
     }
 
@@ -1020,7 +1014,7 @@ struct InicioView: View {
             onOpenCategory: { navPath.append(HomeCategoryRoute(name: $0)) },
             onOpenProduct: { navPath.append(ProductDetailRoute(card: $0.card, product: $0.product, presId: $0.pres?.id)) },
             heroImageUrl: heroImageUrl,
-            heroSlogan: heroDestination?.slogan
+            heroSlogan: heroDestination?.slogan ?? (lastHeroSlogan.isEmpty ? nil : lastHeroSlogan)
         )
         .padding(.horizontal, -Spacing.edge)
         .task(id: heroDestinationId) { await loadHeroCover() }
@@ -3343,6 +3337,8 @@ struct HomeCategoryRoute: Hashable {
 /// factuales, una fila por categoría SOLO con 3 o más lugares (las chicas se
 /// juntan en "Más para descubrir"), rotación neutral dentro de cada fila.
 struct HomeRowsView: View {
+    /// «Así funciona» se ve hasta que la persona la cierra (Keyla, 12 Dic 2026).
+    @SavedSetting("inicio.firstVisitSeen") private var firstVisitSeen = false
     let cards: [APIPlaceCard]
     let placeName: String?
     let reshuffleToken: Int
@@ -3370,6 +3366,11 @@ struct HomeRowsView: View {
     /// Fila "Productos locales" (Keyla, 23 Nov 2026): una tarjeta por
     /// presentación de los negocios de la zona, como en su panel.
     @State private var localProducts: [LocalProductTile] = []
+    /// Cuántas vueltas del feed «Descubre un poco más» ya se mostraron.
+    @State private var heroPhoto: String?
+    @State private var touristChecked = false
+    @State private var feedPages = 1
+    /// Nombre para «Hola, …» en la cabecera.
     /// Fila "Servicios locales" (Keyla, 28 Nov 2026): lo que ofrecen transporte,
     /// guías, centros recreativos y hospedaje, aparte de los productos.
     @State private var localServices: [LocalProductTile] = []
@@ -3378,7 +3379,9 @@ struct HomeRowsView: View {
     @FocusState private var searchFocused: Bool
     /// Cuánto subió la portada. Cuando la foto ya pasó, una franja tapa la
     /// zona de la hora para que el contenido no se lea debajo de ella.
-    @State private var heroScroll: CGFloat = 0
+    // Solo si la portada ya pasó bajo la hora. Antes se guardaba la posición en cada
+    // cuadro y todo Inicio se redibujaba al hacer scroll: se sentía trabado (Keyla, 14 Dic 2026).
+    @State private var pastHero = false
 
     /// Herramientas de BuddyApp (buddies, QR, recuerdos) que Villa Rica V1 no
     /// muestra. Un solo interruptor para volver a encenderlas.
@@ -3413,7 +3416,9 @@ struct HomeRowsView: View {
     /// Salen de la guía del destino (todos los lugares curados), no del feed:
     /// el feed solo trae lugares con fotos de viajeros y las cataratas no
     /// tienen. Respaldo: los del feed con esas categorías.
-    @State private var guideTourist: [APIPlaceCard] = []
+    /// Arranca con los lugares de la última vez: la portada sale con foto al
+    /// instante, sin el bloque verde mientras llega la red (Keyla, 13 Dic 2026).
+    @State private var guideTourist: [APIPlaceCard] = HeroPlacesCache.load()
     /// Negocios que activaron «Lugar turístico» (Keyla, 3 Dic 2026): también salen en esta fila.
     @State private var touristBusinessIds: [String: String] = [:]
     private var touristPlaces: [APIPlaceCard] {
@@ -3441,6 +3446,7 @@ struct HomeRowsView: View {
                                     coverAuthorName: nil, coverAuthorAvatarUrl: nil, category: p.categoryName,
                                     photoCount: p.coverUrl == nil ? 0 : 1, isNew: false, buddyCount: 0, buddies: [])
             }
+        HeroPlacesCache.save(guideTourist)
     }
 
     static func categoryName(_ card: APIPlaceCard) -> String {
@@ -3526,7 +3532,24 @@ struct HomeRowsView: View {
             for id in prefetchKey.split(separator: ",") { RouteStore.prefetch(destinationId: String(id)) }
         }
         .task(id: localProductsKey) { await loadLocalProducts() }
-        .task(id: touristDestinationId) { if let id = touristDestinationId { await loadTouristPlaces(destinationId: id) } }
+        .task(id: touristDestinationId) {
+            if let id = touristDestinationId { await loadTouristPlaces(destinationId: id) }
+            // Ya se sabe si hay lugares para la portada (evita el salto al abrir, 13 Dic 2026).
+            if touristDestinationId != nil { touristChecked = true }
+            // Fichas de la portada listas de antemano: la primera vez se abren al
+            // instante, sin el esqueleto de carga (Keyla, 13 Dic 2026).
+            for c in touristPlaces.prefix(6) { await TouristPlaceView.prefetch(c) }
+        }
+        // Sin destino turístico (otra ciudad): la cabecera de siempre.
+        // Se espera un poco: los primeros negocios pueden llegar sin destino y la
+        // cabecera corta aparecía un instante antes de la portada (prueba 13 Dic 2026).
+        .onChange(of: local.count) { _, n in
+            guard n > 0, touristDestinationId == nil else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                if touristDestinationId == nil { touristChecked = true }
+            }
+        }
         .task(id: touristDestinationId) { touristBusinessIds = await APIClient.shared.fetchTouristBusinesses() }
     }
 
@@ -3547,13 +3570,26 @@ struct HomeRowsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     // Encabezado verde del rediseño (Keyla, 1 Dic 2026): sin foto de portada.
-                    HomeHeader(topInset: geo.safeAreaInsets.top,
-                               placeName: showingMyCity ? (cityResolver.city ?? "Tu ubicación") : (placeName ?? "Villa Rica"),
-                               slogan: showingMyCity ? nil : heroSlogan, locationLabel: locationLabel,
-                               onTapLocation: tapLocationPill,
-                               destinationOptions: destinationOptions) { searchField }
+                    Group {
+                        // Prueba Océano (Keyla, 13 Dic 2026): los lugares turísticos son la cabecera.
+                        // Mientras carga se muestra la portada vacía (mismo alto) para que la
+                        // página no salte de la cabecera antigua a la nueva (prueba 13 Dic 2026).
+                        if showsTouristCard {
+                            // Cabecera clara: los lugares turísticos bajan a su propia
+                            // sección, después de las categorías («Cabecera clara B», 14 Dic 2026).
+                            LightHomeHeader(locationLabel: locationLabel, onTapLocation: tapLocationPill,
+                                            destinationOptions: destinationOptions) { searchField }
+                                .padding(.bottom, -8)  // 16 pt hasta las categorías (diseño 14 Dic 2026)
+                        } else {
+                            HomeHeader(topInset: 0, bleed: geo.safeAreaInsets.top,
+                                       placeName: showingMyCity ? (cityResolver.city ?? "Tu ubicación") : (placeName ?? "Villa Rica"),
+                                       slogan: showingMyCity ? nil : heroSlogan, locationLabel: locationLabel,
+                                       onTapLocation: tapLocationPill,
+                                       destinationOptions: destinationOptions) { searchField }
+                        }
+                    }
                         // Al subir, una franja tapa la hora para que el contenido no se lea debajo.
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { heroScroll = $0 }
+                        .onGeometryChange(for: Bool.self) { $0.frame(in: .global).minY < -140 } action: { pastHero = $0 }
                         .id("inicioTop")
 
                     if !query.isEmpty {
@@ -3576,14 +3612,15 @@ struct HomeRowsView: View {
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
             .refreshable { await pullToRefresh() }
-            // La foto llega hasta arriba (detrás de la hora y la isla).
-            .ignoresSafeArea(edges: .top)
+            // La foto llega hasta arriba (detrás de la hora) dibujándose fuera del
+            // ScrollView; la página misma queda bajo la hora, y la recarga no salta.
+            .scrollClipDisabled()
             .overlay(alignment: .top) {
-                Color.canvas
+                Color.oceanoFondo
                     .frame(height: geo.safeAreaInsets.top)
                     .ignoresSafeArea(edges: .top)
-                    .opacity(heroScroll < -200 ? 1 : 0)
-                    .animation(.easeOut(duration: 0.15), value: heroScroll < -200)
+                    .opacity(pastHero ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.25), value: pastHero)
                     .allowsHitTesting(false)
             }
             // El área segura que reserva ContentView para la barra flotante no
@@ -3605,25 +3642,40 @@ struct HomeRowsView: View {
             }
           }
         }
-        .background(Color.canvas)
-        .fullScreenCover(isPresented: $showBuscar) {
+        .background(Color.oceanoFondo)
+        // Hora en blanco sobre la foto; en oscuro al bajar o al salir de Inicio (Keyla, 13 Dic 2026).
+        .onAppear { setLightStatusBar(false) }  // cabecera clara: la hora siempre en oscuro
+        // Al abrir Buscar o una lista, la hora pasa a oscura DESPUÉS de que entra la
+        // pantalla: cambiarla en el mismo instante dejaba un cuadro blanco (prueba 13 Dic 2026).
+        .onChange(of: showBuscar || listado != nil) { _, open in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                setLightStatusBar(false)
+            }
+        }
+        // Entra y sale como una ventana, no desde abajo (Keyla, 5 Dic 2026).
+        .slideCover(isPresented: $showBuscar) {
             BuscarView(categories: shortcutItems, touristPlaces: touristPlaces, businesses: local,
                        products: localProducts + localServices,
                        onOpenCategory: { openListado($0) }, onOpenPlace: onOpenPlace,
                        onOpenProduct: { t in
                            openTile(t)
-                       })
+                       },
+                       scope: buscarScope, allPlaces: allPlaces)
         }
         .background {
             // Segunda pantalla completa en otra vista (SwiftUI no deja dos en la misma).
-            Color.clear.fullScreenCover(item: $listado) { route in
+            // Entra y sale como una ventana (Keyla, 5 Dic 2026).
+            Color.clear.slideCover(item: $listado) { route in
                 ListadoView(route: route,
                             places: route.title == "Negocios" && route.category == nil ? local : allPlaces,
                             onOpenPlace: onOpenPlace,
-                            onOpenSearch: {
-                                listado = nil
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showBuscar = true }
-                            })
+                            onOpenSearch: { cat in
+                                buscarScope = cat
+                                presentSlide { listado = nil }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { presentSlide { showBuscar = true } }
+                            },
+                            // El lugar entra encima de la lista, como desde Buscar (13 Dic 2026).
+                            opensOnTop: true)
             }
         }
     }
@@ -3688,26 +3740,25 @@ struct HomeRowsView: View {
                 .offset(y: 26)
         }
         .frame(width: width)
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
-            heroScroll = y
-        }
+        .onGeometryChange(for: Bool.self) { $0.frame(in: .global).minY < -140 } action: { pastHero = $0 }
         .padding(.bottom, 26)
     }
 
     /// El buscador de Inicio abre la pantalla Buscar (rediseño, Keyla 1 Dic 2026).
     private var searchField: some View {
-        Button { showBuscar = true } label: {
-            HStack(spacing: 10) {
+        Button { buscarScope = nil; presentSlide { showBuscar = true } } label: {
+            HStack(spacing: 12) {
+                // Una sola lupa: la del botón (diseño «Después»).
                 Text("¿Qué quieres descubrir?")
                     .font(BT.body)
                     .foregroundStyle(Color.inkFaint)
                 Spacer(minLength: 0)
-                BuddyIcon(name: .buscar, size: 20, color: .white, duotone: false)
+                BuddyIcon(name: .buscar, size: 18, color: .white, duotone: false)
                     .frame(width: 44, height: 44)
-                    .background(Color.verde900, in: Circle())
+                    .background(Color.verde700, in: Circle())
             }
-            .padding(.leading, 22).padding(.trailing, 6)
-            .frame(height: 56)
+            .padding(.leading, 20).padding(.trailing, 6)
+            .frame(height: 56)  // versión final
             .background(Color.surface, in: Capsule())
             .contentShape(Capsule())
             .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
@@ -3797,21 +3848,37 @@ struct HomeRowsView: View {
     private var localProductsKey: String { local.prefix(20).map(\.id).joined(separator: ",") + "#\(reshuffleToken)" }
 
     /// Lee los productos de los lugares de la zona (máx. 20 lugares, en paralelo).
-    /// Los lugares sin negocio responden vacío. Un error deja la fila oculta.
+    /// Los lugares sin negocio responden vacío. Si uno falla, se usan
+    /// sus últimos productos guardados en el teléfono.
     private func loadLocalProducts() async {
         let spots = Array(local.prefix(20))
         guard !spots.isEmpty else { localProducts = []; localServices = []; return }
-        let pages = await withTaskGroup(of: (APIPlaceCard, [FincasProduct]).self) { group in
+        // Los últimos productos guardados: se ven al instante, y se quedan si el servidor
+        // de productos falla, en vez de esconder la sección (Keyla, 15 Dic 2026).
+        let saved = LocalProductsCache.load()
+        if localProducts.isEmpty && localServices.isEmpty {
+            showProducts(spots, items: LocalProductsCache.merged(saved, fresh: [:]))
+        }
+        // nil = falló; lista vacía = el negocio no tiene productos.
+        let fresh = await withTaskGroup(of: (String, [FincasProduct]?).self) { group in
             for c in spots {
                 group.addTask {
-                    let items = (try? await APIClient.shared.fetchSpotProducts(spotId: c.id.lowercased()))?.items ?? []
-                    return (c, items)
+                    let id = c.id.lowercased()
+                    return (id, try? await APIClient.shared.fetchSpotProducts(spotId: id).items)
                 }
             }
-            var out: [String: (APIPlaceCard, [FincasProduct])] = [:]
-            for await r in group { out[r.0.id] = r }
+            var out: [String: [FincasProduct]] = [:]
+            for await (id, items) in group { if let items { out[id] = items } }
             return out
         }
+        guard !Task.isCancelled else { return }
+        LocalProductsCache.save(LocalProductsCache.updated(saved, fresh: fresh))
+        showProducts(spots, items: LocalProductsCache.merged(saved, fresh: fresh))
+    }
+
+    private func showProducts(_ spots: [APIPlaceCard], items: [String: [FincasProduct]]) {
+        var pages: [String: (APIPlaceCard, [FincasProduct])] = [:]
+        for c in spots { pages[c.id] = (c, items[c.id.lowercased()] ?? []) }
         localProducts = interleaved(spots, pages: pages) { !Self.isServiceCategory($0.category) }
         localServices = interleaved(spots, pages: pages) { Self.isServiceCategory($0.category) }
     }
@@ -3868,6 +3935,8 @@ struct HomeRowsView: View {
 
     @ObservedObject private var cityResolver = UserCityResolver.shared
     @State private var showBuscar = false
+    /// Categoría desde la que se abrió Buscar (Listado); nil = toda la zona.
+    @State private var buscarScope: String?
     @State private var listado: ListadoRoute? = nil
 
     /// Todos los lugares de la zona sin repetir (turísticos primero).
@@ -3880,9 +3949,9 @@ struct HomeRowsView: View {
     /// Todo lo que lista lugares abre el mismo Listado (Keyla, 1 Dic 2026).
     private func openListado(_ category: String?) {
         if category == Self.nearbyRoute || category == nil {
-            listado = ListadoRoute(title: "Negocios", subtitle: "Fincas, tostadurías y tiendas que puedes visitar.")
+            presentSlide { listado = ListadoRoute(title: "Negocios", subtitle: "Fincas, tostadurías y tiendas que puedes visitar.") }
         } else {
-            listado = ListadoRoute(title: category!, subtitle: "Lugares de Villa Rica", category: category)
+            presentSlide { listado = ListadoRoute(title: category!, subtitle: "Lugares de Villa Rica", category: category) }
         }
     }
     @State private var serviceFilter: String? = nil
@@ -3913,10 +3982,33 @@ struct HomeRowsView: View {
 
     private func tapLocationPill() {
         // Sin ubicación: pedirla. Con ubicación: el Inicio ya es de Villa Rica.
-        if LocationService.current?.userLocation == nil { LocationService.current?.requestPermission() }
+        guard let loc = LocationService.current, loc.userLocation == nil else { return }
+        switch loc.authorizationStatus {
+        case .denied, .restricted:
+            // Ya dijo que no: el sistema no vuelve a preguntar, así que se abren los Ajustes
+            // de Buddy para activarla (Keyla, 13 Dic 2026: «Activa tu ubicación» no hacía nada).
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        case .authorizedWhenInUse, .authorizedAlways:
+            loc.startTracking()
+        default:
+            loc.requestPermission()
+        }
     }
 
     /// Accesos por categoría: solo categorías que tienen lugares, en el orden del diseño.
+    @SavedSetting("inicio.lastShortcuts") private var lastShortcuts = ""
+    private var savedShortcuts: [(name: String, icon: BuddyIconName)] {
+        lastShortcuts.split(separator: ";").compactMap { pair in
+            let p = pair.split(separator: "|", maxSplits: 1).map(String.init)
+            guard p.count == 2, let ic = BuddyIconName(rawValue: p[1]) else { return nil }
+            return (name: p[0], icon: ic)
+        }
+    }
+    private func saveShortcuts(_ items: [(name: String, icon: BuddyIconName)]) {
+        let v = items.map { "\($0.name)|\($0.icon.rawValue)" }.joined(separator: ";")
+        if !v.isEmpty, v != lastShortcuts { lastShortcuts = v }
+    }
+
     private var shortcutItems: [(name: String, icon: BuddyIconName)] {
         let order: [BuddyIconName] = [.miradores, .cataratas, .fincas, .tostadurias, .cafeterias, .hospedaje,
                                       .naturaleza, .restaurantes, .productos, .artesania, .transporte, .eventos]
@@ -3934,54 +4026,148 @@ struct HomeRowsView: View {
         return out
     }
 
-    @ViewBuilder private var redesignedSections: some View {
-        let nearbyIds = Set(nearby.map(\.id))
-        let more = rotated(local.filter { !nearbyIds.contains($0.id) })
-        let shortcuts = shortcutItems
-        if !shortcuts.isEmpty {
-            CategoryShortcutRow(items: shortcuts) { openListado($0) }
-                .id(reshuffleToken)
-        }
-        if !touristPlaces.isEmpty {
-            VStack(alignment: .leading, spacing: 14) {
-                HomeSectionHeader(eyebrow: "Visita", title: "Lugares turísticos",
-                                  subtitle: "Cataratas, miradores y naturaleza")
-                ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: 12) {
-                        ForEach(rotated(touristPlaces)) { card in
-                            Button { onOpenPlace(card) } label: { TouristCard(card: card, touristKind: touristBusinessIds[card.id.lowercased()]) }
-                                .buttonStyle(.pressable)
-                        }
-                    }
-                    .padding(.horizontal, Spacing.edge)
+    private func setLightStatusBar(_ light: Bool) {
+        _ = InicioStatusBar.tabWatcher
+        InicioStatusBar.wantsLight = light
+        InicioStatusBar.apply(light && AppRouter.shared.selectedTab == .inicio)
+    }
+
+    private struct FeedEntry { let key: String; let index: Int; let item: DiscoverFeedItem; let ratio: CGFloat }
+
+    /// Una vuelta mezcla negocios, lugares, productos y servicios; al llegar al final
+    /// llega otra vuelta en otro orden, así el feed no se termina.
+    private func discoverFeed(more: [APIPlaceCard]) -> [FeedEntry] {
+        // Todo mezclado y repartido parejo: nunca varios productos o lugares seguidos
+        // (Keyla, 13 Dic 2026).
+        func mixed(_ groups: [[DiscoverFeedItem]]) -> [DiscoverFeedItem] {
+            let total = groups.reduce(0) { $0 + $1.count }
+            var used = groups.map { _ in 0 }
+            var out: [DiscoverFeedItem] = []
+            for _ in 0..<total {
+                // El grupo más atrasado respecto a su parte justa va primero.
+                var best = -1; var bestLag = -Double.infinity
+                for (g, items) in groups.enumerated() where used[g] < items.count {
+                    let lag = Double(out.count + 1) * Double(items.count) / Double(total) - Double(used[g])
+                    if lag > bestLag { bestLag = lag; best = g }
                 }
-                .scrollIndicators(.hidden)
-                // Tocar Inicio otra vez vuelve la fila a su inicio (Keyla, 4 Dic 2026).
-                .id(reshuffleToken)
+                out.append(groups[best][used[best]]); used[best] += 1
+            }
+            return out
+        }
+        let groups: [[DiscoverFeedItem]] = [more.map { .place($0, tourist: false) },
+                                            touristPlaces.map { .place($0, tourist: true) },
+                                            localProducts.map { .tile($0) },
+                                            localServices.map { .tile($0) }]
+        var base = mixed(groups)
+        guard !base.isEmpty else { return [] }
+        let ratios: [CGFloat] = [3/4, 4/5, 1, 1, 4/5, 3/4]
+        var out: [FeedEntry] = []
+        for page in 0..<feedPages {
+            // Orden fijo por vuelta (semilla = número de vuelta): antes se barajaba en cada
+            // redibujo y las fotos de abajo cambiaban mientras se deslizaba (Keyla, 13 Dic 2026).
+            if page > 0 {
+                var rng = SeededRNG(seed: UInt64(page) &* 0x9E3779B97F4A7C15)
+                base = mixed(groups.map { $0.shuffled(using: &rng) })
+            }
+            for (i, it) in base.enumerated() {
+                let idx = out.count
+                let id: String
+                switch it { case .place(let c, _): id = c.id; case .tile(let t): id = t.id }
+                out.append(FeedEntry(key: "\(page)-\(i)-\(id)", index: idx, item: it, ratio: ratios[idx % ratios.count]))
             }
         }
+        return out
+    }
+
+    private func discoverColumns(_ feed: [FeedEntry]) -> [[FeedEntry]] {
+        var cols: [[FeedEntry]] = [[], []]; var h: [CGFloat] = [0, 0]
+        for e in feed { let c = h[0] <= h[1] ? 0 : 1; cols[c].append(e); h[c] += 1 / e.ratio + 0.25 }
+        return cols
+    }
+
+    private func openFeed(_ item: DiscoverFeedItem) {
+        switch item {
+        case .place(let c, _): onOpenPlace(c)
+        case .tile(let t): openTile(t)
+        }
+    }
+
+    /// La sección «Lugares turísticos» (y la cabecera clara) se muestran mientras cargan
+    /// y cuando hay lugares; si no, queda la cabecera verde de la ciudad.
+    private var showsTouristCard: Bool { !touristPlaces.isEmpty || (!touristChecked && !showingMyCity) }
+
+    @ViewBuilder private var redesignedSections: some View {
+        // Negocios muestra 4 de los cercanos, en orden que rota; los otros cercanos
+        // pasan a «Descubre más negocios», que también rota (Keyla, 9 Dic 2026).
+        let shownNearby = Array(rotated(nearby).prefix(4))
+        let nearbyIds = Set(shownNearby.map(\.id))
+        let more = rotated(local.filter { !nearbyIds.contains($0.id) })
+        let shortcuts = shortcutItems
+        if !firstVisitSeen {
+            FirstVisitCard { withAnimation(.easeOut(duration: 0.25)) { firstVisitSeen = true } }
+                .transition(.opacity)
+        }
+        if !touristChecked, !savedShortcuts.isEmpty {
+            // La fila de la última vez, con sus íconos, mientras llega la red (Keyla, 13 Dic 2026).
+            CategoryShortcutRow(items: savedShortcuts) { openListado($0) }
+                .padding(.bottom, -26)
+        } else if !touristChecked {
+            // Mientras llegan los lugares turísticos: la fila en gris, del mismo alto.
+            // Antes salía sin Miradores y luego todo se corría (prueba 13 Dic 2026).
+            CategoryShortcutRow(items: [("Miradores", .miradores), ("Fincas", .fincas), ("Tostadurías", .tostadurias),
+                                        ("Cafeterías", .cafeterias), ("Naturaleza", .naturaleza)]) { _ in }
+                .redacted(reason: .placeholder)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .padding(.bottom, -26)
+        } else if !shortcuts.isEmpty {
+            // Mismas medidas que la versión original (Keyla, 13 Dic 2026).
+            CategoryShortcutRow(items: shortcuts) { openListado($0) }
+                .id(reshuffleToken)
+                .onAppear { saveShortcuts(shortcuts) }
+                .onChange(of: shortcuts.map(\.name)) { _, _ in saveShortcuts(shortcuts) }
+                .padding(.bottom, -26)  // 32 pt hasta «VISITA» (Inicio · Versión final)
+        }
+        if showsTouristCard {
+            VStack(alignment: .leading, spacing: 14) {
+                // El título va fuera de la foto, como «Negocios» (Keyla, 15 Dic 2026).
+                HomeSectionHeader(eyebrow: "Descubre", title: "Lugares turísticos",
+                                  subtitle: "Miradores, cataratas, plazas y más")
+                TouristHero(inCard: true, places: rotated(touristPlaces), kinds: touristBusinessIds,
+                            locationLabel: locationLabel, onTapLocation: tapLocationPill,
+                            onOpen: { onOpenPlace($0) }, onPhoto: { heroPhoto = $0 })
+                    .id(reshuffleToken)
+            }
+            .padding(.top, 22)  // 20 pt bajo las categorías, que tienen -26 abajo (diseño 14 Dic 2026)
+        }
         // Hoja blanca: negocios, servicios y más para descubrir.
-        VStack(alignment: .leading, spacing: 36) {
+        VStack(alignment: .leading, spacing: 28) {  // 28 entre secciones (diseño 14 Dic 2026)
             if !nearby.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
                     HomeSectionHeader(eyebrow: "Visita", title: "Negocios",
-                                      subtitle: centeredOnUser ? "Fincas, tostadurías y tiendas cerca de ti"
-                                                                : "Fincas, tostadurías y tiendas que puedes visitar",
+                                      subtitle: "Fincas, tostadurías y tiendas",
                                       onSeeAll: { openListado(Self.nearbyRoute) })
                         .id("inicioNegocios")
-                    VStack(spacing: 10) {
-                        ForEach(nearby.prefix(4)) { card in
-                            Button { onOpenPlace(card) } label: { BusinessRow(card: card) }
-                                .buttonStyle(.pressable)
+                    // Carrusel de tarjetas (Keyla, 12 Dic 2026), antes una lista.
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: 12) {
+                            // Orden que rota en cada toque de Inicio, como las otras filas:
+                            // ningún negocio va siempre primero (Keyla, 9 Dic 2026).
+                            ForEach(shownNearby) { card in
+                                Button { onOpenPlace(card) } label: { DiscoverGridCard(card: card, boxed: true).frame(width: 176) }
+                                    .buttonStyle(.pressable)
+                            }
                         }
+                        .padding(.horizontal, Spacing.edge)
                     }
-                    .padding(.horizontal, Spacing.edge)
+                    .scrollIndicators(.hidden)
+                    .id(reshuffleToken)
                 }
             }
             if !localServices.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
                     HomeSectionHeader(eyebrow: "Contrata", title: "Servicios locales",
-                                      subtitle: "Transporte, guías, mecánica, traductores y más")
+                                      subtitle: "Transporte, guías, mecánica y más")
                     let types = serviceTypes
                     if types.count > 1 {
                         ScrollView(.horizontal) {
@@ -4010,47 +4196,22 @@ struct HomeRowsView: View {
                     .padding(.horizontal, Spacing.edge)
                 }
             }
-            if !more.isEmpty {
-                VStack(alignment: .leading, spacing: 14) {
-                    // Antetítulo que acompaña al título y fila horizontal (Keyla, 1 Dic 2026).
-                    HomeSectionHeader(eyebrow: "También", title: "Descubre más negocios",
-                                      subtitle: "Una selección distinta cada vez")
-                    ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: 12) {
-                            ForEach(more) { card in
-                                Button { onOpenPlace(card) } label: { DiscoverGridCard(card: card).frame(width: 170) }
-                                    .buttonStyle(.pressable)
-                            }
-                        }
-                        .padding(.horizontal, Spacing.edge)
-                    }
-                    .scrollIndicators(.hidden)
-                    .id(reshuffleToken)
-                }
-            }
         }
-        .padding(.top, 32)
-        .padding(.bottom, 40)
+        // 28 pt bajo la tarjeta de lugares turísticos (24 del VStack + 4), o 30 bajo las categorías.
+        .padding(.top, showsTouristCard ? 4 : 32)
+        .padding(.bottom, 0)  // menos aire antes de Productos (Keyla, 13 Dic 2026)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
-        .padding(.top, 16)
         // Productos locales: los productos de los negocios, sobre verde (textos de Keyla, 1 Dic 2026).
         if !localProducts.isEmpty {
+            VStack(alignment: .leading, spacing: 24) {  // más aire entre el título y la foto (Keyla, 15 Dic 2026)
+            // El título va fuera de la foto, como «Lugares turísticos» (Keyla, 15 Dic 2026).
+            HomeSectionHeader(eyebrow: "Compra", title: "Productos locales",
+                              subtitle: "Directo de quien lo produce, a su precio real")
             VStack(alignment: .leading, spacing: 16) {
-                HomeSectionHeader(eyebrow: "Compra", title: "Productos locales",
-                                  subtitle: "Directo de quien lo produce", onDark: true)
-                HStack(spacing: 8) {
-                    ClaimPill(text: "Sin intermediarios")
-                    ClaimPill(text: "Precio local")
-                }
-                .padding(.horizontal, Spacing.edge)
-                Text("Lo compras directo a quien lo cultiva o lo hace, a su precio real.")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Color.verde300)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, Spacing.edge)
                 ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: 12) {
+                    // No es Lazy (máx. 20 tarjetas): así el alto es el de la tarjeta más alta
+                    // y no cambia al deslizar, aunque unos nombres ocupen dos líneas.
+                    HStack(alignment: .top, spacing: 12) {
                         ForEach(localProducts) { t in
                             Button {
                                 openTile(t)
@@ -4060,24 +4221,52 @@ struct HomeRowsView: View {
                             // Sin Guardar en la tarjeta: se guarda desde el detalle (Keyla, 2 Dic 2026).
                         }
                     }
-                    .padding(.horizontal, Spacing.edge)
+                    .scrollTargetLayout()
                 }
+                // Al soltar, una tarjeta queda siempre entera en el margen izquierdo, y la
+                // última en el derecho: ninguna se queda a medias (Keyla, 15 Dic 2026).
+                .contentMargins(.horizontal, Spacing.edge, for: .scrollContent)
+                .scrollTargetBehavior(.viewAligned)
                 .scrollIndicators(.hidden)
                 .id(reshuffleToken)
             }
+            // 32 = el radio de la caja: la tarjeta que asoma no se sale de la curva.
             .padding(.top, 32)
-            .padding(.bottom, 120)   // aire para la barra flotante
+            .padding(.bottom, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.verde900, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
-            // Al estirar hacia arriba al final, debajo sigue el verde y no aparece
-            // el fondo claro (Keyla, 1 Dic 2026).
-            .background(alignment: .bottom) {
-                Color.verde900.frame(height: 1200).offset(y: 1200).allowsHitTesting(false)
+            // Foto de la laguna con velo Océano, caja con esquinas redondeadas (13 Dic 2026).
+            .background {
+                PhotoBackground(imageName: "FondoLaguna", urlString: heroPhoto, top: 0.68, mid: 0.55, bottom: 0.78, midLocation: 0.45, tint: Color(hex: "112A25"))
+                    .clipShape(RoundedRectangle(cornerRadius: 32))
+                    .allowsHitTesting(false)
             }
-            .padding(.top, -28)
-        } else {
-            Color.white.frame(height: 96)
+            }
+            .padding(.top, 6)  // 30 pt antes de Productos (diseño 14 Dic 2026)
         }
+        // «Descubre un poco más»: feed infinito de dos columnas con lugares, negocios,
+        // productos y servicios (Keyla, 13 Dic 2026).
+        let feed = discoverFeed(more: more)
+        if !feed.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                HomeSectionHeader(eyebrow: "Explora", title: "Descubre un poco más",
+                                  subtitle: "Lugares, negocios, productos y servicios")
+                let cols = discoverColumns(feed)
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(0..<2, id: \.self) { c in
+                        LazyVStack(spacing: 16) {
+                            ForEach(cols[c], id: \.key) { e in
+                                Button { openFeed(e.item) } label: { DiscoverFeedTile(item: e.item, ratio: e.ratio) }
+                                    .buttonStyle(.pressable)
+                                    .onAppear { if e.index >= feed.count - 4 && feedPages < 30 { feedPages += 1 } }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, Spacing.edge)
+            }
+            .padding(.top, 6)  // 30 pt antes de Descubre (diseño 14 Dic 2026)
+        }
+        Color.clear.frame(height: 120)
     }
 
     private var productsRow: some View {
@@ -4573,5 +4762,69 @@ struct ViewerFollowButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel(on ? "Siguiendo. Toca para dejar de seguir" : "Seguir")
         .task { if !store.loaded { await store.load() } }
+    }
+}
+
+/// Generador con semilla (SplitMix64): el mismo orden cada vez para la misma semilla.
+struct SeededRNG: RandomNumberGenerator {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+}
+
+
+/// Los lugares de la portada de Inicio guardados en el teléfono, con sus fotos
+/// ya bajadas: al abrir la app se muestran de inmediato (Keyla, 13 Dic 2026).
+enum HeroPlacesCache {
+    private static var file: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("inicio_hero_places.json")
+    }
+    static func load() -> [APIPlaceCard] {
+        guard let d = try? Data(contentsOf: file), let list = try? JSONDecoder().decode([APIPlaceCard].self, from: d) else { return [] }
+        // Las fotos pasan a memoria ya: la primera se dibuja sin esperar al disco.
+        for c in list.prefix(6) { if let s = c.coverUrl, let u = URL(string: s) { Task.detached(priority: .userInitiated) { _ = await ImageCache.shared.load(u) } } }
+        return list
+    }
+    static func save(_ list: [APIPlaceCard]) {
+        guard !list.isEmpty, let d = try? JSONEncoder().encode(list) else { return }
+        try? d.write(to: file, options: .atomic)
+        // Bajar ahora las fotos para la próxima vez.
+        for c in list { if let s = c.coverUrl, let u = URL(string: s) { Task.detached(priority: .utility) { _ = await ImageCache.shared.load(u) } } }
+    }
+}
+
+/// Últimos productos de cada lugar de Inicio, guardados en el teléfono (Keyla, 15 Dic 2026).
+/// Son datos públicos, no de una persona. Se usan hasta 7 días: después, un precio
+/// viejo haría más daño que no mostrar el producto.
+enum LocalProductsCache {
+    struct Entry: Codable { let at: Date; let items: [FincasProduct] }
+    static let maxAge: TimeInterval = 7 * 24 * 3600
+
+    private static var file: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("inicio_products.json")
+    }
+    static func load() -> [String: Entry] {
+        guard let d = try? Data(contentsOf: file) else { return [:] }
+        return (try? JSONDecoder().decode([String: Entry].self, from: d)) ?? [:]
+    }
+    static func save(_ all: [String: Entry]) {
+        guard let d = try? JSONEncoder().encode(all) else { return }
+        try? d.write(to: file, options: .atomic)
+    }
+    /// Lo que respondió el servidor reemplaza lo guardado, también si vino vacío;
+    /// lo que falló se queda con su fecha original. Lo vencido se descarta.
+    static func updated(_ saved: [String: Entry], fresh: [String: [FincasProduct]], now: Date = Date()) -> [String: Entry] {
+        var all = saved.filter { now.timeIntervalSince($0.value.at) < maxAge }
+        for (id, items) in fresh { all[id] = Entry(at: now, items: items) }
+        return all
+    }
+    static func merged(_ saved: [String: Entry], fresh: [String: [FincasProduct]], now: Date = Date()) -> [String: [FincasProduct]] {
+        updated(saved, fresh: fresh, now: now).mapValues(\.items)
     }
 }

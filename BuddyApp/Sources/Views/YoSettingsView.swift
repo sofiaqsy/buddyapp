@@ -17,8 +17,12 @@ struct YoSettingsView: View {
     let onDelete: () -> Void
     /// En una cuenta de negocio vinculada: «Invitar a mi equipo» (antes en el «⋯»).
     var onInvite: (() -> Void)? = nil
+    /// Sin negocios vinculados: «¿Tienes un negocio en Villa Rica?» (antes en Yo, 13 Dic 2026).
+    var onLinkBusiness: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    /// Mensajes sin leer en las OTRAS cuentas, en «Cambiar de cuenta» (Keyla, 6 Dic 2026).
+    @ObservedObject private var otherUnread = OtherAccountsUnread.shared
     private static let fondo = Color.lienzo
     private static let linea = Color.lineaSuave
 
@@ -42,7 +46,7 @@ struct YoSettingsView: View {
                 }
                 group("TU CUENTA") {
                     row("person", "Datos personales", action: onPersonalData)
-                    divider; row("arrow.left.arrow.right", "Cambiar de cuenta", action: onSwitchAccount)
+                    divider; row("arrow.left.arrow.right", "Cambiar de cuenta", badge: otherUnread.count, action: onSwitchAccount)
                     if let onInvite { divider; row("person.badge.plus", "Invitar a mi equipo", action: onInvite) }
                     divider
                     row("bell", "Notificaciones") {
@@ -50,6 +54,28 @@ struct YoSettingsView: View {
                     }
                     divider
                     row("globe", "Idioma", value: "Español", action: nil)
+                }
+                if let onLinkBusiness {
+                    group("PARA NEGOCIOS") {
+                        Button { Haptic.light(); onLinkBusiness() } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "storefront").font(.system(size: 17)).frame(width: 22)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("¿Tienes un negocio en Villa Rica?").font(.system(size: 15, weight: .semibold))
+                                    Text("Publícalo en Buddy para que los viajeros te encuentren y te escriban.")
+                                        .font(.system(size: 13)).foregroundStyle(Color.inkMuted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Text("Crear o vincular negocio").font(.system(size: 14, weight: .bold))
+                                        .foregroundStyle(Color.terracotta).padding(.top, 4)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.inkMuted)
+                            }
+                            .foregroundStyle(Color.verde900)
+                            .padding(16).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 if Telemetry.isOn { group("PRIVACIDAD") { TelemetryChoiceRow() } }
                 Button { Haptic.light(); onLogout() } label: {
@@ -78,6 +104,7 @@ struct YoSettingsView: View {
         .tracksScreen(.settings)
         .background(Self.fondo.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .task { await otherUnread.refresh() }
     }
 
     private var divider: some View { Rectangle().fill(Self.linea).frame(height: 1) }
@@ -91,12 +118,13 @@ struct YoSettingsView: View {
     }
 
     @ViewBuilder
-    private func row(_ icon: String, _ title: String, value: String? = nil, action: (() -> Void)?) -> some View {
+    private func row(_ icon: String, _ title: String, value: String? = nil, badge: Int = 0, action: (() -> Void)?) -> some View {
         let content = HStack(spacing: 12) {
             Image(systemName: icon).font(.system(size: 17, weight: .regular)).frame(width: 22)
             Text(title).font(.system(size: 15, weight: .medium))
             Spacer()
             if let value { Text(value).font(.system(size: 14)).foregroundStyle(Color.inkMuted) }
+            if badge > 0 { UnreadBadge(count: badge) }
             if action != nil { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.inkMuted) }
         }
         .foregroundStyle(Color.verde900)
@@ -114,49 +142,114 @@ struct YoSettingsView: View {
 struct EditProfileView: View {
     @State var name: String
     @State var bio: String
+    @State private var avatarUrl: String?
+    /// Foto nueva ya subida: Yo la muestra al volver.
+    let onAvatar: (String) -> Void
     let onSaved: (String, String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var saving = false
     @State private var error: String? = nil
+    @State private var photoMenu = false
+    @State private var capture = false
+    @State private var uploading = false
+    @State private var localPhoto: UIImage?
 
-    init(name: String, bio: String, onSaved: @escaping (String, String) -> Void) {
-        _name = State(initialValue: name); _bio = State(initialValue: bio); self.onSaved = onSaved
+    init(name: String, bio: String, avatarUrl: String? = nil, onAvatar: @escaping (String) -> Void = { _ in },
+         onSaved: @escaping (String, String) -> Void) {
+        _name = State(initialValue: name); _bio = State(initialValue: bio); _avatarUrl = State(initialValue: avatarUrl)
+        self.onAvatar = onAvatar; self.onSaved = onSaved
     }
 
     private var canSave: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && !saving }
 
+    // Como Instagram (Keyla, 13 Dic 2026): la foto arriba con «Cambiar foto» y
+    // los datos en filas con el nombre del campo a la izquierda.
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
                     CircleBackButton { dismiss() }
                     Text("Editar perfil").font(.system(size: 26, weight: .heavy)).foregroundStyle(Color.verde900)
                 }
-                field("Nombre", text: $name, placeholder: "Tu nombre", lines: 1...1)
-                field("Estado", text: $bio, placeholder: "Ej. Curioseando, De paso por Villa Rica…", lines: 1...4)
-                if let error { Text(error).font(.system(size: 13)).foregroundStyle(Color.errorRed) }
+                photoSection.padding(.top, 18)
+                VStack(spacing: 0) {
+                    row("Nombre", text: $name, placeholder: "Tu nombre", lines: 1...1)
+                    Divider().overlay(Color.pista).padding(.leading, 112)
+                    row("Bio", text: $bio, placeholder: "Ej. De paso por Villa Rica", lines: 1...4)
+                }
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+                .padding(.top, 22)
+                if let error { Text(error).font(.system(size: 13)).foregroundStyle(Color.errorRed).padding(.top, 12) }
                 Button { Task { await save() } } label: {
                     Group { if saving { ProgressView().tint(.white) } else { Text("Guardar") } }
                         .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).frame(height: 50)
                         .background(canSave ? Color.verde900 : Color.inkMuted.opacity(0.4), in: Capsule())
                 }
-                .disabled(!canSave)
+                .disabled(!canSave).padding(.top, 22)
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 140)
         }
         .background(Color.lienzo.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .confirmationDialog("Foto de perfil", isPresented: $photoMenu, titleVisibility: .hidden) {
+            Button(avatarUrl == nil && localPhoto == nil ? "Agregar foto de perfil" : "Cambiar foto de perfil") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { capture = true }
+            }
+            Button("Cancelar", role: .cancel) {}
+        }
+        .photoCapture(isPresented: $capture, maxCount: 1) { datas in
+            if let d = datas.first { Task { await upload(d) } }
+        }
     }
 
-    private func field(_ label: String, text: Binding<String>, placeholder: String, lines: ClosedRange<Int>) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.inkMuted)
+    private var photoSection: some View {
+        Button { Haptic.light(); photoMenu = true } label: {
+            VStack(spacing: 10) {
+                ZStack {
+                    if let localPhoto {
+                        Image(uiImage: localPhoto).resizable().scaledToFill()
+                    } else {
+                        CachedImage(urlString: avatarUrl) { img in img.resizable().scaledToFill() } placeholder: {
+                            Text(String(name.prefix(1)).uppercased()).font(.system(size: 36, weight: .semibold))
+                                .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.verde900)
+                        }
+                    }
+                    if uploading { Color.black.opacity(0.35); ProgressView().tint(.white) }
+                }
+                .frame(width: 96, height: 96).clipShape(Circle())
+                Text(avatarUrl == nil && localPhoto == nil ? "Agregar foto" : "Cambiar foto")
+                    .font(.system(size: 15, weight: .bold)).foregroundStyle(Color.terracotta)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+        .disabled(uploading)
+        .accessibilityLabel(avatarUrl == nil ? "Agregar foto de perfil" : "Cambiar foto de perfil")
+    }
+
+    private func row(_ label: String, text: Binding<String>, placeholder: String, lines: ClosedRange<Int>) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(label).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.verde900)
+                .padding(.top, 1)
+                .frame(width: 80, alignment: .leading)
             TextField(placeholder, text: text, axis: .vertical).lineLimit(lines)
                 .font(.system(size: 16)).foregroundStyle(Color.verde900)
-                .padding(.horizontal, 16).padding(.vertical, 13)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
         }
+        .padding(.horizontal, 16).padding(.vertical, 15)
+    }
+
+    private func upload(_ data: Data) async {
+        guard let img = UIImage(data: data), let jpeg = img.limitedToMaxDimension(400).jpegData(compressionQuality: 0.85) else { return }
+        localPhoto = img; uploading = true; error = nil
+        do {
+            let url = try await APIClient.shared.uploadAvatar(imageData: jpeg)
+            avatarUrl = url; onAvatar(url); Haptic.success()
+        } catch {
+            localPhoto = nil
+            self.error = "No se pudo cambiar la foto. Revisa tu conexión e intenta de nuevo."
+        }
+        uploading = false
     }
 
     private func save() async {
@@ -370,6 +463,8 @@ struct RecommendationDeleteMenu: ViewModifier {
     let card: APIPlaceCard
     let travelerId: String?
     var onDeleted: (String) -> Void
+    /// Para abrir la confirmación desde un botón ⋯ (Tu recomendación) además del menú al mantener.
+    var ask: Binding<Bool>? = nil
     @State private var confirm = false
     @State private var failed = false
 
@@ -382,7 +477,7 @@ struct RecommendationDeleteMenu: ViewModifier {
                     }
                 }
             }
-            .confirmationDialog("¿Eliminar tu recomendación de \(card.name)?", isPresented: $confirm, titleVisibility: .visible) {
+            .confirmationDialog("¿Eliminar tu recomendación de \(card.name)?", isPresented: ask ?? $confirm, titleVisibility: .visible) {
                 Button("Eliminar", role: .destructive) {
                     guard let travelerId else { return }
                     Task {
@@ -402,5 +497,238 @@ struct RecommendationDeleteMenu: ViewModifier {
             } message: {
                 Text("Revisa tu conexión e inténtalo de nuevo.")
             }
+    }
+}
+
+
+// MARK: – Yo · Tu recomendación (tablero «Yo · Tu recomendación (Moali)», Keyla, 4 Dic 2026)
+
+struct MyRecommendationRoute: Hashable { let card: APIPlaceCard }
+
+/// Lo que abre una tarjeta de «Lugares que recomiendas»: el lugar arriba y una
+/// entrada por cada visita, la más reciente primero. Cada entrada abre la misma
+/// Publicación de siempre (estándar de Publicación).
+struct MyRecommendationView: View {
+    let card: APIPlaceCard
+    let travelerId: String?
+    var authorName: String? = nil
+    var authorAvatar: String? = nil
+    var onDeleted: (String) -> Void = { _ in }
+    /// Se borró una fecha y quedan otras: Yo recarga el orden y la portada
+    /// sin tener que deslizar para actualizar (Keyla, 4 Dic 2026).
+    var onDateDeleted: () -> Void = {}
+    /// false: la recomendación de otra persona, desde su perfil. Misma pantalla,
+    /// sin «Eliminar» (Keyla, 13 Dic 2026).
+    var isMine = true
+    @State private var openPost: TripPostRoute?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var visits: [APIPlaceVisit] = []
+    @State private var journeys: [String: APIJourney] = [:]
+    @State private var loading = true
+    @State private var visitToDelete: APIPlaceVisit?
+    @State private var deleteFailed = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                CircleBackButton { dismiss() }
+                    .foregroundStyle(Color.verde900).background(Color.white, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isMine ? "TU RECOMENDACIÓN" : "RECOMENDACIÓN DE \((authorName ?? "").split(separator: " ").first.map(String.init)?.uppercased() ?? "")")
+                        .font(.system(size: 11, weight: .bold)).tracking(1.2)
+                        .foregroundStyle(Color(hex: "A8521F"))
+                    Text(card.name).font(.system(size: 24, weight: .heavy)).tracking(-0.5)
+                        .foregroundStyle(Color.verde900).lineLimit(1).truncationMode(.tail)
+                    // Sin «Ver ficha» (Keyla, 4 Dic 2026): solo categoría y ciudad.
+                    let sub = [card.category, card.destinationName].compactMap { $0?.nonEmpty }.joined(separator: " · ")
+                    if !sub.isEmpty {
+                        // Con el ícono de la categoría, como en las tarjetas (Keyla, 13 Dic 2026).
+                        HStack(spacing: 5) {
+                            CategoryGlyph(category: HomeRowsView.categoryName(card), size: 14, color: .inkMuted)
+                            Text(sub).font(.system(size: 13)).foregroundStyle(Color.inkMuted).lineLimit(1)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 12)
+        ScrollView {
+            Group {
+                if loading && visits.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(visits.enumerated()), id: \.element.id) { i, v in entry(v, first: i == 0) }
+                    }
+                }
+            }
+            .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 24)
+        }
+        }
+        .background(Color.lienzo.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .hidesBuddyTabBar()
+        .edgeSwipeBack { dismiss() }
+        .confirmationDialog("¿Eliminar tu recomendación de esta fecha?", isPresented: Binding(get: { visitToDelete != nil }, set: { if !$0 { visitToDelete = nil } }), titleVisibility: .visible) {
+            Button("Eliminar", role: .destructive) { if let v = visitToDelete { Task { await deleteVisit(v) } } }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("Se quitarán las fotos y el comentario de esa fecha. Las otras fechas se quedan.")
+        }
+        .alert("No se pudo eliminar", isPresented: $deleteFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Revisa tu conexión e inténtalo de nuevo.")
+        }
+        .navigationDestination(item: $openPost) { r in
+            TripCommentsView(journey: r.journey, photoUrl: r.photoUrl, post: true,
+                             startAtComments: r.comments,
+                             authorName: r.authorName, authorAvatar: r.authorAvatar, spotCard: r.spotCard,
+                             ownerId: isMine ? Session.travelerId : nil)
+        }
+        .task { await load() }
+    }
+
+    /// El lugar: la misma ficha que Inicio con «Ver ficha».
+    private var placeCard: some View {
+        NavigationLink(value: card) {
+            VStack(spacing: 0) {
+                Color.paleSage.frame(height: 170)
+                    .overlay {
+                        CachedImage(urlString: visits.first?.photos.first ?? card.coverUrl) { img in
+                            img.resizable().scaledToFill()
+                        } placeholder: {
+                            Image(systemName: "mappin.and.ellipse").font(.system(size: 22)).foregroundStyle(Color.brand)
+                        }
+                    }
+                    .clipped()
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("RECOMIENDAS", systemImage: "hand.thumbsup").font(.system(size: 10, weight: .heavy)).tracking(1)
+                            .foregroundStyle(Color.terracota600)
+                        Text(card.name).font(.system(size: 18, weight: .heavy)).foregroundStyle(Color.verde900).lineLimit(2)
+                        let sub = [card.category, card.destinationName].compactMap { $0?.nonEmpty }.joined(separator: " · ")
+                        if !sub.isEmpty { Text(sub).font(.system(size: 13)).foregroundStyle(Color.inkMuted) }
+                    }
+                    Spacer(minLength: 4)
+                    HStack(spacing: 2) {
+                        Text("Ver ficha").font(.system(size: 13, weight: .bold))
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.verde900)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 14)
+            }
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.pressable)
+    }
+
+    private func entry(_ v: APIPlaceVisit, first: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(spacing: 4) {
+                Circle().fill(first ? Color(hex: "E8894E") : Color(hex: "BDBBB2")).frame(width: 12, height: 12)
+                Rectangle().fill(Color(hex: "E4E2DA")).frame(width: 2).frame(maxHeight: .infinity)
+            }
+            .frame(width: 14).padding(.top, 6)
+            .accessibilityHidden(true)
+            let j = journeys[v.journeyId]
+            let body = VStack(alignment: .leading, spacing: 10) {
+                if let d = v.createdAt {
+                    Text(d.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "es_PE"))))
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.inkMuted)
+                }
+                // Texto y «Lo que le gustó», separados igual que en la Publicación.
+                let r = PublicationText.recommendation(j?.description)
+                if let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty {
+                    Text(text).font(.system(size: 15)).foregroundStyle(Color.verde900).lineSpacing(3)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                }
+                if !r.tags.isEmpty {
+                    TagFlow(spacing: 6) {
+                        ForEach(r.tags, id: \.self) { t in
+                            HStack(spacing: 5) {
+                                Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy))
+                                Text(t).font(.system(size: 13, weight: .bold))
+                            }
+                            .foregroundStyle(Color.verde900)
+                            .padding(.horizontal, 11).frame(height: 30)
+                            .background(Color.salvia100, in: Capsule())
+                        }
+                    }
+                }
+                if !v.photos.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(Array(v.photos.prefix(4).enumerated()), id: \.offset) { _, url in
+                            Color.paleSage.frame(width: 64, height: 64)
+                                .overlay { CachedImage(urlString: url) { $0.resizable().scaledToFill() } placeholder: { EmptyView() } }
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                    }
+                }
+            }
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.bottom, 12)
+            Group {
+            if let j {
+                // La misma Publicación de siempre.
+                // Abre la Publicación desde esta pantalla: funciona igual desde Yo y
+                // desde el perfil de otra persona (Keyla, 13 Dic 2026).
+                Button {
+                    openPost = TripPostRoute(journey: j, photoUrl: v.photos.first,
+                                             authorName: authorName, authorAvatar: authorAvatar, spotCard: card)
+                } label: { body }
+                    .buttonStyle(.pressable)
+            } else {
+                body
+            }
+            }
+            .contextMenu {
+                // Mantener presionada la fecha: «Eliminar» (Keyla, 4 Dic 2026: sin ⋯).
+                if travelerId != nil && isMine {
+                    Button(role: .destructive) { visitToDelete = v } label: { Label("Eliminar", systemImage: "trash") }
+                }
+            }
+        }
+    }
+
+    private func deleteVisit(_ v: APIPlaceVisit) async {
+        visitToDelete = nil
+        do {
+            try await APIClient.shared.cancelJourney(journeyId: v.journeyId)
+            Haptic.medium()
+            withAnimation { visits.removeAll { $0.journeyId == v.journeyId } }
+            if visits.isEmpty { onDeleted(card.id); dismiss() } else { onDateDeleted() }
+        } catch { deleteFailed = true }
+    }
+
+    private func load() async {
+        defer { loading = false }
+        guard let travelerId,
+              let g = try? await APIClient.shared.fetchSpotGallery(spotId: card.id, travelerId: travelerId) else { return }
+        let mine = g.visits.filter { $0.travelerId == nil || $0.travelerId == travelerId }
+            .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+        visits = mine
+        await withTaskGroup(of: (String, APIJourney?).self) { group in
+            for v in mine { group.addTask { (v.journeyId, try? await APIClient.shared.fetchJourney(id: v.journeyId)) } }
+            for await (id, j) in group { if let j { journeys[id] = j } }
+        }
+    }
+}
+
+/// Nota informativa verde (reglas, privacidad): la misma de los editores de Negocio.
+struct InfoNote: View {
+    let text: String
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "info.circle").buddyFont(16).foregroundStyle(Color.verde900).accessibilityHidden(true)
+            Text(text).buddyFont(13).foregroundStyle(Color.verde900).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(hex: "E3ECE4"), in: RoundedRectangle(cornerRadius: 16))
     }
 }

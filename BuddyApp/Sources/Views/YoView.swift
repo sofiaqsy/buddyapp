@@ -10,9 +10,11 @@ import MapKit
 struct YoView: View {
     @EnvironmentObject var authState: AuthState
     @EnvironmentObject var routeStore: RouteStore
+    @ObservedObject private var otherUnread = OtherAccountsUnread.shared
     @EnvironmentObject var router: AppRouter
     @EnvironmentObject var locationService: LocationService
     @State private var user: APIUser? = nil
+    @ObservedObject private var statuses = StatusStore.shared
     @State private var stickers: [APIUserSticker] = []
     @State private var journeys: [APIJourney] = []
 
@@ -22,7 +24,12 @@ struct YoView: View {
     /// Abre la Publicación del lugar recomendado; si no hay trip, la ficha del lugar.
     /// El trip de una recomendación no siempre está en «Mis fotos» (nace sin
     /// trip_id), así que se busca también en la galería del lugar.
+    /// Abre «Tu recomendación» del lugar (Keyla, 4 Dic 2026); desde ahí cada visita abre su Publicación.
     private func openShare(_ place: APIPlaceCard) {
+        navPath.append(MyRecommendationRoute(card: place))
+    }
+
+    private func openSharePublication(_ place: APIPlaceCard) {
         func match(_ list: [APIJourney]) -> APIJourney? {
             list.filter { ($0.spotId == place.id || $0.spot?.id == place.id) && $0.status != "cancelled" }
                 .max { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
@@ -55,7 +62,6 @@ struct YoView: View {
     /// Lugares que recomienda — sección aparte de los viajes propios.
     @State private var shares: [APIPlaceCard] = []
     @State private var inviteBusiness: ProtoBusiness? = nil
-    @State private var showAllPhotos = false
     /// Trip en curso abierto en su editor (Keyla, 28 Nov 2026).
     @State private var tripEditorJourney: APIJourney?
     @State private var cancelTripTarget: APIJourney?
@@ -93,6 +99,12 @@ struct YoView: View {
     @State private var showNameSheet = false
     /// Yo · Tu perfil (tablero del 1 Dic 2026): Mis fotos | Guardados.
     @State private var profileTab = "fotos"
+    @State private var viewingStatus: StatusGroup?
+    @State private var creatingStatus = false
+    /// El «+» abre la cámara al instante; con la foto, el formulario del estado.
+    @State private var statusCamera = false
+    @State private var statusPhoto: StatusPhoto?
+    struct StatusPhoto: Identifiable { let id = UUID(); let data: Data }
     @ObservedObject private var saved = SavedStore.shared
     @ObservedObject private var savedProducts = SavedProductsStore.shared
     @ObservedObject private var follows = FollowStore.shared
@@ -153,6 +165,7 @@ struct YoView: View {
                                                 Image(systemName: "chevron.down")
                                                     .font(.system(size: 18, weight: .bold))
                                                     .foregroundStyle(Color.verde900)
+                                                if otherUnread.count > 0 { UnreadBadge(count: otherUnread.count) }
                                             }
                                         }
                                         .buttonStyle(.plain)
@@ -162,14 +175,7 @@ struct YoView: View {
                                 Spacer()
                                 // Ajustes en su propia pantalla (tablero «Yo · Ajustes», 1 Dic 2026):
                                 // lo que antes estaba en «⋯».
-                                // Compartir subió al encabezado (tablero «Yo · Tu perfil», 2 Dic 2026).
-                                ShareLink(item: URL(string: "https://www.buddyapp.biz")!,
-                                          message: Text("Mira mi perfil de viajes en Buddy: \(user?.fullName ?? "")")) {
-                                    BuddyIcon(name: .compartir, size: 22)
-                                        .frame(width: 44, height: 44)
-                                        .background(Color.white, in: Circle())
-                                }
-                                .accessibilityLabel("Compartir perfil")
+                                // Sin «Compartir» en el perfil (Keyla, 4 Dic 2026).
                                 NavigationLink(value: YoSettingsRoute()) {
                                     Image(systemName: "gearshape")
                                         .font(.system(size: 19, weight: .medium))
@@ -194,20 +200,14 @@ struct YoView: View {
                             // Visible si puede aportar (necesita la entrada) o
                             // si ya aportó (no se le esconde lo suyo aunque su
                             // verificación haya cambiado después).
-                            if canRecommendPlaces || !shares.isEmpty {
-                                sharesSection
-                                    .padding(.top, Spacing.xl)
-                            }
+                            // Usuario nuevo: lo que falta, en una sola lista (tablero
+                            // «Tu perfil rediseñado», 13 Dic 2026).
+                            // Sin «Completa tu perfil» (Keyla, 13 Dic 2026).
 
                             photosSection
-                                .padding(.top, 28)
+                                .padding(.top, 24)
 
-                            // Para negocios, al final (tablero «Yo · Tu perfil»).
-                            if accounts.businesses.isEmpty {
-                                businessCTA
-                                    .padding(.horizontal, Spacing.edge)
-                                    .padding(.top, 28)
-                            }
+                            // «Para negocios» pasó a Ajustes (Keyla, 13 Dic 2026).
                         }
                         .padding(.bottom, Spacing.xl).safeAreaPadding(.bottom)
                     }
@@ -240,13 +240,13 @@ struct YoView: View {
                 }
                 Button("Cancelar", role: .cancel) {}
             } message: {
-                Text("Tendrás que volver a verificar tu número de teléfono. Puedes regresar cuando quieras.")
+                Text("Puedes volver a entrar con tu cuenta de Google o Apple cuando quieras.")
             }
             .alert("Tienes un apoyo activo", isPresented: $showActiveHelpLogoutAlert) {
                 Button("Cerrar sesión de todas formas", role: .destructive) { performLogout() }
                 Button("Quedarse", role: .cancel) {}
             } message: {
-                Text("Hay un buddy ayudándote ahora mismo. Si cierras sesión puedes regresar verificando el mismo número de teléfono.")
+                Text("Hay un buddy ayudándote ahora mismo. Si cierras sesión, puedes volver a entrar con la misma cuenta.")
             }
             .sheet(isPresented: $showNameSheet) {
                 IdentitySheet(purpose: .profile,
@@ -305,7 +305,13 @@ struct YoView: View {
                                onSwitchAccount: { navPath.append(AccountsRoute()) },
                                onLogout: { requestLogout() },
                                onDelete: { showDeleteConfirm = true },
-                               onInvite: (accounts.active?.isLinkedAccount ?? false) ? { inviteBusiness = accounts.active } : nil)
+                               onInvite: (accounts.active?.isLinkedAccount ?? false) ? { inviteBusiness = accounts.active } : nil,
+                               onLinkBusiness: accounts.businesses.isEmpty ? { navPath.append(LinkBusinessRoute()) } : nil)
+                // Ajustes tapa a Yo: sus confirmaciones se muestran desde aquí, o no
+                // aparecen (Keyla, 13 Dic 2026: «Cerrar sesión no funciona»).
+                .modifier(AccountDialogs(showLogout: $showLogoutConfirm, showActiveHelp: $showActiveHelpLogoutAlert,
+                                         showDelete: $showDeleteConfirm, onLogout: performLogout,
+                                         onDelete: { Task { await deleteAccount() } }))
                 .sheet(item: $inviteBusiness) { b in
                     InviteTeamSheet(farmId: b.id, businessName: b.name)
                         .presentationDetents([.medium, .large])
@@ -313,7 +319,8 @@ struct YoView: View {
                 .hidesBuddyTabBar()
             }
             .navigationDestination(for: EditProfileRoute.self) { _ in
-                EditProfileView(name: user?.fullName ?? "", bio: user?.bio ?? "") { name, bio in
+                EditProfileView(name: user?.fullName ?? "", bio: user?.bio ?? "", avatarUrl: user?.avatarUrl,
+                                onAvatar: { url in user = user.map { u in var c = u; c.avatarUrl = url; return c } }) { name, bio in
                     user = user.map { u in var c = u; c.fullName = name; c.bio = bio; return c }
                 }
                 .hidesBuddyTabBar()
@@ -380,7 +387,13 @@ struct YoView: View {
                 // (Keyla, 2 Dic 2026: reusar componentes).
                 PlaceDestination(card: route.card)
             }
-            // Lugar recomendado: abre directo su Publicación (Keyla, 2 Dic 2026).
+            .navigationDestination(for: MyRecommendationRoute.self) { r in
+                MyRecommendationView(card: r.card, travelerId: user?.id,
+                                     authorName: user?.fullName, authorAvatar: user?.avatarUrl,
+                                     onDeleted: { id in shares.removeAll { $0.id == id } },
+                                     onDateDeleted: { Task { await loadProfile(forceRefresh: true) } })
+            }
+            // Una visita del lugar: abre su Publicación (Keyla, 2 Dic 2026).
             .navigationDestination(for: TripPostRoute.self) { r in
                 TripCommentsView(journey: r.journey, photoUrl: r.photoUrl, post: true,
                                  startAtComments: r.comments,
@@ -886,77 +899,175 @@ struct YoView: View {
     /// y «Lo que más recomiendas». Los contadores y los botones grandes ya no
     /// están: Compartir subió al encabezado y Editar es una píldora.
     private var profileCard: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            // Piezas compartidas con el perfil de otra persona (Keyla, 3 Dic 2026).
+        VStack(alignment: .leading, spacing: 20) {
+            // Identidad centrada: el aro naranja ya dice que hay estado y al
+            // tocarla se ve; sin cámara ni «Agrega tu estado» (13 Dic 2026).
             ProfileIdentityHeader(
                 avatarUrl: user?.avatarUrl,
                 name: user?.fullName ?? "Tú",
                 subtitle: user?.memberSince.map { "Viajando desde \(memberSinceLabel(date: $0))" },
-                followers: follows.followers ?? 0,
                 isUploading: isUploadingAvatar,
                 onEmptyAvatarTap: { avatarCapture = true },
-                onChangePhoto: { avatarCapture = true }
+                onChangePhoto: { avatarCapture = true },
+                onAddStatus: { statusCamera = true },
+                statusRing: statuses.mine != nil,
+                centered: true,
+                statsLine: statsLine,
+                onRingTap: { if let m = statuses.mine { viewingStatus = m } }
             ) {
-                if !editingBio {
-                    HStack(spacing: 6) {
-                        Button { bioText = user?.bio ?? ""; editingBio = true } label: {
-                            ProfileStatusPill(text: (user?.bio).flatMap { $0.isEmpty ? nil : $0 } ?? "Agrega tu estado")
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Editar estado")
-                        NavigationLink(value: EditProfileRoute()) {
-                            HStack(spacing: 5) {
-                                Image(systemName: "pencil").font(.system(size: 11, weight: .bold))
-                                Text("Editar")
-                            }
-                            .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.verde900)
-                            .padding(.horizontal, 11).frame(height: 28)
-                            .background(Color.white, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Editar perfil")
-                    }
+                NavigationLink(value: EditProfileRoute()) {
+                    Text("Editar perfil")
+                    .font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
+                    .padding(.horizontal, 18).frame(height: 40)
+                    .background(Color.white, in: Capsule())
                 }
+                .buttonStyle(.plain)
             }
             .photoCapture(isPresented: $avatarCapture) { datas in
                 if let d = datas.first { Task { await uploadAvatar(data: d) } }
             }
-            if editingBio { bioSection }
-            ProfileTopCategoriesRow(title: "Lo que más recomiendas", shares: shares)
+            // Sin tarjeta «Tu estado» (Keyla, 13 Dic 2026): el estado se crea desde Comunidad.
         }
+        .fullScreenCover(item: $viewingStatus) { g in StatusViewerView(groups: [g], startGroup: 0) }
+        .fullScreenCover(isPresented: $creatingStatus) { StatusCreateView() }
+        .addStatusFlow(isPresented: $statusCamera)
+    }
+
+    /// «128 seguidores · 12 recomendaciones», sin conteos en cero.
+    private var statsLine: AttributedString? {
+        var parts: [AttributedString] = []
+        func part(_ n: Int, _ one: String, _ many: String) -> AttributedString {
+            var num = AttributedString("\(n)"); num.font = .system(size: 14, weight: .bold)
+            return num + AttributedString(" \(n == 1 ? one : many)")
+        }
+        if let f = follows.followers, f > 0 { parts.append(part(f, "seguidor", "seguidores")) }
+        if !shares.isEmpty { parts.append(part(shares.count, "recomendación", "recomendaciones")) }
+        guard var line = parts.first else { return nil }
+        for p in parts.dropFirst() { line += AttributedString(" · ") + p }
+        return line
+    }
+
+    // MARK: – Completa tu perfil
+
+    private struct CompleteStep: Identifiable {
+        let id: String; let title: String; let subtitle: String; let done: Bool
+    }
+
+    private var completeSteps: [CompleteStep] {
+        [
+            .init(id: "estado", title: "Comparte tu primer estado", subtitle: "Tu día con un producto o lugar", done: statuses.mine != nil),
+            .init(id: "foto", title: "Agrega tu foto de perfil", subtitle: "Que tus conexiones te reconozcan", done: !(user?.avatarUrl ?? "").isEmpty),
+            .init(id: "recomendar", title: "Recomienda un lugar", subtitle: "Un lugar que te gustó", done: !shares.isEmpty),
+            .init(id: "publicar", title: "Comparte una foto", subtitle: "Aparece en Comunidad", done: !journeys.isEmpty),
+        ]
+    }
+
+    private var completeProfileCard: some View {
+        let steps = completeSteps
+        let left = steps.filter { !$0.done }.count
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Completa tu perfil").font(.system(size: 17, weight: .heavy)).tracking(-0.3).foregroundStyle(Color.verde900)
+                Spacer()
+                Text(left == 1 ? "Te falta 1 paso" : "Te faltan \(left) pasos")
+                    .font(.system(size: 12, weight: .bold)).foregroundStyle(Color.success)
+            }
+            HStack(spacing: 4) {
+                ForEach(steps) { st in
+                    Capsule().fill(st.done ? Color.verde900 : Color.border).frame(height: 5)
+                }
+            }
+            .padding(.top, 10)
+            VStack(spacing: 0) {
+                ForEach(Array(steps.enumerated()), id: \.element.id) { idx, st in
+                    Button { doStep(st.id) } label: {
+                        HStack(spacing: 12) {
+                            if st.done {
+                                Image(systemName: "checkmark").font(.system(size: 12, weight: .heavy)).foregroundStyle(.white)
+                                    .frame(width: 28, height: 28).background(Color.success, in: Circle())
+                            } else {
+                                Circle().strokeBorder(Color.border, lineWidth: 2).frame(width: 28, height: 28)
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(st.title).font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(st.done ? Color.inkMuted : Color.verde900)
+                                    .strikethrough(st.done)
+                                Text(st.done ? "Listo" : st.subtitle).font(.system(size: 12.5)).foregroundStyle(Color.inkMuted)
+                            }
+                            Spacer(minLength: 0)
+                            if !st.done {
+                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.inkMuted)
+                            }
+                        }
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .allowsHitTesting(!st.done)
+                    if idx < steps.count - 1 { Divider().overlay(Color.border.opacity(0.6)) }
+                }
+            }
+            .padding(.top, 4)
+        }
+        .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 4)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 22))
+    }
+
+    private func doStep(_ id: String) {
+        Haptic.light()
+        switch id {
+        case "estado": statusCamera = true
+        case "foto": avatarCapture = true
+        case "recomendar": showRecomendarForm = true
+        default: tripEditorJourney = TripDraftStore.nuevoTripTarget()
+        }
+    }
+
+    // MARK: – Recomendaciones (pestaña)
+
+    private var recommendationsTab: some View {
+        VStack(spacing: 10) {
+            if canRecommendPlaces {
+                Button { Haptic.medium(); showRecomendarForm = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.verde900)
+                            .frame(width: 44, height: 44).background(Color.sageTint, in: Circle())
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Recomendar un lugar").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.verde900)
+                            Text("Un negocio o lugar que te gustó").font(.system(size: 12.5)).foregroundStyle(Color.inkMuted)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(12)
+                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.border, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            ForEach(shares, id: \.id) { place in
+                Button { openShare(place) } label: { RecommendationRow(card: place) }
+                    .buttonStyle(.plain)
+                    .modifier(RecommendationDeleteMenu(card: place, travelerId: user?.id) { id in
+                        shares.removeAll { $0.id == id }
+                    })
+            }
+        }
+        .padding(.horizontal, Spacing.edge)
     }
 
     /// Mis fotos | Guardados.
     private var photosSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SegmentedTabs(options: [.init(id: "fotos", label: tripsHasMore ? "Mis fotos" : "Mis fotos · \(journeys.count)"),
-                                    .init(id: "guardados", label: saved.loaded ? "Guardados · \(saved.total)" : "Guardados")],
+            // Todo lo que compartes en pestañas (13 Dic 2026).
+            SegmentedTabs(options: [.init(id: "fotos", label: "Fotos"),
+                                    .init(id: "recomendaciones", label: "Recomendaciones", weight: 1.45),
+                                    .init(id: "guardados", label: "Guardados", weight: 1.1)],
                           selection: $profileTab)
                 .padding(.horizontal, Spacing.edge)
             if profileTab == "fotos" { tripsSection }
+            else if profileTab == "recomendaciones" { recommendationsTab }
             else { YoGuardadosSection(onOpenTrip: { navPath.append(TripPostRoute(journey: $0)) }) }  // misma Publicación que Inicio (Keyla, 3 Dic 2026)
         }
-    }
-
-    /// «¿Tienes un negocio en Villa Rica?» (tablero «Yo · Tu perfil»).
-    private var businessCTA: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("PARA NEGOCIOS").font(.system(size: 11, weight: .bold)).tracking(1.2)
-                .foregroundStyle(Color(red: 0xE8/255, green: 0x89/255, blue: 0x4E/255))
-            Text("¿Tienes un negocio en Villa Rica?").font(.system(size: 18, weight: .heavy)).foregroundStyle(.white)
-            Text("Publícalo en Buddy para que los viajeros te encuentren y te escriban.")
-                .font(.system(size: 13)).foregroundStyle(Color(red: 0xD5/255, green: 0xDD/255, blue: 0xD8/255))
-                .fixedSize(horizontal: false, vertical: true)
-            NavigationLink(value: LinkBusinessRoute()) {
-                Text("Crear o vincular negocio").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.verde900)
-                    .padding(.horizontal, 16).frame(height: 40).background(Color.white, in: Capsule())
-            }
-            .buttonStyle(.pressable)
-            .padding(.top, 4)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(20)
-        .background(Color.verde900, in: RoundedRectangle(cornerRadius: 24))
     }
 
     // MARK: – Trips grid
@@ -982,7 +1093,8 @@ struct YoView: View {
                         tripEditorJourney = TripDraftStore.nuevoTripTarget()
                     },
                     onCancelTrip: { cancelTripTarget = $0 },
-                    limit: showAllPhotos ? nil : 5
+                    // Todas las fotos, cargando más al bajar (Keyla, 13 Dic 2026): sin «Ver todas».
+                    limit: nil
                 )
                 .fullScreenCover(item: $tripEditorJourney) { trip in
                     TripEditorSheet(journey: trip, initialPage: -1, isTripWorkspace: true) {
@@ -1008,14 +1120,6 @@ struct YoView: View {
                     }
                     Button("Volver", role: .cancel) {}
                 } message: { Text("Las fotos que no publicaste se pierden.") }
-                if !showAllPhotos && journeys.count > 5 {
-                    Button { showAllPhotos = true } label: {
-                        Text(tripsHasMore ? "Ver todas las fotos" : "Ver las \(journeys.count) fotos").font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Color.verde900).underline()
-                            .frame(maxWidth: .infinity).frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                }
         }
     }
 
@@ -1034,6 +1138,7 @@ struct YoView: View {
     }
 
     private func performLogout() {
+        navPath = NavigationPath()
         AuthService.shared.signOut()
         // Los negocios vinculados son de esta persona: no quedan en el teléfono.
         AccountStore.shared.activeBusinessId = nil
@@ -2184,7 +2289,8 @@ enum HoursSummary {
     static let short = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
 
     static func time(_ minutes: Int) -> String {
-        let h = minutes / 60, m = minutes % 60
+        // 1440 = medianoche al cierre: se muestra 12:00 a. m., no 12:00 p. m. (Keyla, 5 Dic 2026).
+        let h = (minutes / 60) % 24, m = minutes % 60
         let suffix = h < 12 ? "a. m." : "p. m."
         let h12 = h % 12 == 0 ? 12 : h % 12
         return String(format: "%d:%02d %@", h12, m, suffix)
@@ -2462,5 +2568,37 @@ struct ProfileSkeleton: View {
         .background(Color.canvas.ignoresSafeArea())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Cargando tu perfil")
+    }
+}
+
+
+/// Confirmaciones de Cerrar sesión y Eliminar mi cuenta, las mismas que en Yo.
+private struct AccountDialogs: ViewModifier {
+    @Binding var showLogout: Bool
+    @Binding var showActiveHelp: Bool
+    @Binding var showDelete: Bool
+    let onLogout: () -> Void
+    let onDelete: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog("¿Cerrar sesión?", isPresented: $showLogout, titleVisibility: .visible) {
+                Button("Cerrar sesión", role: .destructive) { onLogout() }
+                Button("Cancelar", role: .cancel) {}
+            } message: {
+                Text("Puedes volver a entrar con tu cuenta de Google o Apple cuando quieras.")
+            }
+            .alert("Tienes un apoyo activo", isPresented: $showActiveHelp) {
+                Button("Cerrar sesión de todas formas", role: .destructive) { onLogout() }
+                Button("Quedarse", role: .cancel) {}
+            } message: {
+                Text("Hay un buddy ayudándote ahora mismo. Si cierras sesión, puedes volver a entrar con la misma cuenta.")
+            }
+            .confirmationDialog("¿Eliminar tu cuenta?", isPresented: $showDelete, titleVisibility: .visible) {
+                Button("Eliminar cuenta permanentemente", role: .destructive) { onDelete() }
+                Button("Cancelar", role: .cancel) {}
+            } message: {
+                Text("Se eliminarán todos tus datos personales. Esta acción no se puede deshacer.")
+            }
     }
 }

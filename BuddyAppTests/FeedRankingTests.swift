@@ -54,4 +54,16 @@ final class FeedRankingTests: XCTestCase {
         let r = FeedMix.descartandoRepetidos(google: ["P1", "P2", "P2", "", "P3"], placeId: { $0 }, enComunidad: ["P1"])
         XCTAssertEqual(r, ["P2", "P3"])
     }
+
+    /// Comunidad en dos columnas (17 Dic 2026): el esqueleto y las fotos usan el mismo reparto,
+    /// así que cada foto cae donde estaba su hueco, y ninguna se pierde ni se repite.
+    @MainActor func test_dosColumnas_sameShapeForSkeletonAndPhotos() {
+        let skeleton = CommunityMasonry.columns(Array(0..<6), width: 160)
+        let photos = CommunityMasonry.columns((0..<6).map { "foto \($0)" }, width: 160)
+        XCTAssertEqual(skeleton.left.map(\.1), photos.left.map(\.1))
+        XCTAssertEqual(skeleton.right.map(\.1), photos.right.map(\.1))
+        XCTAssertEqual((skeleton.left + skeleton.right).map(\.0).sorted(), Array(0..<6))
+        XCTAssertEqual(skeleton.left.first?.0, 0)
+        XCTAssertEqual(skeleton.right.first?.0, 1)
+    }
 }

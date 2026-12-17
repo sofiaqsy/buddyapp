@@ -164,6 +164,8 @@ struct AccountSwitcherView: View {
     var onDone: () -> Void
     @ObservedObject private var store = AccountStore.shared
     @Environment(\.dismiss) private var dismiss
+    /// Mensajes sin leer por negocio, junto a su nombre (Keyla, 4 Dic 2026).
+    @State private var unread: [String: Int] = [:]
 
     var body: some View {
         ScrollView {
@@ -180,14 +182,14 @@ struct AccountSwitcherView: View {
                 }
 
                 VStack(spacing: 0) {
-                    row(title: personName, subtitle: "Perfil personal", selected: store.activeBusinessId == nil) {
+                    row(title: personName, subtitle: "Perfil personal", selected: store.activeBusinessId == nil, unread: unread["__me"] ?? 0) {
                         avatar
                     } action: {
                         store.activeBusinessId = nil; onDone()
                     }
                     ForEach(store.businesses) { b in
                         Rectangle().fill(Color.lineaSuave).frame(height: 1)
-                        row(title: b.name, subtitle: subtitle(for: b), selected: store.activeBusinessId == b.id) {
+                        row(title: b.name, subtitle: subtitle(for: b), selected: store.activeBusinessId == b.id, unread: unread[b.id] ?? 0) {
                             AccountBusinessAvatar(business: b)
                         } action: {
                             store.activeBusinessId = b.id; onDone()
@@ -220,7 +222,10 @@ struct AccountSwitcherView: View {
         }
         .background(Color.lienzo.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .task { await store.syncFromServer() }
+        .task {
+            await store.syncFromServer()
+            await loadUnread()
+        }
     }
 
     private var avatar: some View {
@@ -241,7 +246,25 @@ struct AccountSwitcherView: View {
         return ["Negocio", category].compactMap { $0 }.joined(separator: " · ")
     }
 
-    private func row<Icon: View>(title: String, subtitle: String, selected: Bool,
+    /// Cuenta los mensajes sin leer de cada negocio (y del perfil personal) en paralelo.
+    private func loadUnread() async { unread = await Self.unreadCounts() }
+
+    /// Sin leer por cuenta ("__me" = perfil personal). También lo usa Ajustes (Keyla, 6 Dic 2026).
+    @MainActor static func unreadCounts() async -> [String: Int] {
+        let ids = AccountStore.shared.businesses.filter { $0.pending != true && !$0.id.hasPrefix("pending-") }.map(\.id)
+        let counts = await withTaskGroup(of: (String, Int).self) { group in
+            group.addTask { ("__me", (try? await APIClient.shared.businessConversations(farmId: nil))?.reduce(0) { $0 + ($1.unread ?? 0) } ?? 0) }
+            for id in ids {
+                group.addTask { (id, (try? await APIClient.shared.businessConversations(farmId: id))?.reduce(0) { $0 + ($1.unread ?? 0) } ?? 0) }
+            }
+            var r: [String: Int] = [:]
+            for await (k, v) in group { r[k] = v }
+            return r
+        }
+        return counts
+    }
+
+    private func row<Icon: View>(title: String, subtitle: String, selected: Bool, unread: Int = 0,
                                  @ViewBuilder icon: () -> Icon, action: @escaping () -> Void) -> some View {
         Button { Haptic.select(); action() } label: {
             HStack(spacing: 12) {
@@ -251,6 +274,12 @@ struct AccountSwitcherView: View {
                     Text(subtitle).font(.system(size: 13)).foregroundStyle(Color.inkMuted).lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                if unread > 0 {
+                    Text(unread > 99 ? "99+" : "\(unread)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                        .padding(.horizontal, 7).frame(minWidth: 22, minHeight: 22)
+                        .background(Color.terracota600, in: Capsule())
+                        .accessibilityLabel("\(unread) mensajes sin leer")
+                }
                 if selected {
                     Image(systemName: "checkmark").font(.system(size: 12, weight: .heavy)).foregroundStyle(.white)
                         .frame(width: 26, height: 26).background(Color.verde900, in: Circle())
@@ -303,5 +332,20 @@ private struct AccountBusinessAvatar: View {
             .font(.system(size: 18, weight: .medium)).foregroundStyle(Color.verde900)
             .frame(width: 48, height: 48)
             .background(Color.white, in: Circle())
+    }
+}
+
+
+/// Mensajes sin leer en las OTRAS cuentas (no la activa): círculo rojo en «Yo/Negocio»,
+/// en «Tu perfil ⌄» / «Tu negocio ⌄» y en Ajustes › Cambiar de cuenta (Keyla, 6 Dic 2026).
+@MainActor final class OtherAccountsUnread: ObservableObject {
+    static let shared = OtherAccountsUnread()
+    @Published private(set) var count = 0
+    func refresh() async {
+        // Sin otras cuentas no hay nada que contar (ni llamadas a la red).
+        guard !AccountStore.shared.businesses.isEmpty else { count = 0; return }
+        let counts = await AccountSwitcherView.unreadCounts()
+        let active = AccountStore.shared.activeBusinessId ?? "__me"
+        count = counts.filter { $0.key != active }.values.reduce(0, +)
     }
 }

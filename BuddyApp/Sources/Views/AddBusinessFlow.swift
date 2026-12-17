@@ -179,8 +179,10 @@ struct AddBusinessFlow: View {
                         .padding(.horizontal, 16).frame(height: 50)
                         .background(Color.surface, in: Capsule())
                         .cardShadow()
-                    Text("Los visitantes te escriben aquí. Puedes cambiarlo después.")
+                    // El WhatsApp es privado: el mismo texto que Mi negocio > Contacto.
+                    Text("Solo lo usamos para avisarte de mensajes nuevos. Los viajeros no lo ven.")
                         .font(BT.caption1).foregroundStyle(Color.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 // Consentimiento explícito (Ley 29733): una casilla clara junto al botón.
                 Button { Haptic.light(); authorized.toggle() } label: {
@@ -312,13 +314,26 @@ struct AddBusinessFlow: View {
         let phone = contact.filter(\.isNumber)
         do {
             let token = try await FincasAuth.validIdToken()
-            try await FincasAuth.requestBusiness(idToken: token, name: n, city: city.trimmingCharacters(in: .whitespaces),
-                                                 phone: phone.isEmpty ? nil : phone)
-            var b = ProtoBusiness(id: "pending-" + UUID().uuidString, name: n, category: category ?? "",
-                                  contact: phone, pending: true)
-            if let location { b.locations = [location] }
-            AccountStore.shared.businesses.append(b)
-            AccountStore.shared.activeBusinessId = b.id
+            try await BusinessRequestLogic.submit(
+                name: n,
+                openRequests: { BusinessRequestLogic.openRequests(try await FincasAuth.session(idToken: token)) },
+                send: {
+                    try await FincasAuth.requestBusiness(idToken: token, name: n, city: city.trimmingCharacters(in: .whitespaces),
+                                                         phone: phone.isEmpty ? nil : phone)
+                })
+            let store = AccountStore.shared
+            if let i = store.businesses.firstIndex(where: { $0.pending == true && BusinessRequestLogic.sameName($0.name, n) }) {
+                // Ya estaba en el teléfono: se queda el mismo, con lo último que eligió.
+                store.businesses[i].category = category ?? store.businesses[i].category
+                if !phone.isEmpty { store.businesses[i].contact = phone }
+                store.activeBusinessId = store.businesses[i].id
+            } else {
+                var b = ProtoBusiness(id: "pending-" + UUID().uuidString, name: n, category: category ?? "",
+                                      contact: phone, pending: true)
+                if let location { b.locations = [location] }
+                store.businesses.append(b)
+                store.activeBusinessId = b.id
+            }
             Haptic.success()
             onDone()
         } catch let e as FincasAuth.FincasError {
@@ -327,6 +342,46 @@ struct AddBusinessFlow: View {
         } catch {
             errorText = "No pudimos enviar la solicitud. Revisa tu conexión e intenta de nuevo."
         }
+    }
+}
+
+/// «Crear negocio»: las reglas, sin pantalla ni servidor (Android BusinessRequestLogic, 15 Dic 2026).
+enum BusinessRequestLogic {
+    private static func fold(_ s: String) -> String {
+        s.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "es"))
+    }
+
+    static func sameName(_ a: String, _ b: String) -> Bool { fold(a) == fold(b) }
+
+    /// Los negocios que esta persona tiene esperando aprobación, según la sesión de Apartalo. Sin
+    /// negocios responde business_pending con un nombre; con negocios, la lista `pending`.
+    /// nil = la respuesta no lo dice (join_pending solo habla de la invitación).
+    static func openRequests(_ answer: FincasAuth.SessionAnswer) -> [String]? {
+        switch answer.status {
+        case "business_pending": return [answer.businessName].compactMap { $0 }.filter { !fold($0).isEmpty }
+        case "active":           return answer.pending?.filter { $0.kind == "business" }.compactMap(\.businessName)
+        case "no_invitation":    return []
+        default:                 return nil
+        }
+    }
+
+    /// Apartalo acepta una sola solicitud abierta por persona y a la segunda responde igual que si
+    /// la guardara; por eso se mira antes: con otro negocio en revisión se avisa, y si ya llegó este
+    /// mismo (se cortó la señal al enviarlo) no se manda dos veces.
+    static func submit(name: String, openRequests: () async throws -> [String]?, send: () async throws -> Void) async throws {
+        let open = try await openRequests() ?? []
+        if open.contains(where: { sameName($0, name) }) { return }
+        if let other = open.first {
+            throw FincasAuth.FincasError.server("\(other) todavía está en revisión. Cuando lo aprobemos podrás crear otro negocio.")
+        }
+        try await send()
+        Telemetry.used(.addBusiness)
+    }
+
+    /// La categoría del catálogo con el nombre elegido en «¿Qué ofreces?».
+    static func categoryId(for name: String, in catalog: [APISpotCategory]) -> String? {
+        catalog.first { sameName($0.name, name) }?.id
     }
 }
 

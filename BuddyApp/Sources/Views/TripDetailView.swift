@@ -1703,6 +1703,40 @@ struct BusinessChatTarget: Identifiable, Hashable {
     var autoSend = false
 }
 
+/// Última conversación vista, en memoria: al volver a abrir un chat se pinta al
+/// instante y la red solo actualiza por detrás (Keyla, 4 Dic 2026: «parece que recarga»).
+private extension View {
+    /// Voltea en vertical: la lista del chat y cada fila (dos vueltas = derecho).
+    func flippedForChat() -> some View { scaleEffect(x: 1, y: -1, anchor: .center) }
+
+    /// Marca si la lista está en el final (con 40 pt de margen). iOS 17: se asume abajo.
+    @ViewBuilder func tracksBottom(_ atBottom: Binding<Bool>) -> some View {
+        if #available(iOS 18.0, *) {
+            self.onScrollGeometryChange(for: Bool.self) { g in
+                g.visibleRect.minY <= 40
+            } action: { _, v in atBottom.wrappedValue = v }
+        } else { self }
+    }
+}
+
+/// Curva del teclado de iOS (UIView.AnimationCurve 7) como Bézier: el chat se mueve a la
+/// par del teclado con la duración que trae la notificación.
+
+@MainActor final class BizThreadCache {
+    static let shared = BizThreadCache()
+    private var byConversation: [String: BizThread] = [:]
+    private var conversationBySpot: [String: String] = [:]
+    func thread(conversationId: String?, spotId: String?) -> (String, BizThread)? {
+        guard let id = conversationId ?? spotId.flatMap({ conversationBySpot[$0] }),
+              let t = byConversation[id] else { return nil }
+        return (id, t)
+    }
+    func store(_ t: BizThread, conversationId: String, spotId: String?) {
+        byConversation[conversationId] = t
+        if let spotId { conversationBySpot[spotId] = conversationId }
+    }
+}
+
 struct BusinessChatView: View {
     let target: BusinessChatTarget
     /// true = se empuja en la navegación de quien lo abre (desliza desde la derecha),
@@ -1729,8 +1763,13 @@ struct BusinessChatView: View {
     @State private var cardPhoto: BizCard? = nil
     @Namespace private var cardZoom
     @FocusState private var focused: Bool
+    @State private var keyboardInset: CGFloat = 0
+    @State private var chatBottomY: CGFloat = 0
 
-    @State private var keyboardUp = false
+    /// Única fuente del teclado: lo que el teclado tapa del chat (pt). La lista y el campo
+    /// se acomodan con este valor, en la misma animación (4 Dic 2026).
+    /// El final de la lista está a la vista: solo entonces un mensaje nuevo baja la lista.
+    @State private var atBottom = true
     @State private var otherReadAt: String? = nil
     @ObservedObject private var spotInfo = SpotInfoStore.shared
     @ObservedObject private var ownerPhotos = OwnerPhotoStore.shared
@@ -1752,57 +1791,95 @@ struct BusinessChatView: View {
                 .navigationBarBackButtonHidden(true)
                 // Sin barra de pestañas en el chat (como la Publicación, 1 Dic 2026).
                 .hidesBuddyTabBar()
+                // Deslizar desde el borde izquierdo vuelve atrás (la flecha propia quita el gesto nativo).
+                .edgeSwipeBack { dismiss() }
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         } else {
             NavigationStack { chatContent }
                 .tracksScreen(.chat)
+                .edgeSwipeBack { dismiss() }
         }
     }
 
     @ViewBuilder private var chatContent: some View {
             VStack(spacing: 0) {
                 chatHeader
-                if let pinned = pinnedCard {
+                // Sin tarjeta fija arriba: cada mensaje muestra la suya (Keyla, 4 Dic 2026).
+                if false, let pinned = pinnedCard {
                     pinnedView(pinned).padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 4)
                 }
                 ScrollViewReader { proxy in
+                    // Lista invertida (como las apps de chat): su borde fijo es el mensaje más
+                    // nuevo. Cuando el teclado achica la lista, el último mensaje queda en su
+                    // lugar sin ningún desplazamiento extra (4 Dic 2026).
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 4) {
-                            if loading {
-                                ProgressView().tint(Color.brand).frame(maxWidth: .infinity).padding(.top, 40)
-                            } else if messages.isEmpty {
-                                Text(side == "traveler"
-                                     ? "Escribe tu mensaje. El negocio te responderá aquí."
-                                     : "Aún no hay mensajes.")
-                                    .font(BT.footnote).foregroundStyle(Color.inkMuted)
-                                    .multilineTextAlignment(.center).frame(maxWidth: .infinity)
-                                    .padding(.top, 40).padding(.horizontal, Spacing.xl)
-                            }
-                            ForEach(Array(messages.enumerated()), id: \.element.id) { i, m in
-                                messageRow(i, m).id(m.id)
-                            }
-                            // Ancla al final: una fila puede tener varias vistas (tarjeta de reserva + nota).
+                        // VStack (no Lazy): alturas reales, la lista no pierde su lugar.
+                        VStack(alignment: .leading, spacing: 4) {
+                            // Ancla del final (arriba en la lista invertida).
                             Color.clear.frame(height: 1).id("chat-bottom")
+                            ForEach(Array(messages.enumerated()).reversed(), id: \.element.id) { i, m in
+                                // Una fila puede tener varias vistas (burbuja, hora, nota): se
+                                // agrupan para voltearlas juntas y conservar su orden.
+                                VStack(alignment: .leading, spacing: 4) { messageRow(i, m) }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .id(m.id).flippedForChat()
+                            }
+                            Group {
+                                if loading {
+                                    ProgressView().tint(Color.brand).frame(maxWidth: .infinity).padding(.top, 40)
+                                } else if messages.isEmpty {
+                                    Text(side == "traveler"
+                                         ? "Escribe tu mensaje. El negocio te responderá aquí."
+                                         : "Aún no hay mensajes.")
+                                        .font(BT.footnote).foregroundStyle(Color.inkMuted)
+                                        .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                                        .padding(.top, 40).padding(.horizontal, Spacing.xl)
+                                }
+                            }
+                            .flippedForChat()
                         }
                         .padding(.horizontal, 14).padding(.vertical, Spacing.md)
                     }
+                    .flippedForChat()
                     .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: messages.count) { _, _ in
-                        if !messages.isEmpty { withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
+                    .onChange(of: messages.count) { old, new in
+                        guard new > old, old > 0 else { return }
+                        // Mensaje propio: siempre al final. Ajeno: solo si ya estaba abajo
+                        // (no interrumpe a quien lee mensajes anteriores).
+                        if messages.last?.senderRole == side || atBottom {
+                            withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("chat-bottom", anchor: .top) }
+                        }
+                    }
+                    // ¿Está en el final? Se lee de la posición real de la lista.
+                    .tracksBottom($atBottom)
+                    // Teclado: un solo aviso (abrir, cerrar, cambiar de alto, cerrar
+                    // arrastrando) y un solo valor. Sigue la curva y duración del teclado.
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
+                        let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
+                        let target = max(0, chatBottomY - end.minY)
+                        guard abs(target - keyboardInset) > 0.5 else { return }
+                        withAnimation(keyboardAnimation(n)) { keyboardInset = target }
                     }
                 }
-                if side == "traveler" { paymentNote }
-                if side == "traveler", !blocked, text.isEmpty, !quickQuestions.isEmpty { quickRow }
-                composer
-                    // En el teléfono el teclado tapaba el campo al abrir el chat desde «Pedir por chat» (Keyla, 2 Dic 2026).
-                    .liftAboveKeyboard()
+                VStack(spacing: 0) {
+                    if side == "traveler", !blocked, text.isEmpty, !quickQuestions.isEmpty { quickRow }
+                    composer
+                }
+                // Tocar Enviar o una pregunta rápida no cierra el teclado (Keyla, 4 Dic 2026).
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                    KeyboardDismisser.keepOpenZones["business-chat"] = $0
+                }
+                .onDisappear { KeyboardDismisser.keepOpenZones["business-chat"] = nil }
             }
+            // El teclado achica la lista y sube el campo juntos: no tapa los últimos mensajes
+            // (antes solo subía el campo, encima de la lista; Keyla, 4 Dic 2026).
+            .padding(.bottom, keyboardInset)
+            .ignoresSafeArea(.keyboard)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { chatBottomY = $0 }
             .background(ConexionesStyle.fondo.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(item: $productRoute) { r in ProductDetailView(route: r) }
-            .navigationDestination(item: $businessCard) { c in PlaceDestination(card: c) }
+            .navigationDestination(item: $businessCard) { c in PlaceDestination(card: c, source: .chat) }
             .navigationDestination(isPresented: $showProfile) {
                 if let travelerId { TravelerProfileView(travelerId: travelerId, previewName: target.title) }
             }
@@ -1975,18 +2052,6 @@ struct BusinessChatView: View {
         businessCard = card
     }
 
-    /// Nota de pago, centrada encima de las preguntas rápidas (solo el visitante).
-    private var paymentNote: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "lock").font(.system(size: 14))
-            Text("Pagas directamente al negocio. Buddy no cobra ni guarda pagos.").buddyFont(12)
-        }
-        .foregroundStyle(Color.inkMuted)
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 26).padding(.top, 8)
-    }
-
     /// Preguntas rápidas según la categoría del negocio (Keyla, 1 Dic 2026).
     private var quickQuestions: [String] {
         let cat = (target.category ?? "").folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
@@ -2073,7 +2138,8 @@ struct BusinessChatView: View {
                 .padding(.bottom, 10)
             }
         } else {
-        if let card = m.card, card != pinnedCard {
+        // Cada mensaje con su tarjeta de producto, encima del mensaje (Keyla, 4 Dic 2026).
+        if let card = m.card {
             cardView(card).frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         }
         HStack(alignment: .bottom, spacing: 8) {
@@ -2115,19 +2181,12 @@ struct BusinessChatView: View {
         }
     }
 
-    /// Tarjeta «RESERVA · Esperando respuesta» (tablero «Transporte · 2. Solicitud enviada»).
+    /// Tarjeta «RESERVA» (sin la etiqueta «Esperando respuesta»: Keyla, 4 Dic 2026) (tablero «Transporte · 2. Solicitud enviada»).
     private func reservaCard(_ r: ReservaRequest, image: String?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("RESERVA").buddyFont(10, .bold).tracking(1).foregroundStyle(Color.terracota600)
                 Spacer()
-                HStack(spacing: 5) {
-                    Image(systemName: "clock").font(.system(size: 11, weight: .bold))
-                    Text("Esperando respuesta").buddyFont(11, .bold)
-                }
-                .foregroundStyle(Color(hex: "8A3F14"))
-                .padding(.horizontal, 9).frame(height: 24)
-                .background(Color(hex: "FBE7DA"), in: Capsule())
             }
             HStack(spacing: 10) {
                 Color.paleSage.frame(width: 48, height: 48)
@@ -2280,6 +2339,11 @@ struct BusinessChatView: View {
 
     private func open() async {
         pendingCard = target.card
+        if let (id, t) = BizThreadCache.shared.thread(conversationId: target.conversationId, spotId: target.spotId) {
+            conversationId = id
+            apply(t)
+            loading = false
+        }
         do {
             if let id = target.conversationId {
                 conversationId = id
@@ -2294,7 +2358,7 @@ struct BusinessChatView: View {
                 text = d
                 if target.autoSend { await send() }
             }
-            focused = true
+            // El teclado se abre solo cuando la persona toca el campo (Keyla, 4 Dic 2026).
         } catch {
             errorText = message(for: error)
         }
@@ -2304,13 +2368,19 @@ struct BusinessChatView: View {
     private func reload() async {
         guard let id = conversationId,
               let thread = try? await APIClient.shared.businessChatMessages(conversationId: id) else { return }
-        side = thread.side
-        if let t = thread.conversation?.travelerId { travelerId = t }
-        blocked = thread.blocked ?? false
-        blockedByMe = thread.blockedByMe ?? false
-        otherReadAt = thread.otherReadAt
-        if thread.messages != messages { messages = thread.messages }
+        BizThreadCache.shared.store(thread, conversationId: id, spotId: target.spotId)
+        apply(thread)
         BizPending.shared.markOpened(id)
+    }
+
+    /// Solo cambia lo que cambió: con los mismos mensajes la lista no se vuelve a dibujar.
+    private func apply(_ thread: BizThread) {
+        if side != thread.side { side = thread.side }
+        if let t = thread.conversation?.travelerId, travelerId != t { travelerId = t }
+        if blocked != (thread.blocked ?? false) { blocked = thread.blocked ?? false }
+        if blockedByMe != (thread.blockedByMe ?? false) { blockedByMe = thread.blockedByMe ?? false }
+        if otherReadAt != thread.otherReadAt { otherReadAt = thread.otherReadAt }
+        if thread.messages != messages { messages = thread.messages }
     }
 
     private func report(_ reason: String) async {

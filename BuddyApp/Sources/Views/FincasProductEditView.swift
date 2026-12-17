@@ -92,13 +92,13 @@ struct FincasProductEditView: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .keyboardDoneBar()
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .safeAreaInset(edge: .bottom, spacing: 0) { VStack(spacing: 0) {
             ProductBottomBar(title: focusId.map { $0.hasPrefix("new-") ? "Agregar presentación" : "Guardar cambios" } ?? "Guardar cambios",
                              busy: saving) {
                 editFocus = nil
                 Task { await save() }
             }
-        }
+        }.liftsAboveKeyboard() }
         .background(Color.lienzo)
         .toolbar(.hidden, for: .navigationBar)
         .hidesBuddyTabBar()

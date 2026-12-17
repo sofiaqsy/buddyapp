@@ -139,7 +139,7 @@ struct TripCommentsView: View {
             let _ = (v.landingChrome = AnyView(postTopBar))
             v
         }
-        .navigationDestination(item: $openSpot) { card in PlaceDestination(card: card) }
+        .navigationDestination(item: $openSpot) { card in PlaceDestination(card: card, source: .community) }
         .modifier(dialogs)
     }
 

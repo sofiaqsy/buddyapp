@@ -79,7 +79,7 @@ struct LinkBusinessView: View {
         let list = (answer?.businesses ?? []).filter { $0.farmId != nil }
         if answer?.status == "business_pending" {
             infoCard(icon: "clock", title: "Tu negocio está en revisión",
-                     text: "\(answer?.businessName ?? "Tu negocio") está en revisión. Te avisaremos cuando esté listo.")
+                     text: "\(answer?.businessName ?? "Tu negocio") está en revisión. Entra a Cambiar de cuenta para ver si ya está aprobado.")
         } else if !list.isEmpty {
             // Texto propio: SectionTitle pasa todo a minúscula y "Apartalo" es un nombre.
             HStack(spacing: 8) {
