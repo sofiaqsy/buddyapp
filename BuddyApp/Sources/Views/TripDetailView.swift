@@ -1701,6 +1701,10 @@ struct BusinessChatTarget: Identifiable, Hashable {
     var draft: String? = nil
     /// true = el texto se envía solo al abrir (pedir reserva, hasta tener reservas).
     var autoSend = false
+    /// true = se abre como el negocio (bandeja del negocio o aviso de una pregunta).
+    var asBusiness = false
+    /// «Pedir reserva»: viaja junto con el mensaje `draft`.
+    var booking: BookingDraft? = nil
 }
 
 /// Última conversación vista, en memoria: al volver a abrir un chat se pinta al
@@ -1726,9 +1730,10 @@ private extension View {
     static let shared = BizThreadCache()
     private var byConversation: [String: BizThread] = [:]
     private var conversationBySpot: [String: String] = [:]
-    func thread(conversationId: String?, spotId: String?) -> (String, BizThread)? {
+    func thread(conversationId: String?, spotId: String?, asBusiness: Bool = false) -> (String, BizThread)? {
         guard let id = conversationId ?? spotId.flatMap({ conversationBySpot[$0] }),
-              let t = byConversation[id] else { return nil }
+              // Una copia del otro lado mostraría los mensajes al revés.
+              let t = byConversation[id], (t.side == "business") == asBusiness else { return nil }
         return (id, t)
     }
     func store(_ t: BizThread, conversationId: String, spotId: String?) {
@@ -1748,6 +1753,12 @@ struct BusinessChatView: View {
     @State private var messages: [BizMessage] = []
     @State private var side = "traveler"
     @State private var pendingCard: BizCard? = nil
+    /// Estado de las reservas de este chat y la que se está cambiando.
+    @State private var bookings: [BizBooking] = []
+    @State private var bookingWorking = false
+    @State private var bookingSent = false
+    @State private var proposing: BizBooking? = nil
+    @State private var cancelling: BizBooking? = nil
     @State private var draftUsed = false
     @State private var text = ""
     @State private var sending = false
@@ -1879,6 +1890,13 @@ struct BusinessChatView: View {
             .background(ConexionesStyle.fondo.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(item: $productRoute) { r in ProductDetailView(route: r) }
+            .navigationDestination(item: $proposing) { b in ProposeTimeView(booking: b) { replaceBooking($0) } }
+            .alert("¿Cancelar la reserva?", isPresented: Binding(get: { cancelling != nil }, set: { if !$0 { cancelling = nil } }), presenting: cancelling) { b in
+                Button("Volver", role: .cancel) {}
+                Button("Cancelar reserva", role: .destructive) { Task { await changeBooking { try await APIClient.shared.cancelBooking(b) } } }
+            } message: { b in
+                Text("\(b.serviceName), \(BookingRules.whenInline(b.date, b.time)). Le avisamos al negocio en este chat.")
+            }
             .navigationDestination(item: $businessCard) { c in PlaceDestination(card: c, source: .chat) }
             .navigationDestination(isPresented: $showProfile) {
                 if let travelerId { TravelerProfileView(travelerId: travelerId, previewName: target.title) }
@@ -2116,7 +2134,9 @@ struct BusinessChatView: View {
         }
         if let r = ReservaRequest(body: m.body) {
             // Si la tarjeta del servicio ya estaba en el chat, el mensaje va sin ella: se usa la última foto conocida.
-            reservaCard(r, image: m.card?.imageUrl ?? target.card?.imageUrl
+            let booking = bookings.first { $0.messageId == m.id }
+            let past = booking == nil && r.isPast(sentAt: m.createdAt.flatMap { BuddyFormat.parseISO($0) })
+            reservaCard(r, booking: booking, past: past, image: m.card?.imageUrl ?? target.card?.imageUrl
                         ?? messages.last(where: { $0.card?.imageUrl != nil })?.card?.imageUrl ?? businessPhoto)
                 .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
             HStack(spacing: 4) {
@@ -2126,7 +2146,8 @@ struct BusinessChatView: View {
             .buddyFont(11).foregroundStyle(Color.inkMuted)
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
             .padding(.horizontal, 4).padding(.top, 2).padding(.bottom, 6)
-            if mine, side == "traveler", m.id == messages.last(where: { ReservaRequest(body: $0.body) != nil })?.id {
+            if mine, side == "traveler", m.id == messages.last(where: { ReservaRequest(body: $0.body) != nil })?.id,
+               booking.map({ $0.status == "pending" }) ?? !past {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "info.circle").font(.system(size: 16)).foregroundStyle(Color.verde900)
                     Text("\(readableBusinessName(target.title)) te responde en este chat: confirma la reserva o propone otro horario.")
@@ -2182,11 +2203,86 @@ struct BusinessChatView: View {
     }
 
     /// Tarjeta «RESERVA» (sin la etiqueta «Esperando respuesta»: Keyla, 4 Dic 2026) (tablero «Transporte · 2. Solicitud enviada»).
-    private func reservaCard(_ r: ReservaRequest, image: String?) -> some View {
+    /// Desde el 17 Dic 2026 el estado es real (sale del servidor) y la tarjeta trae sus botones.
+    private func reservaCard(_ r: ReservaRequest, booking: BizBooking?, past: Bool, image: String?) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            reservaInfo(r, booking: booking, past: past, image: image).accessibilityElement(children: .combine)
+            if let booking { reservaActions(booking) }
+        }
+        .padding(14)
+        .frame(maxWidth: 310)
+        .background(Color.white, in: UnevenRoundedRectangle(topLeadingRadius: 22, bottomLeadingRadius: 22,
+                                                            bottomTrailingRadius: 6, topTrailingRadius: 22))
+        .shadow(color: .black.opacity(0.06), radius: 5, y: 2)
+    }
+
+    /// Lo que cada lado puede hacer ahora; vencida o cancelada no tiene botones.
+    @ViewBuilder private func reservaActions(_ b: BizBooking) -> some View {
+        if side == "business" {
+            if b.status == "pending" {
+                BookingButtons(secondary: "Otro horario", primary: "Aceptar", working: bookingWorking,
+                               onSecondary: { var p = b; p.travelerName = target.title; proposing = p },
+                               onPrimary: { Task { await changeBooking { try await APIClient.shared.acceptBooking(b, asBusiness: true) } } })
+                    .disabled(bookingWorking)
+            } else if b.status == "proposed", let d = b.proposedDate, let t = b.proposedTime {
+                Text("Propusiste \(BookingRules.whenInline(d, t)).").buddyFont(13, .semibold).foregroundStyle(Color(hex: "8A3F14"))
+            }
+        } else if b.status == "proposed", let d = b.proposedDate, let t = b.proposedTime {
+            Text("\(readableBusinessName(target.title)) propone \(BookingRules.whenInline(d, t))\(b.proposedReturnTime.map { ", regreso \(BookingRules.shortTime($0))" } ?? "").")
+                .buddyFont(14, .semibold).foregroundStyle(Color(hex: "8A3F14")).fixedSize(horizontal: false, vertical: true)
+            BookingButtons(secondary: "Cancelar", primary: "Aceptar horario", working: bookingWorking,
+                           onSecondary: { cancelling = b },
+                           onPrimary: { Task { await changeBooking { try await APIClient.shared.acceptBooking(b, asBusiness: false) } } })
+                .disabled(bookingWorking)
+        } else if b.status == "pending" || b.status == "confirmed" && b.date >= BookingRules.today() {
+            Button { cancelling = b } label: {
+                Text(b.status == "pending" ? "Cancelar solicitud" : "Cancelar reserva").buddyFont(14, .bold)
+                    .foregroundStyle(Color.errorRed).frame(maxWidth: .infinity).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).disabled(bookingWorking)
+        }
+    }
+
+    private func replaceBooking(_ b: BizBooking) {
+        if let i = bookings.firstIndex(where: { $0.id == b.id }) { bookings[i] = b }
+    }
+
+    private func changeBooking(_ action: () async throws -> BizBooking) async {
+        bookingWorking = true; errorText = nil
+        defer { bookingWorking = false }
+        do { replaceBooking(try await action()); Haptic.success() } catch { errorText = bookingErrorText(error) }
+        await reload()
+    }
+
+    /// Los datos del mensaje; si se aceptó otro horario, la fecha y la hora nuevas.
+    private func reservaFields(_ r: ReservaRequest, _ b: BizBooking?) -> [(label: String, value: String)] {
+        guard let b else { return r.fields }
+        return r.fields.map { f in
+            switch f.label {
+            case "Fecha": return (f.label, BookingRules.dayText(b.date))
+            case "Hora", "Recojo": return (f.label, BookingRules.shortTime(b.time))
+            case "Regreso": return (f.label, b.returnTime.map(BookingRules.shortTime) ?? f.value)
+            default: return f
+            }
+        }
+    }
+
+    private func reservaInfo(_ r: ReservaRequest, booking: BizBooking?, past: Bool, image: String?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("RESERVA").buddyFont(10, .bold).tracking(1).foregroundStyle(Color.terracota600)
                 Spacer()
+                if let booking {
+                    let ok = booking.status == "confirmed"
+                    let waiting = booking.status == "pending" || booking.status == "proposed"
+                    Text(booking.statusText(asBusiness: side == "business")).buddyFont(11, .bold)
+                        .foregroundStyle(ok ? Color.success : waiting ? Color(hex: "8A3F14") : Color.inkMuted)
+                        .padding(.horizontal, 10).frame(minHeight: 24)
+                        .background(ok ? Color.paleSage : waiting ? Color(hex: "FBE7DA") : Color.pista, in: Capsule())
+                } else if past {
+                    Text("Vencida").buddyFont(11, .bold).foregroundStyle(Color.inkMuted)
+                        .padding(.horizontal, 10).frame(minHeight: 24).background(Color.pista, in: Capsule())
+                }
             }
             HStack(spacing: 10) {
                 Color.paleSage.frame(width: 48, height: 48)
@@ -2198,7 +2294,7 @@ struct BusinessChatView: View {
                 }
             }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                ForEach(r.fields, id: \.label) { f in
+                ForEach(reservaFields(r, booking), id: \.label) { f in
                     VStack(alignment: .leading, spacing: 1) {
                         Text(f.label).buddyFont(11).foregroundStyle(Color.inkMuted)
                         Text(f.value).buddyFont(14, .heavy).foregroundStyle(Color.verde900).lineLimit(1).minimumScaleFactor(0.8)
@@ -2214,18 +2310,12 @@ struct BusinessChatView: View {
             if let total = r.total {
                 Divider()
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Total a pagar a \(readableBusinessName(target.title))").buddyFont(13).foregroundStyle(Color.inkMuted)
+                    Text(side == "business" ? "\(target.title) te paga" : "Total a pagar a \(readableBusinessName(target.title))").buddyFont(13).foregroundStyle(Color.inkMuted)
                     Spacer()
                     Text(total).buddyFont(17, .heavy).foregroundStyle(Color.verde900)
                 }
             }
         }
-        .padding(14)
-        .frame(maxWidth: 310)
-        .background(Color.white, in: UnevenRoundedRectangle(topLeadingRadius: 22, bottomLeadingRadius: 22,
-                                                            bottomTrailingRadius: 6, topTrailingRadius: 22))
-        .shadow(color: .black.opacity(0.06), radius: 5, y: 2)
-        .accessibilityElement(children: .combine)
     }
 
     // MARK: Burbujas
@@ -2339,7 +2429,7 @@ struct BusinessChatView: View {
 
     private func open() async {
         pendingCard = target.card
-        if let (id, t) = BizThreadCache.shared.thread(conversationId: target.conversationId, spotId: target.spotId) {
+        if let (id, t) = BizThreadCache.shared.thread(conversationId: target.conversationId, spotId: target.spotId, asBusiness: target.asBusiness) {
             conversationId = id
             apply(t)
             loading = false
@@ -2367,7 +2457,7 @@ struct BusinessChatView: View {
 
     private func reload() async {
         guard let id = conversationId,
-              let thread = try? await APIClient.shared.businessChatMessages(conversationId: id) else { return }
+              let thread = try? await APIClient.shared.businessChatMessages(conversationId: id, asBusiness: target.asBusiness) else { return }
         BizThreadCache.shared.store(thread, conversationId: id, spotId: target.spotId)
         apply(thread)
         BizPending.shared.markOpened(id)
@@ -2380,6 +2470,7 @@ struct BusinessChatView: View {
         if blocked != (thread.blocked ?? false) { blocked = thread.blocked ?? false }
         if blockedByMe != (thread.blockedByMe ?? false) { blockedByMe = thread.blockedByMe ?? false }
         if otherReadAt != thread.otherReadAt { otherReadAt = thread.otherReadAt }
+        if let b = thread.bookings, b != bookings { bookings = b }
         if thread.messages != messages { messages = thread.messages }
     }
 
@@ -2387,7 +2478,7 @@ struct BusinessChatView: View {
         guard let id = conversationId else { return }
         errorText = nil
         do {
-            try await APIClient.shared.reportBusinessChat(conversationId: id, reason: reason)
+            try await APIClient.shared.reportBusinessChat(conversationId: id, reason: reason, asBusiness: target.asBusiness)
             noticeText = "Gracias. Revisaremos este reporte."
             Haptic.success()
         } catch {
@@ -2399,7 +2490,7 @@ struct BusinessChatView: View {
         guard let id = conversationId else { return }
         errorText = nil
         do {
-            try await APIClient.shared.blockBusinessChat(conversationId: id)
+            try await APIClient.shared.blockBusinessChat(conversationId: id, asBusiness: target.asBusiness)
             blocked = true; blockedByMe = true
             focused = false
             Haptic.success()
@@ -2411,11 +2502,15 @@ struct BusinessChatView: View {
     private func send() async {
         guard let id = conversationId else { return }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // La reserva va solo con su propio mensaje: si la persona lo cambió, es un mensaje normal.
+        let booking = !bookingSent && body == target.draft?.trimmingCharacters(in: .whitespacesAndNewlines) ? target.booking : nil
         sending = true
         errorText = nil
         defer { sending = false }
         do {
-            let m = try await APIClient.shared.sendBusinessChat(conversationId: id, body: body, card: pendingCard)
+            let m = try await APIClient.shared.sendBusinessChat(conversationId: id, body: body, card: pendingCard, asBusiness: target.asBusiness, booking: booking)
+            if booking != nil { bookingSent = true }
+            if let b = m.booking { bookings.append(b) }
             if side != "business", !messages.contains(where: { $0.senderRole == m.senderRole }), let spot = target.spotId {
                 Telemetry.track(.businessQuestionSent(businessId: spot.lowercased(), conversationId: id.lowercased(), pendingCard.map { $0.kind == "product" ? .product : .place } ?? .none))
             }
@@ -2425,6 +2520,8 @@ struct BusinessChatView: View {
             Haptic.success()
         } catch {
             errorText = message(for: error)
+            // 409: ya estaba pedida. El texto no se queda en el campo para mandarlo sin reserva.
+            if booking != nil, case APIError.server(409, _) = error { text = ""; pendingCard = nil; bookingSent = true }
         }
     }
 

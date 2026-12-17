@@ -14,7 +14,22 @@ struct BusinessHomeView: View {
     var onLogout: () -> Void = {}
     @ObservedObject private var store = AccountStore.shared
     @State private var offersServices = false   // negocio de servicios (Keyla, 29 Nov 2026)
-    @State private var section = 1   // 1 Mi negocio (primero) · 0 Productos (Keyla 20 Nov 2026)
+    @State private var section = 1   // 1 Mi negocio (primero) · 0 Productos (Keyla 20 Nov 2026) · 2 Reservas
+    @StateObject private var bookings = BusinessBookings()
+    @Environment(\.scenePhase) private var scenePhase
+    /// Reservas solo para quien ofrece servicios (o ya recibió una): una tienda de café no la necesita.
+    private var showsBookings: Bool {
+        isLinked && (offersServices || !bookings.items.isEmpty
+                     || remote.contains { ($0.presentations ?? []).contains { OfferUnits.isService($0.unit ?? "") } })
+    }
+    private var tabs: [SegmentedTabs.Option] {
+        showsBookings
+            ? [.init(id: "1", label: "Mi negocio"), .init(id: "0", label: "Productos"),
+               .init(id: "2", label: "Reservas", weight: 1.15, badge: BookingRules.toAnswer(bookings.items))]
+            : [.init(id: "1", label: "Mi negocio"), .init(id: "0", label: "Productos y servicios")]
+    }
+    /// Al cambiar a una cuenta sin Reservas, vuelve a Mi negocio.
+    private var shownSection: Int { section == 2 && !showsBookings ? 1 : section }
     @State private var newName = ""
     @State private var newPrice = ""
     @State private var editing: ProtoProduct? = nil
@@ -50,21 +65,21 @@ struct BusinessHomeView: View {
                             .presentationDetents([.medium, .large])
                     }
                 if !isLinked { Color.clear.frame(height: 0).task { await checkApproval() } }  // el chip "En revisión" ya lo dice; se consulta solo (Keyla, 21 Nov 2026)
-                SegmentedTabs(options: [.init(id: "1", label: "Mi negocio"),
-                                        .init(id: "0", label: "Productos y servicios")],
-                              selection: Binding(get: { String(section) }, set: { section = Int($0) ?? 1 }))
+                SegmentedTabs(options: tabs,
+                              selection: Binding(get: { String(shownSection) }, set: { section = Int($0) ?? 1 }))
                 // Las dos secciones quedan vivas; solo se oculta la otra. Así cambiar
                 // entre Mi negocio y Productos no vuelve a cargar (Keyla, 26 Nov 2026).
                 ZStack(alignment: .top) {
                     Group {
                         if isLinked { remoteProducts } else { productsLocked }
                     }
-                    .keptAlive(visible: section == 0)
+                    .keptAlive(visible: shownSection == 0)
                     BusinessProfileEditor(businessId: business.id, isLinked: isLinked,
                                           hasProducts: isLinked ? shownTotal > 0 : !live.products.isEmpty,
                                           checklistReady: !isLinked || remoteLoaded,
                                           onShowProducts: { withAnimation { section = 0 } })
-                        .keptAlive(visible: section == 1)
+                        .keptAlive(visible: shownSection == 1)
+                    if shownSection == 2 { BusinessBookingsTab(farmId: business.id, store: bookings) }
                 }
             }
             .padding(.horizontal, Spacing.edge)
@@ -82,7 +97,18 @@ struct BusinessHomeView: View {
         .onReceive(NotificationCenter.default.publisher(for: .fincasProductsChanged)) { note in
             if isLinked, (note.object as? String) == business.id { Task { await loadRemote(reset: true) } }
         }
-        .refreshable { if isLinked { await Task { await loadRemote(reset: true) }.value } }
+        .refreshable {
+            if isLinked {
+                await Task { async let p: Void = loadRemote(reset: true); async let r: Void = bookings.load(farmId: business.id); _ = await (p, r) }.value
+            }
+        }
+        // Reservas: al entrar, al volver a la app y cuando llega un aviso con la app abierta.
+        .task(id: "\(business.id)|\(scenePhase == .active)") {
+            if isLinked, scenePhase == .active { await Task { await bookings.load(farmId: business.id) }.value }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pushReceivedForeground)) { _ in
+            if isLinked { Task { await bookings.load(farmId: business.id) } }
+        }
         .alert("Cambiar precio", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
             TextField("Precio", text: $editPrice).decimalInput($editPrice)
             Button("Guardar") {

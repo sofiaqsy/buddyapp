@@ -310,6 +310,47 @@ struct ServiceRow: View {
     }
 }
 
+/// Tarjeta de un tour o viaje en la sección «Transporte» de Inicio
+/// (tablero «Inicio · Transporte primero», 17 Dic 2026). Con ícono y no con foto:
+/// los tours de un negocio suelen llevar la misma foto del local.
+struct TransportCard: View {
+    let tile: LocalProductTile
+    /// Con más de un negocio, la tarjeta dice de quién es.
+    var showsBusiness = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            BuddyIcon(name: .transporte, size: 22)
+                .frame(width: 40, height: 40)
+                .background(Color.paleSage, in: RoundedRectangle(cornerRadius: 14))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(tile.product.name).font(.system(size: 16, weight: .bold)).foregroundStyle(Color.verde900)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                if showsBusiness {
+                    Text("por \(readableBusinessName(tile.card.name))").font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 3) {
+                if let price = tile.pres?.price {
+                    (Text(BuddyFormat.priceShort(price)).font(.system(size: 17, weight: .bold)).foregroundStyle(Color.verde900)
+                     + Text((tile.pres?.label).map { " \($0)" } ?? "").font(.system(size: 13)).foregroundStyle(Color.inkMuted))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                }
+                if let group = OfferUnits.groupLine(tile.product.presentations ?? [], shown: tile.pres) {
+                    Text(group).font(.system(size: 12)).foregroundStyle(Color.inkMuted).lineLimit(1)
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 178, alignment: .leading)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 22))
+        .contentShape(RoundedRectangle(cornerRadius: 22))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// Tarjeta de la cuadrícula «Más para descubrir».
 struct DiscoverGridCard: View {
     let card: APIPlaceCard

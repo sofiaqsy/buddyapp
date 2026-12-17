@@ -3374,6 +3374,8 @@ struct HomeRowsView: View {
     /// Fila "Servicios locales" (Keyla, 28 Nov 2026): lo que ofrecen transporte,
     /// guías, centros recreativos y hospedaje, aparte de los productos.
     @State private var localServices: [LocalProductTile] = []
+    /// Todos los tours y viajes, por negocio: la sección «Transporte» los muestra juntos.
+    @State private var transportTiles: [LocalProductTile] = []
     /// Todo lo que ofrecen los negocios de la zona, para Buscar. Las filas de Inicio se
     /// cortan para no repetir tienda; Buscar no debe perder ninguno (Keyla, 17 Dic 2026).
     @State private var searchProducts: [LocalProductTile] = []
@@ -3857,7 +3859,7 @@ struct HomeRowsView: View {
     /// sus últimos productos guardados en el teléfono.
     private func loadLocalProducts() async {
         let spots = Array(local.prefix(20))
-        guard !spots.isEmpty else { localProducts = []; localServices = []; searchProducts = []; return }
+        guard !spots.isEmpty else { localProducts = []; localServices = []; transportTiles = []; searchProducts = []; return }
         // Los últimos productos guardados: se ven al instante, y se quedan si el servidor
         // de productos falla, en vez de esconder la sección (Keyla, 15 Dic 2026).
         let saved = LocalProductsCache.load()
@@ -3885,9 +3887,12 @@ struct HomeRowsView: View {
         var pages: [String: (APIPlaceCard, [FincasProduct])] = [:]
         for c in spots { pages[c.id] = (c, items[c.id.lowercased()] ?? []) }
         localProducts = interleaved(spots, pages: pages) { !Self.isServiceCategory($0.category) }
-        localServices = interleaved(spots, pages: pages) { Self.isServiceCategory($0.category) }
+        localServices = interleaved(spots, pages: pages) { Self.isServiceCategory($0.category) && !OfferUnits.isTransport($0.category) }
+        transportTiles = Array(rotated(spots).filter { OfferUnits.isTransport($0.category) }
+            .flatMap { c in LocalProductTile.tiles(card: c, items: pages[c.id]?.1 ?? []).sorted { ($0.pres?.price ?? 0) < ($1.pres?.price ?? 0) } }
+            .prefix(20))
         let everything = spots.flatMap { c in LocalProductTile.tiles(card: c, items: pages[c.id]?.1 ?? []) }
-        searchProducts = LocalProductTile.searchList(first: localProducts + localServices, all: everything)
+        searchProducts = LocalProductTile.searchList(first: localProducts + localServices + transportTiles, all: everything)
     }
 
     /// Categorías cuyo catálogo son servicios, no cosas para llevar (Keyla, 28 Nov 2026).
@@ -4022,9 +4027,13 @@ struct HomeRowsView: View {
         return order.compactMap { ic in byIcon[ic].map { (name: $0, icon: ic) } }
     }
 
+    /// «Transporte» tiene su propia sección, antes de Negocios (Keyla, 17 Dic 2026).
+    private var transportServices: [LocalProductTile] { transportTiles }
+    private var otherServices: [LocalProductTile] { localServices }
+
     private var serviceTypes: [String] {
         var seen = Set<String>(); var out: [String] = []
-        for t in localServices { if let c = t.card.category, !c.isEmpty, seen.insert(c).inserted { out.append(c) } }
+        for t in otherServices { if let c = t.card.category, !c.isEmpty, seen.insert(c).inserted { out.append(c) } }
         return out
     }
 
@@ -4059,7 +4068,7 @@ struct HomeRowsView: View {
         let groups: [[DiscoverFeedItem]] = [more.map { .place($0, tourist: false) },
                                             touristPlaces.map { .place($0, tourist: true) },
                                             localProducts.map { .tile($0) },
-                                            localServices.map { .tile($0) }]
+                                            (localServices + transportTiles).map { .tile($0) }]
         var base = mixed(groups)
         guard !base.isEmpty else { return [] }
         let ratios: [CGFloat] = [3/4, 4/5, 1, 1, 4/5, 3/4]
@@ -4144,6 +4153,7 @@ struct HomeRowsView: View {
         }
         // Hoja blanca: negocios, servicios y más para descubrir.
         VStack(alignment: .leading, spacing: 28) {  // 28 entre secciones (diseño 14 Dic 2026)
+            if !transportServices.isEmpty { transportSection }
             if !nearby.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
                     HomeSectionHeader(eyebrow: "Visita", title: "Negocios",
@@ -4166,10 +4176,10 @@ struct HomeRowsView: View {
                     .id(reshuffleToken)
                 }
             }
-            if !localServices.isEmpty {
+            if !otherServices.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
                     HomeSectionHeader(eyebrow: "Contrata", title: "Servicios locales",
-                                      subtitle: "Transporte, guías, mecánica y más")
+                                      subtitle: "Guías, actividades, hospedaje y más")
                     let types = serviceTypes
                     if types.count > 1 {
                         ScrollView(.horizontal) {
@@ -4187,7 +4197,7 @@ struct HomeRowsView: View {
                         .id(reshuffleToken)
                     }
                     VStack(spacing: 10) {
-                        ForEach(localServices.filter { serviceFilter == nil || $0.card.category == serviceFilter }.prefix(4)) { t in
+                        ForEach(otherServices.filter { serviceFilter == nil || $0.card.category == serviceFilter }.prefix(4)) { t in
                             Button {
                                 openTile(t)
                             } label: { ServiceRow(tile: t) }
@@ -4269,6 +4279,32 @@ struct HomeRowsView: View {
             .padding(.top, 6)  // 30 pt antes de Descubre (diseño 14 Dic 2026)
         }
         Color.clear.frame(height: 120)
+    }
+
+    /// Tablero «Inicio · Transporte primero» (17 Dic 2026). La tarjeta de la próxima salida
+    /// (Lima → Villa Rica) espera a que existan salidas y asientos: no se muestran datos inventados.
+    private var transportSection: some View {
+        let tiles = transportServices
+        let stores = Set(tiles.map(\.card.id))
+        return VStack(alignment: .leading, spacing: 14) {
+            HomeSectionHeader(eyebrow: "Contrata", title: "Transporte",
+                              subtitle: stores.count == 1 ? "Tours y viajes con \(readableBusinessName(tiles[0].card.name))" : "Tours y viajes con conductor")
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(tiles) { t in
+                        Button { openTile(t) } label: { TransportCard(tile: t, showsBusiness: stores.count > 1) }
+                            .buttonStyle(.pressable)
+                            .accessibilityHint("Abre el detalle para reservar")
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)  // todas del alto de la más alta
+                .scrollTargetLayout()
+            }
+            .contentMargins(.horizontal, Spacing.edge, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollIndicators(.hidden)
+            .id(reshuffleToken)
+        }
     }
 
     private var productsRow: some View {

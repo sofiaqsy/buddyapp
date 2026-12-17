@@ -50,6 +50,8 @@ struct SegmentedTabs: View {
         let id: String; let label: String
         /// Ancho relativo; 1 = igual que los demás (para etiquetas largas).
         var weight: CGFloat = 1
+        /// Número naranja (p. ej. reservas por confirmar); 0 = nada.
+        var badge = 0
     }
     let options: [Option]
     @Binding var selection: String
@@ -73,14 +75,18 @@ struct SegmentedTabs: View {
                     withAnimation(.easeInOut(duration: 0.18)) { selection = o.id }
                     onSelect(o.id)
                 } label: {
-                    Text(o.label).font(.system(size: 14, weight: on ? .bold : .semibold))
-                        .lineLimit(1).minimumScaleFactor(0.85)
+                    HStack(spacing: 5) {
+                        Text(o.label).font(.system(size: 14, weight: on ? .bold : .semibold))
+                            .lineLimit(1).minimumScaleFactor(0.85)
+                        if o.badge > 0 { ConexionesStyle.badge(o.badge, size: 20) }
+                    }
                         .foregroundStyle(on ? Color.verde900 : Color.inkMuted)
                         .frame(width: unit * o.weight).frame(height: 38)
                         .background { if on { Capsule().fill(Color.white).shadow(color: .black.opacity(0.08), radius: 1.5, y: 1) } }
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(o.badge > 0 ? "\(o.label), \(o.badge) por responder" : o.label)
                 .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
             }
     }

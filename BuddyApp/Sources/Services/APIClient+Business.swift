@@ -40,13 +40,41 @@ extension APIClient {
     func startBusinessChat(spotId: String) async throws -> BizConversationRef {
         try await request(path: "/integrations/business-chat/start", method: "POST", body: ["spotId": spotId])
     }
-    func businessChatMessages(conversationId: String) async throws -> BizThread {
-        try await request(path: "/integrations/business-chat/\(conversationId)/messages")
+    /// `asBusiness`: con qué cuenta se abre el chat. Quien le escribió a un negocio que también
+    /// administra es las dos cosas, y el servidor lo tomaba siempre por el viajero (Keyla, 17 Dic 2026).
+    func businessChatMessages(conversationId: String, asBusiness: Bool = false) async throws -> BizThread {
+        try await request(path: "/integrations/business-chat/\(conversationId)/messages\(asBusiness ? "?as=business" : "")")
     }
-    func sendBusinessChat(conversationId: String, body: String, card: BizCard?) async throws -> BizMessage {
+    func sendBusinessChat(conversationId: String, body: String, card: BizCard?, asBusiness: Bool = false,
+                          booking: BookingDraft? = nil) async throws -> BizMessage {
         var payload: [String: Any] = ["body": body]
         if let card { payload["card"] = card.asDictionary }
+        if asBusiness { payload["as"] = "business" }
+        if let booking { payload["booking"] = booking.asDictionary }
         return try await request(path: "/integrations/business-chat/\(conversationId)/messages", method: "POST", body: payload)
+    }
+    // MARK: Reservas (parte 1, 17 Dic 2026)
+    func businessBookings(farmId: String) async throws -> [BizBooking] {
+        struct R: Decodable { let bookings: [BizBooking] }
+        let r: R = try await request(path: "/integrations/bookings?farmId=\(farmId)")
+        return r.bookings
+    }
+    /// El negocio acepta la solicitud; el viajero, el horario propuesto que tiene en pantalla.
+    func acceptBooking(_ b: BizBooking, asBusiness: Bool) async throws -> BizBooking {
+        var body: [String: Any] = [:]
+        if asBusiness { body["as"] = "business" } else {
+            if let d = b.proposedDate { body["date"] = d }
+            if let t = b.proposedTime { body["time"] = t }
+        }
+        return try await request(path: "/integrations/bookings/\(b.id)/accept", method: "POST", body: body)
+    }
+    func proposeBooking(_ b: BizBooking, date: String, time: String, returnTime: String?) async throws -> BizBooking {
+        var body: [String: Any] = ["date": date, "time": time]
+        if let returnTime { body["returnTime"] = returnTime }
+        return try await request(path: "/integrations/bookings/\(b.id)/propose", method: "POST", body: body)
+    }
+    func cancelBooking(_ b: BizBooking) async throws -> BizBooking {
+        try await request(path: "/integrations/bookings/\(b.id)/cancel", method: "POST", body: [:])
     }
     /// Motivos que acepta el servidor, con su texto en español.
     static let bizReportReasons: [(code: String, label: String)] = [
@@ -57,13 +85,14 @@ extension APIClient {
         ("safety_concern", "Me preocupa mi seguridad"),
         ("other", "Otro motivo"),
     ]
-    func reportBusinessChat(conversationId: String, reason: String) async throws {
+    func reportBusinessChat(conversationId: String, reason: String, asBusiness: Bool = false) async throws {
         struct R: Decodable { let ok: Bool }
-        let _: R = try await request(path: "/integrations/business-chat/\(conversationId)/report", method: "POST", body: ["reason": reason])
+        let _: R = try await request(path: "/integrations/business-chat/\(conversationId)/report", method: "POST",
+                                     body: asBusiness ? ["reason": reason, "as": "business"] : ["reason": reason])
     }
-    func blockBusinessChat(conversationId: String) async throws {
+    func blockBusinessChat(conversationId: String, asBusiness: Bool = false) async throws {
         struct R: Decodable { let ok: Bool }
-        let _: R = try await request(path: "/integrations/business-chat/\(conversationId)/block", method: "POST", body: [:])
+        let _: R = try await request(path: "/integrations/business-chat/\(conversationId)/block", method: "POST", body: asBusiness ? ["as": "business"] : [:])
     }
     func businessConversations(farmId: String?) async throws -> [BizConversation] {
         struct R: Decodable { let conversations: [BizConversation] }
@@ -465,6 +494,53 @@ struct BizMessage: Decodable, Identifiable, Hashable {
     let body: String
     let card: BizCard?
     let createdAt: String?
+    /// Solo en la respuesta al pedir una reserva.
+    var booking: BizBooking? = nil
+}
+/// Una reserva de un servicio. Fecha y hora son las del negocio (Perú).
+struct BizBooking: Decodable, Identifiable, Hashable {
+    let id: String
+    let conversationId: String
+    var messageId: String? = nil
+    var productId: String? = nil
+    let serviceName: String
+    let date: String          // 2026-12-19
+    let time: String          // 09:00
+    var returnTime: String? = nil
+    var routeFrom: String? = nil
+    var routeTo: String? = nil
+    let people: Int
+    let total: Double
+    var note: String? = nil
+    /// pending | proposed | confirmed | cancelled | expired
+    var status: String
+    var proposedDate: String? = nil
+    var proposedTime: String? = nil
+    var proposedReturnTime: String? = nil
+    let createdAt: String
+    /// Solo el primer nombre, y solo para el negocio.
+    var travelerName: String? = nil
+}
+/// Lo que se manda al pedir. La llave hace que reintentar no pida dos veces.
+struct BookingDraft: Hashable {
+    var clientKey = UUID().uuidString.lowercased()
+    var productId: String
+    var serviceName: String
+    var unit: String?
+    var date: String
+    var time: String
+    var returnTime: String?
+    var routeFrom: String?
+    var routeTo: String?
+    var people: Int
+    var total: Double
+    var note: String?
+    var asDictionary: [String: Any] {
+        var d: [String: Any] = ["clientKey": clientKey, "productId": productId, "serviceName": serviceName,
+                                "date": date, "time": time, "people": people, "total": total]
+        d["unit"] = unit; d["returnTime"] = returnTime; d["routeFrom"] = routeFrom; d["routeTo"] = routeTo; d["note"] = note
+        return d
+    }
 }
 struct BizThread: Decodable {
     let side: String
@@ -477,6 +553,8 @@ struct BizThread: Decodable {
     var blockedByMe: Bool? = nil
     /// Hasta cuándo leyó el otro lado (048): doble check en mis mensajes.
     var otherReadAt: String? = nil
+    /// Estado de cada reserva del chat; nil si no se pudo leer.
+    var bookings: [BizBooking]? = nil
 }
 struct BizConversation: Decodable, Identifiable, Hashable {
     let id: String

@@ -30,6 +30,31 @@ final class APIClientTests: XCTestCase {
         XCTAssertFalse(c.waitsForConnectivity)
     }
 
+    // MARK: Chat de un negocio que también administro (Keyla, 17 Dic 2026)
+
+    private func chatQuery(asBusiness: Bool) async throws -> String? {
+        StubURLProtocol.handler = { _ in self.json(#"{"side":"business","messages":[]}"#) }
+        let conv = uniqueSpot()
+        _ = try await APIClient.shared.businessChatMessages(conversationId: conv, asBusiness: asBusiness)
+        let r = try XCTUnwrap(StubURLProtocol.requests.first { $0.url?.path.contains(conv) == true })
+        XCTAssertEqual(r.url?.path, "/v1/integrations/business-chat/\(conv)/messages")
+        return r.url?.query
+    }
+    func test_chat_openedAsBusiness_saysSo() async throws {
+        let q = try await chatQuery(asBusiness: true)
+        XCTAssertEqual(q, "as=business")
+    }
+    func test_chat_openedAsTraveler_sendsNothingNew() async throws {
+        let q = try await chatQuery(asBusiness: false)
+        XCTAssertNil(q)
+    }
+    @MainActor func test_chatCache_neverShowsTheOtherSide() {
+        let id = uniqueSpot()
+        BizThreadCache.shared.store(BizThread(side: "traveler", messages: []), conversationId: id, spotId: nil)
+        XCTAssertNil(BizThreadCache.shared.thread(conversationId: id, spotId: nil, asBusiness: true))
+        XCTAssertNotNil(BizThreadCache.shared.thread(conversationId: id, spotId: nil))
+    }
+
     func test_get_buildsPathHeadersAndDecodes() async throws {
         StubURLProtocol.handler = { _ in self.json(#"{"items":[{"id":"p1","name":"Miel"}],"total":1,"hasMore":false,"linked":true}"#) }
         let spot = uniqueSpot()

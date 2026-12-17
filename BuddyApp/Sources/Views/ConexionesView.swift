@@ -1635,7 +1635,7 @@ struct BusinessInboxView: View {
                             VStack(spacing: 0) {
                                 ForEach(Array(list.enumerated()), id: \.element.id) { i, c in
                                     Button {
-                                        open = BusinessChatTarget(spotId: c.spotId, conversationId: c.id, title: name(c), photoUrl: ownerPhotos.businessPhoto(spotId: c.spotId, given: c.photoUrl), category: c.category)
+                                        open = BusinessChatTarget(spotId: c.spotId, conversationId: c.id, title: name(c), photoUrl: ownerPhotos.businessPhoto(spotId: c.spotId, given: c.photoUrl), category: c.category, asBusiness: business != nil)
                                     } label: { row(c) }
                                     .buttonStyle(.plain)
                                     if i < list.count - 1 { Rectangle().fill(ConexionesStyle.linea).frame(height: 1) }

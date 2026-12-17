@@ -1052,9 +1052,18 @@ enum OfferUnits {
         guard shown.count > 1, shown.allSatisfy({ isService($0.unit ?? "") }) else { return shown }
         return shown.min { ($0.price ?? .infinity) < ($1.price ?? .infinity) }.map { [$0] } ?? []
     }
+    static func isTransport(_ category: String?) -> Bool {
+        (category ?? "").localizedCaseInsensitiveContains("transport")
+    }
+    /// «Grupo de 4: S/ 140» bajo el precio por persona; nil si el grupo no existe o ya es el precio mostrado.
+    static func groupLine(_ all: [FincasProduct.Presentation], shown: FincasProduct.Presentation?) -> String? {
+        let groups = all.filter { $0.visible != false && $0.id != shown?.id && groupSeats($0) != nil && $0.price != nil }
+        guard let g = groups.min(by: { $0.price! < $1.price! }), let n = groupSeats(g) else { return nil }
+        return "Grupo de \(n): \(BuddyFormat.priceShort(g.price!))"
+    }
     /// Título para elegir entre los precios de un servicio (Keyla, 17 Dic 2026).
     static func choiceTitle(category: String?) -> String {
-        (category ?? "").localizedCaseInsensitiveContains("transport") ? "¿Cómo quieres ir?" : "Elige una opción"
+        isTransport(category) ? "¿Cómo quieres ir?" : "Elige una opción"
     }
 
     @MainActor private static var cache: [String: Bool] = [:]
@@ -2097,10 +2106,7 @@ struct ServiceReserveView: View {
     }
     /// Desde mañana, como el tablero: el mismo día suele ser tarde para confirmar.
     /// Se calcula una vez al abrir la pantalla, no en cada render.
-    @State private var days: [Date] = {
-        let today = Calendar.current.startOfDay(for: Date())
-        return (1...14).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: today) }
-    }()
+    @State private var days = DayStrip.next14()
     /// Un DateFormatter por patrón, creado una sola vez (crear uno es caro).
     private static var formatters: [String: DateFormatter] = [:]
     private func fmt(_ d: Date, _ f: String) -> String {
@@ -2146,29 +2152,7 @@ struct ServiceReserveView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Fecha").buddyFont(14, .heavy).foregroundStyle(Color.verde900)
                         .accessibilityAddTraits(.isHeader)
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            ForEach(Array(days.enumerated()), id: \.element) { i, d in
-                                let on = i == day
-                                Button { Haptic.select(); day = i } label: {
-                                    VStack(spacing: 2) {
-                                        Text(dayName(d)).buddyFont(12, .semibold)
-                                        Text(fmt(d, "d")).buddyFont(18, .heavy)
-                                    }
-                                    .foregroundStyle(on ? Color.white : Color.verde900)
-                                    .frame(width: 56).frame(minHeight: 64)
-                                    .background(on ? Color.verde900 : Color.white, in: RoundedRectangle(cornerRadius: 16))
-                                    .overlay { if !on { RoundedRectangle(cornerRadius: 16).stroke(Color(hex: "DAD8CF"), lineWidth: 1) } }
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(fmt(d, "EEEE d 'de' MMMM"))
-                                .accessibilityAddTraits(on ? .isSelected : [])
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                    }
-                    .scrollIndicators(.hidden)
-                    .padding(.horizontal, -20)
+                    DayStrip(days: days, selection: $day)
                     Text("Se reserva con 1 día de anticipación.").buddyFont(12).foregroundStyle(Color.inkMuted)
                 }
                 // Hora libre: aún no hay horarios por servicio.
@@ -2430,7 +2414,13 @@ struct ServiceReserveView: View {
             card: BizCard(kind: "product", title: route.product.name, subtitle: pres.label,
                           price: pres.price.map(BuddyFormat.price), imageUrl: cover,
                           productId: route.product.id),
-            photoUrl: route.card.coverUrl, category: route.card.category, draft: msg, autoSend: true)
+            photoUrl: route.card.coverUrl, category: route.card.category, draft: msg, autoSend: true,
+            booking: BookingDraft(
+                productId: route.product.id, serviceName: route.product.name, unit: pres.unit,
+                date: BookingRules.isoDay(days[day]), time: BookingRules.isoTime(time),
+                returnTime: route.trip != nil && roundTrip ? BookingRules.isoTime(returnTime) : nil,
+                routeFrom: route.trip == nil ? nil : pickup.trimmingCharacters(in: .whitespaces), routeTo: route.trip?.destination,
+                people: people, total: total, note: n.isEmpty ? nil : n))
     }
 }
 
@@ -3259,6 +3249,19 @@ struct ReservaRequest: Equatable {
             default: fields.append((k, v))
             }
         }
+    }
+
+    /// Solicitudes de antes de las reservas reales (17 Dic 2026): el texto solo dice «Dom 6».
+    /// El día es el primero con ese número desde que se mandó (se pedía hasta 14 días antes).
+    /// Vence al día siguiente; si no se entiende la fecha, no se marca.
+    func isPast(sentAt: Date?, now: Date = Date()) -> Bool {
+        guard let sentAt, let value = fields.first(where: { $0.label == "Fecha" })?.value,
+              let day = value.split(whereSeparator: { !$0.isNumber }).first.flatMap({ Int($0) }) else { return false }
+        for i in 0...31 {
+            let iso = BookingRules.today(sentAt.addingTimeInterval(Double(i) * 86_400))
+            if Int(iso.suffix(2)) == day { return iso < BookingRules.today(now) }
+        }
+        return false
     }
 }
 

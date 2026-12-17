@@ -15,6 +15,21 @@ final class GroupSeatsTests: XCTestCase {
         XCTAssertNil(OfferUnits.groupSeats(pres("d", "por persona", 4)))
     }
 
+    /// Tarjeta «Transporte» de Inicio: el precio del grupo va debajo, sin repetir el mostrado.
+    func test_groupLine_showsTheGroupPriceOnlyWhenItAddsSomething() {
+        let one = pres("p", "por persona", 1), four = pres("g", "por grupo", 4)
+        XCTAssertEqual(OfferUnits.groupLine([one, four], shown: one), "Grupo de 4: S/ 140")
+        XCTAssertNil(OfferUnits.groupLine([four], shown: four))
+        XCTAssertNil(OfferUnits.groupLine([one, pres("h", "por grupo", 4, visible: false)], shown: one))
+        XCTAssertNil(OfferUnits.groupLine([one], shown: one))
+    }
+
+    func test_isTransport() {
+        XCTAssertTrue(OfferUnits.isTransport("Transporte con conductor"))
+        XCTAssertFalse(OfferUnits.isTransport("Guías"))
+        XCTAssertFalse(OfferUnits.isTransport(nil))
+    }
+
     func test_maxPeople_groupPriceStopsAtItsSeats() {
         let g = pres("g", "por grupo", 4)
         XCTAssertEqual(OfferUnits.maxPeople(for: g, in: [g]), 4)
@@ -83,5 +98,73 @@ final class GroupSeatsTests: XCTestCase {
     func test_listed_productsKeepEachPresentation() {
         let all = [priced("a", "g", 250, 25), priced("b", "g", 500, 45)]
         XCTAssertEqual(OfferUnits.listed(all).map(\.id), ["a", "b"])
+    }
+}
+
+/// Pestaña «Reservas», parte 1 (17 Dic 2026).
+final class BookingRulesTests: XCTestCase {
+    private func booking(_ id: String, _ status: String = "pending", date: String = "2026-12-19", time: String = "09:00",
+                         people: Int = 1, product: String = "p1", created: String = "2026-12-17T10:00:00Z") -> BizBooking {
+        BizBooking(id: id, conversationId: "c", productId: product, serviceName: "Tour", date: date, time: time,
+                   people: people, total: 70, status: status, createdAt: created)
+    }
+
+    func test_departures_groupSameServiceDayAndTime_inOrderOfArrival() {
+        let all = [booking("b", people: 2, created: "2026-12-17T12:00:00Z"), booking("a"),
+                   booking("later", time: "14:00"), booking("other", product: "p2")]
+        let d = BookingRules.departures(all, .pending, today: "2026-12-17")
+        XCTAssertEqual(d.map { $0.items.map(\.id) }, [["a", "b"], ["other"], ["later"]])
+        XCTAssertEqual(d[0].people, 3)
+    }
+
+    func test_filters_confirmedStaysUntilTheDayEnds() {
+        let today = "2026-12-19"
+        XCTAssertEqual(BookingRules.filter(of: booking("1", "proposed"), today: today), .pending)
+        XCTAssertEqual(BookingRules.filter(of: booking("2", "confirmed"), today: today), .confirmed)
+        XCTAssertEqual(BookingRules.filter(of: booking("3", "confirmed"), today: "2026-12-20"), .past)
+        XCTAssertEqual(BookingRules.filter(of: booking("4", "cancelled"), today: today), .past)
+        XCTAssertEqual(BookingRules.filter(of: booking("5", "expired"), today: today), .past)
+    }
+
+    func test_badge_countsOnlyWhatTheBusinessMustAnswer() {
+        XCTAssertEqual(BookingRules.toAnswer([booking("1"), booking("2", "proposed"), booking("3", "confirmed")]), 1)
+    }
+
+    func test_today_isPeruDay() {
+        // 02:00 UTC del 18 sigue siendo el 17 en Perú.
+        XCTAssertEqual(BookingRules.today(ISO8601DateFormatter().date(from: "2026-12-18T02:00:00Z")!), "2026-12-17")
+    }
+
+    func test_texts() {
+        XCTAssertEqual(BookingRules.when("2026-12-19", "09:00"), "Sáb 19 dic, 9:00")
+        XCTAssertEqual(BookingRules.dayText("2026-12-19"), "Sáb 19")
+        XCTAssertEqual(BookingRules.month("2026-12-19"), "DICIEMBRE")
+        XCTAssertEqual(BookingRules.isoTime(BookingRules.clock("09:05")!), "09:05")
+    }
+
+    func test_draft_sendsOnlyWhatItHas() {
+        let d = BookingDraft(productId: "p", serviceName: "Tour", unit: nil, date: "2026-12-19", time: "09:00",
+                             returnTime: nil, routeFrom: nil, routeTo: nil, people: 2, total: 70, note: nil).asDictionary
+        XCTAssertNil(d["note"]); XCTAssertNil(d["returnTime"])
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(d))
+    }
+
+    func test_thread_decodesWithAndWithoutBookings() throws {
+        let dec = JSONDecoder(); dec.keyDecodingStrategy = .convertFromSnakeCase
+        let old = try dec.decode(BizThread.self, from: Data(#"{"side":"traveler","messages":[]}"#.utf8))
+        XCTAssertNil(old.bookings)
+        let json = #"{"side":"business","messages":[],"bookings":[{"id":"b","conversationId":"c","messageId":"m","serviceName":"Tour","date":"2026-12-19","time":"09:00","returnTime":null,"people":2,"total":70,"status":"pending","expiresAt":"x","createdAt":"2026-12-17T10:00:00Z"}]}"#
+        XCTAssertEqual(try dec.decode(BizThread.self, from: Data(json.utf8)).bookings?.first?.people, 2)
+    }
+
+    func test_oldChatRequest_isPastTheDayAfter() {
+        let iso = { ISO8601DateFormatter().date(from: $0)! }
+        let r = ReservaRequest(body: "Solicitud de reserva\nMashin\nFecha: Dom 6\nRecojo: 9:00")!
+        XCTAssertFalse(r.isPast(sentAt: iso("2026-12-05T20:51:00Z"), now: iso("2026-12-06T23:00:00Z")))
+        XCTAssertTrue(r.isPast(sentAt: iso("2026-12-05T20:51:00Z"), now: iso("2026-12-07T12:00:00Z")))
+        // Pedida a fin de mes para el mes siguiente.
+        XCTAssertFalse(r.isPast(sentAt: iso("2026-12-28T15:00:00Z"), now: iso("2026-12-30T15:00:00Z")))
+        XCTAssertFalse(r.isPast(sentAt: nil))
+        XCTAssertFalse(ReservaRequest(body: "Solicitud de reserva\nMashin\nFecha: pronto")!.isPast(sentAt: iso("2026-12-05T20:51:00Z"), now: iso("2027-12-05T20:51:00Z")))
     }
 }

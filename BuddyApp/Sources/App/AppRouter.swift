@@ -51,7 +51,7 @@ final class AppRouter: ObservableObject {
             let list = (try? await APIClient.shared.businessConversations(farmId: biz?.id)) ?? []
             let c = list.first { $0.id == conversationId }
             let title = (biz == nil ? c?.businessName : c?.travelerName) ?? (biz == nil ? "Negocio" : "Visitante")
-            pendingBizChat = BusinessChatTarget(conversationId: conversationId, title: title)
+            pendingBizChat = BusinessChatTarget(conversationId: conversationId, title: title, asBusiness: biz != nil)
         }
     }
 
