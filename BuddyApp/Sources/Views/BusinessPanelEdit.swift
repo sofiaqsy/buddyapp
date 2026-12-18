@@ -2101,9 +2101,21 @@ enum TransportReserve {
     static let defaultSeats = 4
     /// Auto completo comes pre-selected when the whole car costs less than S/ 200.
     static func prefersWholeCar(carPrice: Double) -> Bool { carPrice > 0 && carPrice < 200 }
-    /// Precio del auto completo: el precio «por grupo» que cargó el negocio; si no, todos los asientos.
-    static func carPrice(_ all: [FincasProduct.Presentation], unitPrice: Double, seats: Int) -> Double {
-        all.first { $0.visible != false && OfferUnits.groupSeats($0) != nil }?.price ?? unitPrice * Double(seats)
+    /// El precio que compra el auto completo: el elegido si ya cobra una vez («por viaje» o «por grupo»);
+    /// si no, otro precio del mismo servicio que cobre una vez; nil = se cobran todos los asientos.
+    /// Un precio «por viaje» es del auto, no de un asiento (Keyla, 17 Dic 2026).
+    static func carPres(_ all: [FincasProduct.Presentation], chosen: FincasProduct.Presentation) -> FincasProduct.Presentation? {
+        if OfferUnits.chargesOnce(chosen.unit) { return chosen }
+        return all.first { $0.visible != false && $0.price != nil && OfferUnits.chargesOnce($0.unit) }
+    }
+    /// El precio por persona o asiento para compartir el auto; nil si el servicio solo vende el auto completo.
+    static func sharePres(_ all: [FincasProduct.Presentation], chosen: FincasProduct.Presentation) -> FincasProduct.Presentation? {
+        if !OfferUnits.chargesOnce(chosen.unit) { return chosen }
+        return all.first { $0.visible != false && $0.price != nil && !OfferUnits.chargesOnce($0.unit) }
+    }
+    /// Precio del auto completo: su precio «por viaje» o «por grupo»; si no, todos los asientos.
+    static func carPrice(_ all: [FincasProduct.Presentation], chosen: FincasProduct.Presentation, seats: Int) -> Double {
+        carPres(all, chosen: chosen)?.price ?? (chosen.price ?? 0) * Double(seats)
     }
 
     /// «2 asientos × S/ 150» / «3 personas × S/ 75»; nil si el precio no se multiplica.
@@ -2123,7 +2135,12 @@ struct ServiceReserveView: View {
     /// Desde «¿Necesitas transporte?» el servicio sale una vez: el precio se elige aquí.
     @State private var presId: String?
     private var options: [FincasProduct.Presentation] { (route.product.presentations ?? []).filter { $0.visible != false && $0.price != nil } }
-    private var pres: FincasProduct.Presentation { options.first { $0.id == presId } ?? route.pres }
+    /// La elección del auto cambia el precio: compartir usa el de persona; el auto, el suyo
+    /// (o el de persona × asientos). Sin elección, el precio elegido.
+    private var pres: FincasProduct.Presentation {
+        if let share = sharePres { return wholeCar ? (carPres ?? share) : share }
+        return options.first { $0.id == presId } ?? route.pres
+    }
     @State private var chatTarget: BusinessChatTarget?
     @State private var pickup = ""
     @State private var roundTrip = false
@@ -2159,17 +2176,25 @@ struct ServiceReserveView: View {
     private var perTrip: Bool { OfferUnits.chargesOnce(pres.unit) }
     private var trips: Int { route.trip != nil && roundTrip ? 2 : 1 }
     private var total: Double {
-        if transportMode && wholeCar { return carPrice * Double(trips) }
+        if takesWholeCar { return carPrice * Double(trips) }
         return unitPrice * Double(perTrip ? 1 : people) * Double(trips)
     }
     /// «Auto completo» o «Compartir el auto» (Keyla, 17 Dic 2026).
     @State private var wholeCar = false
     @State private var didPreselect = false
+    /// «¿Cómo quieres ir?» solo si el servicio tiene los dos precios: uno por persona o asiento y otro
+    /// que compra el auto (o todos sus asientos). Un servicio solo «por viaje» (un taxi) no pregunta:
+    /// su precio ya es el del auto (Keyla, 17 Dic 2026).
+    private var sharePres: FincasProduct.Presentation? {
+        transportMode ? TransportReserve.sharePres(route.product.presentations ?? [], chosen: route.pres) : nil
+    }
+    private var carPres: FincasProduct.Presentation? { TransportReserve.carPres(route.product.presentations ?? [], chosen: route.pres) }
+    private var takesWholeCar: Bool { sharePres != nil && wholeCar }
     /// Con el auto completo se envían todos sus asientos.
-    private var sentPeople: Int { transportMode && wholeCar ? carSeats : people }
+    private var sentPeople: Int { takesWholeCar ? carSeats : people }
     private var carSeats: Int { groupSeats ?? TransportReserve.defaultSeats }
     private var carPrice: Double {
-        TransportReserve.carPrice(route.product.presentations ?? [], unitPrice: unitPrice, seats: carSeats)
+        TransportReserve.carPrice(route.product.presentations ?? [], chosen: route.pres, seats: carSeats)
     }
     /// Transporte: siempre «Personas» (tablero refinado). También con precio por persona, por grupo
     /// o por viaje: ahí «2 unidades» no cambiaba el total y confundía (Keyla, 17 Dic 2026).
@@ -2205,7 +2230,7 @@ struct ServiceReserveView: View {
     private var returnText: String { fmt(returnTime, "H:mm") }
     private var dayText: String { "\(dayName(days[day])) \(fmt(days[day], "d"))" }
     private var summary: String {
-        if transportMode && wholeCar { return "Auto completo · \(carSeats) asientos" }
+        if takesWholeCar { return "Auto completo · \(carSeats) asientos" }
         if transportMode, let b = TransportReserve.breakdown(people: people, seats: isRoute, unitPrice: unitPrice, chargesOnce: perTrip) { return b }
         return [dayText, timeText, qtyText].joined(separator: " · ")
     }
@@ -2243,7 +2268,7 @@ struct ServiceReserveView: View {
                     }
                     tripRoute(trip)
                 }
-                if transportMode { carChoice }
+                if sharePres != nil { carChoice }
                 VStack(alignment: .leading, spacing: 10) {
                     Text(transportMode ? "¿Qué día?" : "Fecha").buddyFont(transportMode ? 15 : 14, .heavy).foregroundStyle(Color.verde900)
                         .accessibilityAddTraits(.isHeader)
@@ -2264,13 +2289,13 @@ struct ServiceReserveView: View {
                 }
                 if let trip = route.trip { tripReturn(trip) }
                 // Auto completo: no se pregunta cuántos van; el auto es para todos sus asientos (Keyla, 17 Dic 2026).
-                if !(transportMode && wholeCar) {
+                if !takesWholeCar {
                 Group {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(transportMode ? (isRoute && !wholeCar ? "Asientos" : "Personas") : qtyLabel).buddyFont(14, .heavy).foregroundStyle(Color.verde900)
+                            Text(transportMode ? (isRoute && !takesWholeCar ? "Asientos" : "Personas") : qtyLabel).buddyFont(14, .heavy).foregroundStyle(Color.verde900)
                             if transportMode {
-                                if groupSeats != nil || wholeCar { Text("Máximo \(carSeats) por auto").buddyFont(12).foregroundStyle(Color.inkMuted) }
+                                if groupSeats != nil { Text("Máximo \(carSeats) por auto").buddyFont(12).foregroundStyle(Color.inkMuted) }
                             } else if route.trip == nil {
                                 Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(perPerson ? "por persona" : perTrip ? pres.label : "c/u")").buddyFont(12).foregroundStyle(Color.inkMuted)
                             }
@@ -2351,10 +2376,10 @@ struct ServiceReserveView: View {
         .fullScreenCover(isPresented: $pickingPickup) { pickupMap }
         .onAppear {
             if pickup.isEmpty { pickup = route.trip?.pickup ?? "" }
-            // Auto completo por debajo de S/ 200 viene elegido (Keyla, 17 Dic 2026).
-            if transportMode && !didPreselect {
+            // Auto completo por debajo de S/ 200, o si se abrió el precio del auto, viene elegido (Keyla, 17 Dic 2026).
+            if sharePres != nil && !didPreselect {
                 didPreselect = true
-                wholeCar = TransportReserve.prefersWholeCar(carPrice: carPrice)
+                wholeCar = OfferUnits.chargesOnce(route.pres.unit) || TransportReserve.prefersWholeCar(carPrice: carPrice)
             }
         }
     }
@@ -2497,7 +2522,7 @@ struct ServiceReserveView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("¿Cómo quieres ir?").buddyFont(15, .heavy).foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
             HStack(spacing: 4) {
-                carSegment(isRoute ? "Por asiento" : "Por persona", "\(BuddyFormat.priceShort(unitPrice)) c/u", on: !wholeCar) { wholeCar = false }
+                carSegment(isRoute ? "Por asiento" : "Por persona", "\(BuddyFormat.priceShort(sharePres?.price ?? 0)) c/u", on: !wholeCar) { wholeCar = false }
                 carSegment("Auto completo", "\(BuddyFormat.priceShort(carPrice)) · exclusivo", on: wholeCar) { wholeCar = true }
             }
             .padding(4)
@@ -2579,7 +2604,7 @@ struct ServiceReserveView: View {
         lines.append("Fecha: \(dayText)")
         lines.append("\(route.trip != nil ? "Recojo" : "Hora"): \(timeText)")
         if route.trip != nil { lines.append("Regreso: \(roundTrip ? returnText : "Solo ida")") }
-        if transportMode { lines.append("Viaje: \(wholeCar ? "Auto completo" : "Compartido")") }
+        if sharePres != nil { lines.append("Viaje: \(wholeCar ? "Auto completo" : "Compartido")") }
         lines.append("\(qtyLabel): \(sentPeople)")
         lines.append("Total: \(BuddyFormat.price(total))")
         let n = note.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")

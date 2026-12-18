@@ -92,8 +92,32 @@ final class GroupSeatsTests: XCTestCase {
         }
         let person = try pres(["id": "a", "unit": "por persona", "price": 35, "packSize": 1])
         let group = try pres(["id": "b", "unit": "por grupo", "price": 140, "packSize": 4])
-        XCTAssertEqual(TransportReserve.carPrice([person, group], unitPrice: 35, seats: 4), 140)
-        XCTAssertEqual(TransportReserve.carPrice([person], unitPrice: 150, seats: 4), 600, "sin precio de grupo: todos los asientos")
+        let person150 = try pres(["id": "c", "unit": "por persona", "price": 150, "packSize": 1])
+        XCTAssertEqual(TransportReserve.carPrice([person, group], chosen: person, seats: 4), 140)
+        XCTAssertEqual(TransportReserve.carPrice([person150], chosen: person150, seats: 4), 600, "sin precio de grupo: todos los asientos")
+    }
+
+    /// Un precio «por viaje» o «por grupo» ya es el del auto: no se multiplica por los asientos, y sin un
+    /// precio por persona no hay nada que compartir (Keyla, 17 Dic 2026: el taxi de S/ 30 daba S/ 120).
+    func test_transportTripPrice_isTheWholeCar() throws {
+        func pres(_ d: [String: Any]) throws -> FincasProduct.Presentation {
+            try JSONDecoder().decode(FincasProduct.Presentation.self, from: JSONSerialization.data(withJSONObject: d))
+        }
+        let trip = try pres(["id": "t", "unit": "por viaje", "price": 30, "packSize": 1])
+        XCTAssertEqual(TransportReserve.carPrice([trip], chosen: trip, seats: 4), 30)
+        XCTAssertEqual(TransportReserve.carPres([trip], chosen: trip)?.id, "t")
+        XCTAssertNil(TransportReserve.sharePres([trip], chosen: trip), "solo por viaje: no se comparte")
+        // Por persona y por viaje: compartir a S/ 30, el auto a S/ 100, desde cualquiera de los dos.
+        let person = try pres(["id": "p", "unit": "por persona", "price": 30, "packSize": 1])
+        let trip100 = try pres(["id": "v", "unit": "por viaje", "price": 100, "packSize": 1])
+        XCTAssertEqual(TransportReserve.carPrice([person, trip100], chosen: person, seats: 4), 100)
+        XCTAssertEqual(TransportReserve.sharePres([person, trip100], chosen: trip100)?.id, "p")
+        XCTAssertEqual(TransportReserve.carPres([person, trip100], chosen: person)?.id, "v")
+        // Solo por grupo: el auto, sin compartir. Un precio oculto no cuenta.
+        let group = try pres(["id": "g", "unit": "por grupo", "price": 140, "packSize": 4])
+        XCTAssertNil(TransportReserve.sharePres([group], chosen: group))
+        let hidden = try pres(["id": "h", "unit": "por viaje", "price": 100, "packSize": 1, "visible": false])
+        XCTAssertNil(TransportReserve.carPres([person, hidden], chosen: person))
     }
 
     func test_isTransport() {
