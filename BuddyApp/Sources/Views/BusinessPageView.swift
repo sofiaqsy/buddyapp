@@ -601,7 +601,7 @@ struct BusinessPageView: View {
                         FlowLayoutTags(tags: payments.map(PaymentMethod.label), style: .outline)
                     }
                 }
-                Text("Pagas directamente al negocio. Buddy no cobra.")
+                Text("Pagas directamente al negocio.")
                     .buddyFont(13).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
             }
             .padding(16)

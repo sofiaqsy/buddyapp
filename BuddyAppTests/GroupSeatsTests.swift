@@ -86,6 +86,16 @@ final class GroupSeatsTests: XCTestCase {
         XCTAssertEqual(TransportReserve.forPlace(others, town: "Villa Rica").count, 1, "nunca deja la lista vacía")
     }
 
+    func test_transportCarPrice() throws {
+        func pres(_ d: [String: Any]) throws -> FincasProduct.Presentation {
+            try JSONDecoder().decode(FincasProduct.Presentation.self, from: JSONSerialization.data(withJSONObject: d))
+        }
+        let person = try pres(["id": "a", "unit": "por persona", "price": 35, "packSize": 1])
+        let group = try pres(["id": "b", "unit": "por grupo", "price": 140, "packSize": 4])
+        XCTAssertEqual(TransportReserve.carPrice([person, group], unitPrice: 35, seats: 4), 140)
+        XCTAssertEqual(TransportReserve.carPrice([person], unitPrice: 150, seats: 4), 600, "sin precio de grupo: todos los asientos")
+    }
+
     func test_isTransport() {
         XCTAssertTrue(OfferUnits.isTransport("Transporte con conductor"))
         XCTAssertFalse(OfferUnits.isTransport("Guías"))
@@ -237,5 +247,12 @@ final class BookingRulesTests: XCTestCase {
         XCTAssertFalse(r.isPast(sentAt: iso("2026-12-28T15:00:00Z"), now: iso("2026-12-30T15:00:00Z")))
         XCTAssertFalse(r.isPast(sentAt: nil))
         XCTAssertFalse(ReservaRequest(body: "Solicitud de reserva\nMashin\nFecha: pronto")!.isPast(sentAt: iso("2026-12-05T20:51:00Z"), now: iso("2027-12-05T20:51:00Z")))
+    }
+
+    func test_transportPrefersWholeCar_under200() {
+        XCTAssertTrue(TransportReserve.prefersWholeCar(carPrice: 140))
+        XCTAssertFalse(TransportReserve.prefersWholeCar(carPrice: 200))
+        XCTAssertFalse(TransportReserve.prefersWholeCar(carPrice: 600))
+        XCTAssertFalse(TransportReserve.prefersWholeCar(carPrice: 0))
     }
 }

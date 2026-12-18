@@ -644,7 +644,7 @@ struct FirstVisitCard: View {
             }
             row(Image(systemName: "magnifyingglass"), icon: .buscar, "Descubre", "Negocios y lugares recomendados")
             row(nil, icon: .consultar, "Escribe por el chat", "Pide, reserva o pregunta")
-            row(Image(systemName: "creditcard"), icon: nil, "Paga directo al negocio", "Buddy no cobra")
+            row(Image(systemName: "creditcard"), icon: nil, "Paga directo al negocio", "Acuerdas el pago por chat")
             Text("Villa Rica es el primer destino de Buddy. Pronto llegarán más.")
                 .font(.system(size: 13))
                 .foregroundStyle(Color.inkMuted)

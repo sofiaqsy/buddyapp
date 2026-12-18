@@ -241,7 +241,7 @@ struct BusinessBookingsTab: View {
             }
             Text(filter == .confirmed
                  ? "Si no puedes cumplir una reserva confirmada, avísale al cliente por el chat."
-                 : "El cliente te paga directo. Buddy no cobra.")
+                 : "El cliente te paga directo.")
                 .buddyFont(12).foregroundStyle(Color.inkMuted).multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
         }
@@ -403,7 +403,7 @@ struct DayStrip: View {
                         }
                         .foregroundStyle(on ? Color.white : Color.verde900)
                         .frame(width: 56).frame(minHeight: 64)
-                        .background(on ? Color.verde900 : Color.white, in: RoundedRectangle(cornerRadius: 16))
+                        .background(on ? Color.verde700 : Color.white, in: RoundedRectangle(cornerRadius: 16))
                         .overlay { if !on { RoundedRectangle(cornerRadius: 16).stroke(Color(hex: "DAD8CF"), lineWidth: 1) } }
                     }
                     .buttonStyle(.plain)

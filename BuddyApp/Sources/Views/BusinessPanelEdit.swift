@@ -1531,7 +1531,7 @@ struct NewServiceView: View {
                         Spacer(minLength: 4)
                         Text("Pedir reserva").buddyFont(12, .bold).foregroundStyle(Color.white)
                             .padding(.horizontal, 12).frame(height: 34)
-                            .background(Color.verde900, in: Capsule())
+                            .background(Color.verde700, in: Capsule())
                             .accessibilityHidden(true)
                     }
                 }
@@ -1972,7 +1972,7 @@ struct ProductDetailView: View {
                     } label: {
                         Text("Pedir reserva").buddyFont(16, .bold).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(minHeight: 52)
-                            .background(Color.verde900, in: Capsule())
+                            .background(Color.verde700, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(selected == nil)
@@ -2097,6 +2097,15 @@ enum TransportReserve {
         return kept.isEmpty ? offers : kept
     }
 
+    /// Asientos de un auto cuando el negocio no cargó un precio por grupo.
+    static let defaultSeats = 4
+    /// Auto completo comes pre-selected when the whole car costs less than S/ 200.
+    static func prefersWholeCar(carPrice: Double) -> Bool { carPrice > 0 && carPrice < 200 }
+    /// Precio del auto completo: el precio «por grupo» que cargó el negocio; si no, todos los asientos.
+    static func carPrice(_ all: [FincasProduct.Presentation], unitPrice: Double, seats: Int) -> Double {
+        all.first { $0.visible != false && OfferUnits.groupSeats($0) != nil }?.price ?? unitPrice * Double(seats)
+    }
+
     /// «2 asientos × S/ 150» / «3 personas × S/ 75»; nil si el precio no se multiplica.
     static func breakdown(people: Int, seats: Bool, unitPrice: Double, chargesOnce: Bool) -> String? {
         guard !chargesOnce else { return nil }
@@ -2142,13 +2151,26 @@ struct ServiceReserveView: View {
     /// limita a N personas, también al pedir por persona el mismo servicio
     /// (Keyla, 12 Dic 2026). Sin grupo, el tope de siempre: 50.
     private var maxPeople: Int {
-        OfferUnits.maxPeople(for: pres, in: route.product.presentations ?? [])
+        if transportMode { return carSeats }
+        return OfferUnits.maxPeople(for: pres, in: route.product.presentations ?? [])
     }
     private var unitPrice: Double { pres.price ?? 0 }
     /// Transporte «por viaje» o «por grupo»: el precio no se multiplica por las personas.
     private var perTrip: Bool { OfferUnits.chargesOnce(pres.unit) }
     private var trips: Int { route.trip != nil && roundTrip ? 2 : 1 }
-    private var total: Double { unitPrice * Double(perTrip ? 1 : people) * Double(trips) }
+    private var total: Double {
+        if transportMode && wholeCar { return carPrice * Double(trips) }
+        return unitPrice * Double(perTrip ? 1 : people) * Double(trips)
+    }
+    /// «Auto completo» o «Compartir el auto» (Keyla, 17 Dic 2026).
+    @State private var wholeCar = false
+    @State private var didPreselect = false
+    /// Con el auto completo se envían todos sus asientos.
+    private var sentPeople: Int { transportMode && wholeCar ? carSeats : people }
+    private var carSeats: Int { groupSeats ?? TransportReserve.defaultSeats }
+    private var carPrice: Double {
+        TransportReserve.carPrice(route.product.presentations ?? [], unitPrice: unitPrice, seats: carSeats)
+    }
     /// Transporte: siempre «Personas» (tablero refinado). También con precio por persona, por grupo
     /// o por viaje: ahí «2 unidades» no cambiaba el total y confundía (Keyla, 17 Dic 2026).
     private var countsPeople: Bool { perPerson || perTrip || route.trip != nil }
@@ -2183,6 +2205,7 @@ struct ServiceReserveView: View {
     private var returnText: String { fmt(returnTime, "H:mm") }
     private var dayText: String { "\(dayName(days[day])) \(fmt(days[day], "d"))" }
     private var summary: String {
+        if transportMode && wholeCar { return "Auto completo · \(carSeats) asientos" }
         if transportMode, let b = TransportReserve.breakdown(people: people, seats: isRoute, unitPrice: unitPrice, chargesOnce: perTrip) { return b }
         return [dayText, timeText, qtyText].joined(separator: " · ")
     }
@@ -2220,6 +2243,7 @@ struct ServiceReserveView: View {
                     }
                     tripRoute(trip)
                 }
+                if transportMode { carChoice }
                 VStack(alignment: .leading, spacing: 10) {
                     Text(transportMode ? "¿Qué día?" : "Fecha").buddyFont(transportMode ? 15 : 14, .heavy).foregroundStyle(Color.verde900)
                         .accessibilityAddTraits(.isHeader)
@@ -2239,12 +2263,14 @@ struct ServiceReserveView: View {
                 .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
                 }
                 if let trip = route.trip { tripReturn(trip) }
+                // Auto completo: no se pregunta cuántos van; el auto es para todos sus asientos (Keyla, 17 Dic 2026).
+                if !(transportMode && wholeCar) {
                 Group {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(transportMode ? (isRoute ? "Asientos" : "Personas") : qtyLabel).buddyFont(14, .heavy).foregroundStyle(Color.verde900)
+                            Text(transportMode ? (isRoute && !wholeCar ? "Asientos" : "Personas") : qtyLabel).buddyFont(14, .heavy).foregroundStyle(Color.verde900)
                             if transportMode {
-                                if let n = groupSeats { Text("Máximo \(n) por auto").buddyFont(12).foregroundStyle(Color.inkMuted) }
+                                if groupSeats != nil || wholeCar { Text("Máximo \(carSeats) por auto").buddyFont(12).foregroundStyle(Color.inkMuted) }
                             } else if route.trip == nil {
                                 Text("\(PlaceGuideDetailSheet.soles(unitPrice)) \(perPerson ? "por persona" : perTrip ? pres.label : "c/u")").buddyFont(12).foregroundStyle(Color.inkMuted)
                             }
@@ -2278,6 +2304,7 @@ struct ServiceReserveView: View {
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
                 }
+                }
                 if route.trip != nil { driverNote }
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
@@ -2297,7 +2324,7 @@ struct ServiceReserveView: View {
                     Spacer()
                     Text(BuddyFormat.price(total)).buddyFont(route.trip != nil || transportMode ? 22 : 16, .heavy).foregroundStyle(Color.verde900)
                 }
-                Text(transportMode ? "Pagas directo al conductor. Buddy no cobra." : "Aún no pagas nada. \(readableBusinessName(route.card.name)) confirma por chat y le pagas directamente.")
+                Text(transportMode ? "Pagas directo al conductor." : "Aún no pagas nada. \(readableBusinessName(route.card.name)) confirma por chat y le pagas directamente.")
                     .buddyFont(12).foregroundStyle(Color.inkMuted).frame(maxWidth: .infinity, alignment: .leading)
                 if ownService {
                     // El dueño ve la pantalla como un viajero, pero no se puede pedir a sí mismo.
@@ -2322,7 +2349,14 @@ struct ServiceReserveView: View {
         .navigationDestination(item: $chatTarget) { t in BusinessChatView(target: t, pushed: true) }
         .navigationDestination(item: $detail) { r in ProductDetailView(route: r) }
         .fullScreenCover(isPresented: $pickingPickup) { pickupMap }
-        .onAppear { if pickup.isEmpty { pickup = route.trip?.pickup ?? "" } }
+        .onAppear {
+            if pickup.isEmpty { pickup = route.trip?.pickup ?? "" }
+            // Auto completo por debajo de S/ 200 viene elegido (Keyla, 17 Dic 2026).
+            if transportMode && !didPreselect {
+                didPreselect = true
+                wholeCar = TransportReserve.prefersWholeCar(carPrice: carPrice)
+            }
+        }
     }
 
     // MARK: Transporte (tablero «Transporte · 1. Pedir reserva»)
@@ -2450,8 +2484,48 @@ struct ServiceReserveView: View {
             Text(title).buddyFont(14, .bold)
                 .foregroundStyle(on ? Color.white : Color.verde900)
                 .frame(maxWidth: .infinity).frame(height: 44)
-                .background(on ? Color.verde900 : Color.white, in: Capsule())
+                .background(on ? Color.verde700 : Color.white, in: Capsule())
                 .overlay { if !on { Capsule().stroke(Color(hex: "DAD8CF"), lineWidth: 1) } }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// «¿Cómo quieres ir?» (tablero 1b): por persona/asiento, completando con otros viajeros,
+    /// o el auto completo, exclusivo (Keyla, 17 Dic 2026).
+    private var carChoice: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("¿Cómo quieres ir?").buddyFont(15, .heavy).foregroundStyle(Color.verde900).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 4) {
+                carSegment(isRoute ? "Por asiento" : "Por persona", "\(BuddyFormat.priceShort(unitPrice)) c/u", on: !wholeCar) { wholeCar = false }
+                carSegment("Auto completo", "\(BuddyFormat.priceShort(carPrice)) · exclusivo", on: wholeCar) { wholeCar = true }
+            }
+            .padding(4)
+            .background(Color(hex: "ECEEEB"), in: RoundedRectangle(cornerRadius: 22))
+            // Compartir no es seguro: si no se llena el auto, el negocio ofrece el auto completo (Keyla, 17 Dic 2026).
+            if !wholeCar {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "questionmark.circle").font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.inkMuted).padding(.top, 1)
+                        .accessibilityHidden(true)
+                    Text("\(readableBusinessName(route.card.name)) busca otros viajeros para completar el auto, pero no es seguro. Si no se completa, te ofrecerá el auto completo.")
+                        .buddyFont(12).foregroundStyle(Color.inkMuted).fixedSize(horizontal: false, vertical: true)
+                }
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private func carSegment(_ title: String, _ detail: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button { Haptic.select(); withAnimation(.snappy(duration: 0.2)) { action() } } label: {
+            VStack(spacing: 2) {
+                Text(title).buddyFont(15, .heavy).foregroundStyle(on ? Color.verde900 : Color.inkMuted)
+                Text(detail).buddyFont(12).foregroundStyle(on ? Color.verde900.opacity(0.8) : Color.inkMuted)
+            }
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity).padding(.vertical, 10)
+            .background { if on { RoundedRectangle(cornerRadius: 18).fill(Color.white).shadow(color: .black.opacity(0.06), radius: 4, y: 1) } }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -2505,7 +2579,8 @@ struct ServiceReserveView: View {
         lines.append("Fecha: \(dayText)")
         lines.append("\(route.trip != nil ? "Recojo" : "Hora"): \(timeText)")
         if route.trip != nil { lines.append("Regreso: \(roundTrip ? returnText : "Solo ida")") }
-        lines.append("\(qtyLabel): \(people)")
+        if transportMode { lines.append("Viaje: \(wholeCar ? "Auto completo" : "Compartido")") }
+        lines.append("\(qtyLabel): \(sentPeople)")
         lines.append("Total: \(BuddyFormat.price(total))")
         let n = note.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
         if !n.isEmpty { lines.append("Nota: \(n)") }
@@ -2524,7 +2599,7 @@ struct ServiceReserveView: View {
                 routeFrom: route.trip != nil ? pickup.trimmingCharacters(in: .whitespaces)
                     : (transportMode ? TransportRoutes.route(route.product.name)?.from : nil),
                 routeTo: route.trip?.destination ?? (transportMode ? TransportRoutes.route(route.product.name)?.to : nil),
-                people: people, total: total, note: n.isEmpty ? nil : n))
+                people: sentPeople, total: total, note: n.isEmpty ? nil : n))
     }
 }
 
@@ -2585,7 +2660,7 @@ struct ProductBottomBarButton: View {
         Button(action: action) {
             Text(title).buddyFont(16, .bold).foregroundStyle(.white)
                 .frame(maxWidth: .infinity).frame(minHeight: 52)
-                .background(Color.verde900, in: Capsule())
+                .background(Color.verde700, in: Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -3429,7 +3504,7 @@ struct TransportListView: View {
                                   alignment: .leading, spacing: 20) {
                             ForEach(shown) { offerCard($0) }
                         }
-                        Text("Pagas directamente al conductor. Buddy no cobra.")
+                        Text("Pagas directamente al conductor.")
                             .buddyFont(12).foregroundStyle(Color.inkMuted)
                             .frame(maxWidth: .infinity).padding(.top, 4)
                     }
@@ -3521,7 +3596,7 @@ struct TransportListView: View {
                                                    trip: TransportTrip(destination: placeName, noSignal: noSignal)) } label: {
                 Text("Pedir reserva").buddyFont(14, .bold).foregroundStyle(.white)
                     .frame(maxWidth: .infinity).frame(minHeight: 40)
-                    .background(Color.verde900, in: Capsule())
+                    .background(Color.verde700, in: Capsule())
             }
             .buttonStyle(.pressable)
         }

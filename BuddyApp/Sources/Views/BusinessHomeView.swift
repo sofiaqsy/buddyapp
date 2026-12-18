@@ -764,9 +764,6 @@ struct BusinessHomeView: View {
                             Text(p.name).buddyFont(17, .heavy).tracking(-0.2)
                                 .foregroundStyle(Color.verde900).lineLimit(2).multilineTextAlignment(.leading)
                             HStack(spacing: 6) {
-                                Text("Servicio").buddyFont(11, .bold).foregroundStyle(Color.terracota600)
-                                    .padding(.horizontal, 8).frame(height: 24)
-                                    .background(Color.terracota50, in: Capsule())
                                 if !visible {
                                     Text(p.status == "archived" ? "Eliminado" : "Oculto")
                                         .buddyFont(11, .bold).foregroundStyle(Color.inkMuted)
