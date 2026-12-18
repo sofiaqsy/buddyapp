@@ -4313,7 +4313,7 @@ struct HomeRowsView: View {
             if !tiles.isEmpty {
             // «Tours en auto» con los asientos, como el tablero (Keyla, 17 Dic 2026).
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(main == nil ? "Tours y viajes" : "Tours en auto").font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.verde900)
+                Text(main == nil ? "Tours y viajes" : "Tours").font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.verde900)
                 if let seats = TransportCard.seatsLine(tiles) {
                     Text(seats).font(.system(size: 13)).foregroundStyle(Color.inkMuted)
                 }

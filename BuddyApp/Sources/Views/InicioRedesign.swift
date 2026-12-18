@@ -414,13 +414,26 @@ struct TransportCard: View {
         return "\(n) asientos por auto"
     }
 
+    private var cover: String? {
+        let own = tile.pres?.photos?.first?.url ?? tile.pres?.photoUrl
+        return (own?.isEmpty == false ? own : nil) ?? tile.product.coverUrl
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // No hay ícono de auto en BuddyIcon: SF «car» (estándar de íconos).
-            Image(systemName: "car").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.verde900)
-                .frame(width: 48, height: 48)
-                .background(Color.paleSage, in: RoundedRectangle(cornerRadius: 14))
-                .accessibilityHidden(true)
+            // La foto del servicio en lugar del ícono (Keyla, 18 Dic 2026); sin foto, el auto.
+            Group {
+                if let url = cover {
+                    CachedImage(urlString: url) { img in img.resizable().scaledToFill() } placeholder: { Color.paleSage }
+                } else {
+                    Image(systemName: "car").font(.system(size: 22, weight: .medium)).foregroundStyle(Color.verde900)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.paleSage)
+                }
+            }
+            .frame(width: 76, height: 76)
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .accessibilityHidden(true)
+            .frame(maxWidth: .infinity)
             VStack(alignment: .leading, spacing: 2) {
                 Text(TransportCard.shortName(tile.product.name)).font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.verde900)
                     .lineLimit(2).multilineTextAlignment(.leading)
