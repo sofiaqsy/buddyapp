@@ -162,6 +162,11 @@ struct FincasProductEditView: View {
             VStack(alignment: .leading, spacing: 10) {
                 sectionLabel("Foto")
                 HStack(alignment: .top, spacing: 10) {
+                    // Tocar la portada la cambia (Keyla, 18 Dic 2026); «Ver foto» sigue en el menú.
+                    Menu {
+                        Button { editFocus = nil; showCoverCapture = true } label: { Label("Cambiar foto", systemImage: "camera") }
+                        Button { photoViewer = PresPhotoView(photos: [cover], start: 0) } label: { Label("Ver foto", systemImage: "photo") }
+                    } label: {
                     CachedImage(urlString: cover) { img in img.resizable().scaledToFill() } placeholder: { Color.paleSage }
                         .frame(width: 140, height: 140)
                         .clipShape(RoundedRectangle(cornerRadius: 20))
@@ -170,13 +175,20 @@ struct FincasProductEditView: View {
                                 .padding(.horizontal, 8).frame(height: 22)
                                 .background(Color.white, in: Capsule()).padding(8)
                         }
-                        .onTapGesture { photoViewer = PresPhotoView(photos: [cover], start: 0) }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Portada")
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { photoViewer = PresPhotoView(photos: [cover], start: 0) }
-                    Text(isService ? "Es la foto de la primera opción. Para cambiarla, toca la opción." : "Es la foto de la primera presentación. Para cambiarla, toca la presentación.")
+                        .overlay { if uploadingCover { ZStack { Color.black.opacity(0.35); ProgressView().tint(.white) }.clipShape(RoundedRectangle(cornerRadius: 20)) } }
+                    }
+                    .disabled(uploadingCover)
+                    .accessibilityLabel("Portada. Cambiar foto")
+                    Text("Toca la foto para cambiarla. También es la foto de la primera \(isService ? "opción" : "presentación").")
                         .buddyFont(12).foregroundStyle(Color.inkMuted)
+                }
+            }
+            .photoCapture(isPresented: $showCoverCapture) { datas in
+                guard let d = datas.first, let k = pres.firstIndex(where: { !$0.isNew }) else { return }
+                Task {
+                    uploadingCover = true; defer { uploadingCover = false }
+                    await replacePhoto(d, at: k)
+                    NotificationCenter.default.post(name: .fincasProductsChanged, object: route.farmId)
                 }
             }
         } else if pres.contains(where: { !$0.isNew }) {
